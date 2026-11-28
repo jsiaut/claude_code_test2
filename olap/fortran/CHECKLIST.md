@@ -1,0 +1,47 @@
+# Fortran : liste de contrôle ([`SPEC.md`](../SPEC.md), 8)
+
+* **Chaîne** : gfortran 16.2.0 (GCC), `-O3 -march=native -fwrapv -fwhole-program -fopenmp`, préprocesseur (`-cpp`).
+* **Bibliothèques tierces** : aucune. Les fils sont ceux d'OpenMP (libgomp, livrée avec le compilateur).
+* **Niveaux** : portable seulement (voir les manques).
+* **Échappatoires** : `c_f_pointer` et `transfer` (pointeurs Fortran posés sur des adresses : colonnes chargées,
+  arènes, tables, tampons de partition) ; `posix_memalign` et `madvise` par `bind(C)`. Aucune vérification de bornes :
+  gfortran n'en fait que sur demande (`-fcheck=bounds`).
+
+| Famille | Point | Ici |
+|---|---|---|
+| Calcul d'expressions | décodage par routines spécialisées par largeur | une routine par largeur, engendrée par le préprocesseur (`unpack.inc`, inclus 32 fois) : la norme n'a ni macro ni généricité sur une constante ; le préprocesseur est hors norme, mais admis par tous les compilateurs |
+| Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; les primitives reçoivent des tableaux de taille implicite, que la norme déclare sans recouvrement (l'équivalent de `restrict`) ; la sélection est rendue sans branchement par l'arithmétique (bit de signe de deux différences) |
+| Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence (`transfer` de 8 caractères vers un entier : une lecture de 8 octets) |
+| Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
+| Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence (pointeurs sur la mémoire chargée) |
+| Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | comme la référence : `posix_memalign`, puis `madvise` ; les fichiers sont lus par une lecture `stream` du langage |
+| Agrégation | tableau indexé par les codes de deux petites clés | comme la référence |
+| Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; les tuples sont des types `bind(C)` vus par `c_f_pointer` ; l'ajout d'un tuple est une macro du préprocesseur |
+| Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence (types `bind(C)`) |
+| Jointure | filtre de Bloom devant la sonde | comme la référence |
+| Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
+| Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | une région parallèle d'OpenMP par phase : les fils sont créés à la première et gardés par la bibliothèque, qui les fait attendre activement un court moment avant de les bloquer (son réglage par défaut) ; compteur par `!$omp atomic capture` |
+| Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
+
+**Manques.**
+
+* Pas de SIMD explicite, de préchargement ni d'écriture non temporelle dans le langage : pas de niveau spécialisé.
+* Pas de fils ni d'opération atomique dans le langage hors des co-tableaux : OpenMP, par directives.
+* Pas d'entiers non signés : les hachages se calculent sur des entiers signés de 64 bits, avec `-fwrapv` pour que
+  les multiplications débordent, `shiftr` pour les décalages logiques et `ishftc` pour les rotations.
+* Pas de macro ni de généricité sur une constante : préprocesseur.
+* Pas de tri dans la bibliothèque : les lignes de résultat (quelques centaines) sont triées par insertion.
+* Pas de directive d'intégration en ligne : `-fwhole-program` rend les procédures du module locales, ce qui laisse le
+  compilateur les intégrer ; l'ajout d'un tuple à une partition, qu'il n'intègre pas, est une macro.
+
+**Ce que le réglage a appris** (mesuré à un fil, face à la référence C compilée par le même GCC).
+
+* Sous `-fwrapv`, une somme de deux indices de 32 bits (`out(g + j)`) empêche la vectorisation : le décodage était
+  deux fois plus lent que celui de C ; ses indices sont sur 64 bits.
+* Une sélection écrite avec des comparaisons (`merge`, `.and.`) est compilée en saut dès que les bornes sont des
+  constantes : elle est écrite par l'arithmétique seule.
+* L'affectation d'un constructeur de structure à un tableau de cases est une boucle lente : les tables sont remplies
+  par une affectation de mots (un `memset`). C16 est passé de 1,20 à 0,99 fois le temps de C.
+* L'égalité de deux chaînes est écrite par mots de 8 octets jusqu'à 32 octets, et laissée à la comparaison de
+  chaînes du langage (`memcmp`) au-delà.

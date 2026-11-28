@@ -46,3 +46,6 @@ olap/*/classes_p/
 olap/*/classes_s/
 olap/*/bin/
 olap/*/obj/
+olap/*/obj_p/
+olap/*/obj_s/
+olap/*/*.mod

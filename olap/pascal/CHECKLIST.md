@@ -1,0 +1,37 @@
+# Pascal : liste de contrôle ([`SPEC.md`](../SPEC.md), 8)
+
+* **Chaîne** : Free Pascal 3.2.2, mode ObjFPC, `-O3 -CpCOREAVX2 -OpCOREAVX2` (le processeur le plus récent que
+  connaisse cette version).
+* **Bibliothèques tierces** : aucune.
+* **Niveaux** : portable seulement (voir les manques).
+* **Échappatoires** : pointeurs typés et arithmétique de pointeurs partout (`{$POINTERMATH ON}` : colonnes chargées,
+  arènes, tables, tampons) ; `posix_memalign` et `madvise` (`external 'c'`). Les vérifications de bornes et de
+  débordement sont coupées (`{$R-}{$Q-}`), ce qui est le réglage par défaut du compilateur.
+
+| Famille | Point | Ici |
+|---|---|---|
+| Calcul d'expressions | décodage par routines spécialisées par largeur | routines engendrées par un programme (`gen_unpack.pas` écrit `unpack_gen.inc`) : cette version du langage n'a pas de généricité sur les constantes, et son compilateur ne déroule pas ces boucles ; chaque routine est la suite des 64 affectations d'un groupe, à positions constantes |
+| Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; le compilateur ne vectorise pas : ces boucles restent scalaires |
+| Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence (`BsfQWord` pour le rang du premier bit) |
+| Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
+| Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence |
+| Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | comme la référence : `posix_memalign`, puis `madvise` ; les fichiers sont lus par `BlockRead` |
+| Agrégation | tableau indexé par les codes de deux petites clés | comme la référence |
+| Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence |
+| Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
+| Jointure | filtre de Bloom devant la sonde | comme la référence |
+| Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
+| Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | fils créés une fois par `BeginThread`, bloqués entre deux phases sur un événement (`RTLEvent`) ; compteur par `InterLockedExchangeAdd64` |
+| Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
+
+**Manques.**
+
+* Pas de SIMD explicite : ni types vectoriels ni intrinsèques. L'assembleur en ligne existe, mais écrire les
+  primitives en assembleur sortirait du langage : pas de niveau spécialisé.
+* Pas de vectorisation automatique : décodage, expressions et hachages par vecteur sont scalaires.
+* Pas de généricité sur les constantes dans cette version : routines de décodage engendrées.
+* La comparaison d'octets de la bibliothèque (`CompareByte`) est lente sur les longues chaînes : l'égalité de deux
+  chaînes est écrite ici, par mots de 8 octets (mesuré sur C33 à un fil : de 3,3 à 2,5 s).
+* Le langage ne distingue pas les majuscules des minuscules : une variable locale `k2` masque une constante `K2`
+  sans que le compilateur le signale. Les constantes de hachage s'appellent donc `HK1` et `HK2`.

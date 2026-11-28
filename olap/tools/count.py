@@ -17,11 +17,19 @@ import os, re, subprocess, sys, zlib
 
 OLAP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP = re.compile(r"(CHECKLIST\.md|build\.sh|go\.mod|\.csproj)$")
-SPECIAL = re.compile(r"(olap_special\.h(pp)?|special\.(rs|go)|Special\.(java|cs)|olap_s\.zig)$")
-# commentaires : tous les langages portés jusqu'ici écrivent « // » jusqu'à la fin de la ligne, et « /* ... */ » pour C, C++,
-# Rust, Go, Java et C#
+SPECIAL = re.compile(r"(olap_special\.h(pp)?|special\.(rs|go)|Special\.(java|cs)|olap_s\.zig|engine-level_s\.adb)$")
+# Commentaires. Par défaut (C, C++, Rust, Go, Java, C#, Zig) : « // » jusqu'à la fin de la ligne et « /* ... */ ».
+# Sinon, par langage : une liste d'expressions dont le texte reconnu est retiré ; quand l'expression a un groupe, il
+# est gardé (une chaîne littérale, que l'expression reconnaît pour ne pas y voir un commentaire).
 LINE_COMMENT = re.compile(r"//.*")
 BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+COMMENTS = {
+    # « ! » jusqu'à la fin de la ligne, sauf les directives (!$omp, !GCC$), qui sont du code
+    "fortran": [re.compile(r"('[^'\n]*')|!(?!\$omp|GCC\$).*", re.I)],
+    "ada": [re.compile(r'("[^"\n]*")|--.*')],
+    # « { ... } » et « // » ; « {$...} » est une directive, donc du code
+    "pascal": [re.compile(r"('[^'\n]*')|\{(?!\$)[^}]*\}|//.*", re.S)],
+}
 ESCAPES = {
     "c": [],  # le langage entier est sans vérification : rien à compter
     "cpp": [("reinterpret_cast", r"\breinterpret_cast\b")],
@@ -33,6 +41,10 @@ ESCAPES = {
                ("mémoire native, système", r"NativeMemory\.|DllImport")],
     "zig": [("conversions de pointeurs", r"@ptrCast|@ptrFromInt|@intFromPtr|@alignCast"), ("appels du système", r"\blinux\.\w+\("),
             ("assembleur", r"\basm\b")],
+    "fortran": [("c_f_pointer, transfer", r"\bc_f_pointer\b|\btransfer\("), ("fonctions du système", r"bind\(C, name=")],
+    "ada": [("vérifications coupées", r"pragma Suppress"), ("conversions non vérifiées (instances)", r"is new Ada\.Unchecked_Conversion"),
+            ("adresses", r"'Address|Address =>"), ("fonctions importées", r"\bImport\b")],
+    "pascal": [("pointeurs (^ et @)", r"\^|@"), ("fonctions du système", r"external 'c'")],
 }
 SIMD = {
     "c": r"_mm\d*_\w+", "cpp": r"_mm\d*_\w+", "rust": r"_mm\d*_\w+", "go": r"\barchsimd\.\w+",
@@ -41,9 +53,14 @@ SIMD = {
 }
 
 
-def code_of(text):
-    text = BLOCK_COMMENT.sub("", text)
-    lines = [LINE_COMMENT.sub("", line).strip() for line in text.split("\n")]
+def code_of(text, impl):
+    if impl in COMMENTS:
+        for rx in COMMENTS[impl]:
+            text = rx.sub(lambda m: m.group(1) or "", text)
+        lines = [line.strip() for line in text.split("\n")]
+    else:
+        text = BLOCK_COMMENT.sub("", text)
+        lines = [LINE_COMMENT.sub("", line).strip() for line in text.split("\n")]
     return [line for line in lines if line]
 
 
@@ -55,7 +72,7 @@ def count(impl):
         if SKIP.search(f):
             continue
         text = open(os.path.join(d, f), encoding="utf-8").read()
-        lines = code_of(text)
+        lines = code_of(text, impl)
         if "Code engendré par" in text[:200]:
             r["generated"] += len(lines)
             continue
