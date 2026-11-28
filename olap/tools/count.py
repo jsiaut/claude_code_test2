@@ -17,8 +17,9 @@ import os, re, subprocess, sys, zlib
 
 OLAP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP = re.compile(r"(CHECKLIST\.md|build\.sh|go\.mod|\.csproj)$")
-SPECIAL = re.compile(r"(olap_special\.h(pp)?|special\.(rs|go)|Special\.(java|cs)|olap_s\.zig|engine-level_s\.adb)$")
-# Commentaires. Par défaut (C, C++, Rust, Go, Java, C#, Zig) : « // » jusqu'à la fin de la ligne et « /* ... */ ».
+SPECIAL = re.compile(r"(olap_special\.h(pp)?|special\.(rs|go|d|nim|odin|c3)|Special\.(java|cs)|olap_s\.zig|engine-level_s\.adb)$")
+# Commentaires. Par défaut (C, C++, Rust, Go, Java, C#, Zig, D, Odin, C3) : « // » jusqu'à la fin de la ligne et
+# « /* ... */ ».
 # Sinon, par langage : une liste d'expressions dont le texte reconnu est retiré ; quand l'expression a un groupe, il
 # est gardé (une chaîne littérale, que l'expression reconnaît pour ne pas y voir un commentaire).
 LINE_COMMENT = re.compile(r"//.*")
@@ -29,6 +30,7 @@ COMMENTS = {
     "ada": [re.compile(r'("[^"\n]*")|--.*')],
     # « { ... } » et « // » ; « {$...} » est une directive, donc du code
     "pascal": [re.compile(r"('[^'\n]*')|\{(?!\$)[^}]*\}|//.*", re.S)],
+    "nim": [re.compile(r'("[^"\n]*")|#.*')],
 }
 ESCAPES = {
     "c": [],  # le langage entier est sans vérification : rien à compter
@@ -45,6 +47,12 @@ ESCAPES = {
     "ada": [("vérifications coupées", r"pragma Suppress"), ("conversions non vérifiées (instances)", r"is new Ada\.Unchecked_Conversion"),
             ("adresses", r"'Address|Address =>"), ("fonctions importées", r"\bImport\b")],
     "pascal": [("pointeurs (^ et @)", r"\^|@"), ("fonctions du système", r"external 'c'")],
+    "d": [("cast", r"\bcast\("), ("__gshared", r"\b__gshared\b"), ("fonctions du système déclarées", r"extern \(C\)")],
+    "nim": [("cast", r"\bcast\["), ("addr", r"\b(addr|unsafeAddr)\b"), ("fonctions importées", r"importc"),
+            ("gcsafe forcé", r"cast\(gcsafe\)")],
+    "odin": [("conversions de pointeurs", r"\(\[?\^\]?\w+\)\(|\brawptr\(|\buintptr\("),
+             ("fonctions du système déclarées", r" ---")],
+    "c3": [("conversions de pointeurs", r"\(\w+\*+\)"), ("fonctions du système déclarées", r"\bextern fn\b")],
 }
 SIMD = {
     "c": r"_mm\d*_\w+", "cpp": r"_mm\d*_\w+", "rust": r"_mm\d*_\w+", "go": r"\barchsimd\.\w+",

@@ -49,3 +49,6 @@ olap/*/obj/
 olap/*/obj_p/
 olap/*/obj_s/
 olap/*/*.mod
+olap/*/nimcache_p/
+olap/*/nimcache_s/
+olap/*/*.o

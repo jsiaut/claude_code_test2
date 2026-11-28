@@ -1,0 +1,87 @@
+# v7 : niveau portable des primitives du banc OLAP en Nim (olap/SPEC.md, 7) : aucune vectorisation explicite, aucune
+# construction propre à une famille de processeurs. Inclus par olap.nim.
+const
+  LEVEL = "p"
+  SPECIAL = false
+  SEARCH_STEP = 0'u64
+
+proc levelInit() = discard
+
+template prefetch(p: pointer) = discard
+
+proc searchCandidates(p: pointer, m: uint64, c0, c1: uint8): uint64 {.used.} = 0
+
+template unpack(c: Col, b: int, start, n: uint32, outp: Arr[int32]) = unpackPortable(c, b, start, n, outp)
+
+# Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.
+proc selBetween(v: Arr[int32], n: uint32, lo, hi: int32, base: uint32, pos: Arr[int32]): uint32 {.inline.} =
+  var k = 0
+  for i in 0 ..< int(n):
+    pos[k] = cast[int32](base + uint32(i))
+    k += int(v[i] >= lo) and int(v[i] <= hi)
+  uint32(k)
+
+# Parmi n entrées (position, charge) : garde celles dont la valeur v[i] est entre lo et hi.
+proc keepBetween(v, posIn, payIn: Arr[int32], n: uint32, lo, hi: int32, posOut, payOut: Arr[int32]): uint32 {.inline.} =
+  var k = 0
+  for i in 0 ..< int(n):
+    posOut[k] = posIn[i]
+    payOut[k] = payIn[i]
+    k += int(v[i] >= lo) and int(v[i] <= hi)
+  uint32(k)
+
+# Agrégation de T1 : un vecteur de n lignes dans le tableau des six groupes ; ship non nul : seules comptent les
+# lignes dont la date ne dépasse pas cut (vecteur de sélection dans sel).
+proc t1Aggregate(agg: ptr Agg1, grp, qty, ext, disc: Arr[int32], dp, ch: Arr[int64], ship: Arr[int32], cut: int32,
+                 n: uint32, sel: Arr[int32]) {.inline.} =
+  let groups = cast[Arr[Agg1]](agg)
+  template add(i: int) =
+    let g = addr groups[grp[i]]
+    g.qty += qty[i]
+    g.base += ext[i]
+    g.discPrice += dp[i]
+    g.charge += ch[i]
+    g.disc += disc[i]
+    inc g.count
+  if ship == nil:
+    for i in 0 ..< int(n): add(i)
+  else:
+    let k = selBetween(ship, n, low(int32), cut, 0, sel)
+    for j in 0 ..< int(k): add(int(sel[j]))
+
+# Partitions. Tampons d'un fil : pour chaque partition, une liste de morceaux de CHUNK octets pris dans son arène.
+type Parts = object
+  cur, lim: array[NPART, Arr[uint8]]
+  head, tail: array[NPART, ptr PChunk]
+  tsize: uint32
+  arena: ptr Arena
+
+proc init(p: var Parts, a: ptr Arena, tsize: uint32) =
+  zeroMem(addr p, sizeof(Parts))
+  p.tsize = tsize
+  p.arena = a
+
+proc chunk(p: var Parts, k: int): Arr[uint8] =
+  let c = cast[ptr PChunk](alloc(p.arena[], sizeof(PChunk) + CHUNK))
+  c.next = nil
+  c.used = 0
+  if p.tail[k] != nil:
+    p.tail[k].used = uint32(cast[uint](p.cur[k]) - cast[uint](p.tail[k]) - uint(sizeof(PChunk)))
+    p.tail[k].next = c
+  else:
+    p.head[k] = c
+  p.tail[k] = c
+  p.cur[k] = cast[Arr[uint8]](at(c, sizeof(PChunk)))
+  p.lim[k] = p.cur[k] +! (CHUNK div int(p.tsize) * int(p.tsize))
+  p.cur[k]
+
+proc push(p: var Parts, k: int): pointer {.inline.} =
+  var t = p.cur[k]
+  if t == p.lim[k]: t = chunk(p, k)
+  p.cur[k] = t +! p.tsize
+  t
+
+proc close(p: var Parts) =
+  for k in 0 ..< NPART:
+    if p.tail[k] != nil:
+      p.tail[k].used = uint32(cast[uint](p.cur[k]) - cast[uint](p.tail[k]) - uint(sizeof(PChunk)))
