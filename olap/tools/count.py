@@ -80,6 +80,7 @@ SIMD = {
     "d": r"\b(int16|int8|long8|byte64|ubyte64)\b|__builtin_ia32_\w+|\b__ir(Ex)?(_pure)?!|llvm_prefetch",
     "nim": r"\b(M512|M256)\b|importc: \"_mm\w+\"|__builtin_prefetch",
     "odin": r"\bsimd\.\w+|#simd\[|\bintrinsics\.(unaligned_load|unaligned_store|non_temporal_store|prefetch_read_data|count_ones)|_mm_sfence",
+    "c3": r"\[<\d+>\]|\bswizzle\(|\bmem::(load|store)\(|\.comp_(eq|ge|le|lt)\(|\.mask_to_int\(|\bmath::select\(|@prefetch\(",
 }
 
 

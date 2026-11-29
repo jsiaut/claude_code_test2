@@ -2,10 +2,13 @@
 
 * **Chaîne** : C3 0.8.5 (LLVM 23), `-O3 --x86cpu=native`.
 * **Bibliothèques tierces** : aucune.
-* **Niveaux** : portable. Le niveau spécialisé n'est pas écrit.
+* **Niveaux** : portable et spécialisé (`special.c3`, compilé à la place de `portable.c3`), ce dernier incomplet :
+  décodage, sélection, agrégation de T1, recherche de sous-chaîne et préchargement sont spécialisés ; la répartition
+  reste celle du niveau portable (voir les manques).
 * **Échappatoires** : pointeurs bruts et conversions de pointeurs partout (colonnes chargées, arènes, tables,
   tampons) ; fonctions du système déclarées (`extern fn`) et fonctions de la bibliothèque C ; `-O3` compile sans
-  les vérifications du mode sûr.
+  les vérifications du mode sûr. Au niveau spécialisé : vecteurs du langage (`int[<16>]`, `char[<64>]`) et macros
+  de sa bibliothèque (`swizzle`, `mem::load`, `comp_eq`, `mask_to_int`, `math::select`, `@prefetch`).
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -33,3 +36,19 @@
   valeurs : T1 revient à 1,03.
 * Le tri de la bibliothèque standard n'est pas employé : les lignes de résultat (quelques centaines) sont triées
   par insertion.
+
+**Ce que le niveau spécialisé a appris** (29 novembre 2026, v7.1).
+
+* **Ni écriture non temporelle, ni compression des voies retenues**, et l'assembleur en ligne du langage ne connaît
+  pas ces instructions. La répartition reste donc celle du niveau portable : les tampons (`Parts`) sont passés dans
+  `olap.c3`, communs aux deux niveaux.
+* **Sélection sans compression** : le masque de 16 bits est lu par octets ; une table donne, pour chaque octet, les
+  rangs de ses bits à un, tassés ; huit positions sont écrites d'un coup. Parcourir les bits du masque un à un ne
+  gagnait rien sur le niveau portable (T6 à 1,98 fois le temps du niveau spécialisé de C, à cause des branchements) ;
+  avec la table, 1,37 ; avec une seconde sélection sans branchement, 1,19.
+* **Décodage** : la permutation du langage (`swizzle`) veut des indices connus à la compilation. La largeur l'est
+  dans chaque instance : la macro écrit les 64 indices en fonction de `$w`, et le compilateur en tire la même
+  instruction que la référence (`vpermb`), avec des constantes au lieu de tables. T1 est à 0,89 fois le temps du
+  niveau spécialisé de C.
+* Mesuré hors campagne, à quatre fils : ce niveau est à 1,1 fois celui de C en moyenne géométrique (T18, C4, C12 et
+  C16, où la répartition compte, sont à 1,07 à 1,14).

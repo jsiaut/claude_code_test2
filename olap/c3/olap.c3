@@ -589,13 +589,65 @@ fn void SMap.add(&self, ulong hash, long ikey, ulong ref, uint len) @inline
 }
 
 // ------------------------------------------------------------------------------------------------ partitions
-// En-tête d'un morceau de tampon de partition : 64 octets, suivis de CHUNK octets de tuples. Les tampons eux-mêmes
-// (Parts) dépendent du niveau.
+// En-tête d'un morceau de tampon de partition : 64 octets, suivis de CHUNK octets de tuples.
 struct PChunk
 {
 	PChunk* next;
 	uint used, pad;
 	char[48] fill;
+}
+
+// Tampons d'un fil : pour chaque partition, une liste de morceaux de CHUNK octets pris dans son arène. Les deux
+// niveaux ont les mêmes : le langage n'a pas d'écriture non temporelle.
+struct Parts
+{
+	char*[NPART] cur, end;
+	PChunk*[NPART] head, tail;
+	uint tsize;
+	Arena* arena;
+}
+
+fn void Parts.init(&self, Arena* a, uint tsize)
+{
+	libc::memset(self, 0, Parts::size);
+	self.tsize = tsize;
+	self.arena = a;
+}
+
+fn char* Parts.chunk(&self, uint k)
+{
+	PChunk* c = self.arena.alloc(PChunk::size + CHUNK);
+	c.next = null;
+	c.used = 0;
+	if (self.tail[k])
+	{
+		self.tail[k].used = (uint)(self.cur[k] - (char*)(self.tail[k] + 1));
+		self.tail[k].next = c;
+	}
+	else
+	{
+		self.head[k] = c;
+	}
+	self.tail[k] = c;
+	self.cur[k] = (char*)(c + 1);
+	self.end[k] = self.cur[k] + CHUNK / self.tsize * self.tsize;
+	return self.cur[k];
+}
+
+fn void* Parts.push(&self, uint k) @inline
+{
+	char* t = self.cur[k];
+	if (t == self.end[k]) t = self.chunk(k);
+	self.cur[k] = t + self.tsize;
+	return t;
+}
+
+fn void Parts.close(&self)
+{
+	for (uint k = 0; k < NPART; k++)
+	{
+		if (self.tail[k]) self.tail[k].used = (uint)(self.cur[k] - (char*)(self.tail[k] + 1));
+	}
 }
 
 fn ulong parts_count(Parts* p, uint k)

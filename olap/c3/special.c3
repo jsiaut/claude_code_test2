@@ -1,0 +1,266 @@
+// v7 : niveau spécialisé des primitives du banc OLAP en C3 (olap/SPEC.md, 7), compilé à la place de portable.c3. Même
+// plan, mêmes structures, mêmes fonctions de hachage ; AVX-512 (F, BW, DQ, VL, VBMI).
+//
+//   0. décodage : seize valeurs à la fois, par permutation d'octets et décalages variables ;
+//   1. sélection : comparaison de 16 valeurs, puis positions tassées par une table ;
+//   2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
+//   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
+//   5. préchargement des cases et des octets à venir (dans olap.c3, sous SPECIAL).
+//
+// Tout est écrit avec les vecteurs du langage (int[<16>], char[<64>]) et les macros de sa bibliothèque. Le langage
+// n'a ni compression des voies retenues, ni écriture non temporelle, ni assembleur en ligne qui les connaisse : la
+// sélection tasse les positions par une table, et la répartition (4) reste celle du niveau portable. Sa permutation
+// (swizzle) veut des indices connus à la compilation : le décodage a une instance par largeur, comme au niveau
+// portable.
+module olap;
+import std::bits, std::math, std::core::mem;
+import libc;
+
+const String LEVEL = "s";
+const bool SPECIAL = true;
+const SEARCH_STEP = 64;
+
+macro void prefetch(p) => @prefetch(p);
+
+// ------------------------------------------------------------------------------------------------ 0. décodage
+// Seize valeurs à la fois (largeur de 25 bits au plus) : elles occupent 2 x largeur octets ; une permutation
+// d'octets amène dans chaque voie de 32 bits les 4 octets où commence sa valeur, un décalage variable la cale, un
+// masque la borne. Au-delà de 25 bits : huit valeurs à la fois dans des voies de 64 bits. Les 64 octets sont lus en
+// entier : la colonne est chargée avec 64 octets de marge.
+macro char[<64>] bytes16($w, char[<64>] x)
+{
+	return swizzle(x,
+		((0 * $w) >> 3) + 0, ((0 * $w) >> 3) + 1, ((0 * $w) >> 3) + 2, ((0 * $w) >> 3) + 3,
+		((1 * $w) >> 3) + 0, ((1 * $w) >> 3) + 1, ((1 * $w) >> 3) + 2, ((1 * $w) >> 3) + 3,
+		((2 * $w) >> 3) + 0, ((2 * $w) >> 3) + 1, ((2 * $w) >> 3) + 2, ((2 * $w) >> 3) + 3,
+		((3 * $w) >> 3) + 0, ((3 * $w) >> 3) + 1, ((3 * $w) >> 3) + 2, ((3 * $w) >> 3) + 3,
+		((4 * $w) >> 3) + 0, ((4 * $w) >> 3) + 1, ((4 * $w) >> 3) + 2, ((4 * $w) >> 3) + 3,
+		((5 * $w) >> 3) + 0, ((5 * $w) >> 3) + 1, ((5 * $w) >> 3) + 2, ((5 * $w) >> 3) + 3,
+		((6 * $w) >> 3) + 0, ((6 * $w) >> 3) + 1, ((6 * $w) >> 3) + 2, ((6 * $w) >> 3) + 3,
+		((7 * $w) >> 3) + 0, ((7 * $w) >> 3) + 1, ((7 * $w) >> 3) + 2, ((7 * $w) >> 3) + 3,
+		((8 * $w) >> 3) + 0, ((8 * $w) >> 3) + 1, ((8 * $w) >> 3) + 2, ((8 * $w) >> 3) + 3,
+		((9 * $w) >> 3) + 0, ((9 * $w) >> 3) + 1, ((9 * $w) >> 3) + 2, ((9 * $w) >> 3) + 3,
+		((10 * $w) >> 3) + 0, ((10 * $w) >> 3) + 1, ((10 * $w) >> 3) + 2, ((10 * $w) >> 3) + 3,
+		((11 * $w) >> 3) + 0, ((11 * $w) >> 3) + 1, ((11 * $w) >> 3) + 2, ((11 * $w) >> 3) + 3,
+		((12 * $w) >> 3) + 0, ((12 * $w) >> 3) + 1, ((12 * $w) >> 3) + 2, ((12 * $w) >> 3) + 3,
+		((13 * $w) >> 3) + 0, ((13 * $w) >> 3) + 1, ((13 * $w) >> 3) + 2, ((13 * $w) >> 3) + 3,
+		((14 * $w) >> 3) + 0, ((14 * $w) >> 3) + 1, ((14 * $w) >> 3) + 2, ((14 * $w) >> 3) + 3,
+		((15 * $w) >> 3) + 0, ((15 * $w) >> 3) + 1, ((15 * $w) >> 3) + 2, ((15 * $w) >> 3) + 3);
+}
+
+macro char[<64>] bytes8($w, char[<64>] x)
+{
+	return swizzle(x,
+		((0 * $w) >> 3) + 0, ((0 * $w) >> 3) + 1, ((0 * $w) >> 3) + 2, ((0 * $w) >> 3) + 3,
+		((0 * $w) >> 3) + 4, ((0 * $w) >> 3) + 5, ((0 * $w) >> 3) + 6, ((0 * $w) >> 3) + 7,
+		((1 * $w) >> 3) + 0, ((1 * $w) >> 3) + 1, ((1 * $w) >> 3) + 2, ((1 * $w) >> 3) + 3,
+		((1 * $w) >> 3) + 4, ((1 * $w) >> 3) + 5, ((1 * $w) >> 3) + 6, ((1 * $w) >> 3) + 7,
+		((2 * $w) >> 3) + 0, ((2 * $w) >> 3) + 1, ((2 * $w) >> 3) + 2, ((2 * $w) >> 3) + 3,
+		((2 * $w) >> 3) + 4, ((2 * $w) >> 3) + 5, ((2 * $w) >> 3) + 6, ((2 * $w) >> 3) + 7,
+		((3 * $w) >> 3) + 0, ((3 * $w) >> 3) + 1, ((3 * $w) >> 3) + 2, ((3 * $w) >> 3) + 3,
+		((3 * $w) >> 3) + 4, ((3 * $w) >> 3) + 5, ((3 * $w) >> 3) + 6, ((3 * $w) >> 3) + 7,
+		((4 * $w) >> 3) + 0, ((4 * $w) >> 3) + 1, ((4 * $w) >> 3) + 2, ((4 * $w) >> 3) + 3,
+		((4 * $w) >> 3) + 4, ((4 * $w) >> 3) + 5, ((4 * $w) >> 3) + 6, ((4 * $w) >> 3) + 7,
+		((5 * $w) >> 3) + 0, ((5 * $w) >> 3) + 1, ((5 * $w) >> 3) + 2, ((5 * $w) >> 3) + 3,
+		((5 * $w) >> 3) + 4, ((5 * $w) >> 3) + 5, ((5 * $w) >> 3) + 6, ((5 * $w) >> 3) + 7,
+		((6 * $w) >> 3) + 0, ((6 * $w) >> 3) + 1, ((6 * $w) >> 3) + 2, ((6 * $w) >> 3) + 3,
+		((6 * $w) >> 3) + 4, ((6 * $w) >> 3) + 5, ((6 * $w) >> 3) + 6, ((6 * $w) >> 3) + 7,
+		((7 * $w) >> 3) + 0, ((7 * $w) >> 3) + 1, ((7 * $w) >> 3) + 2, ((7 * $w) >> 3) + 3,
+		((7 * $w) >> 3) + 4, ((7 * $w) >> 3) + 5, ((7 * $w) >> 3) + 6, ((7 * $w) >> 3) + 7);
+}
+
+macro void unpack_s($w, char* p, int* out, uint n, uint base)
+{
+	$if $w <= 25:
+		uint[<16>] sh = { (0 * $w) & 7, (1 * $w) & 7, (2 * $w) & 7, (3 * $w) & 7, (4 * $w) & 7, (5 * $w) & 7, (6 * $w) & 7, (7 * $w) & 7, (8 * $w) & 7, (9 * $w) & 7, (10 * $w) & 7, (11 * $w) & 7, (12 * $w) & 7, (13 * $w) & 7, (14 * $w) & 7, (15 * $w) & 7 };
+		uint[<16>] mask = (1u << $w) - 1;
+		uint[<16>] vbase = base;
+		for (uint i = 0; i < n; i += 16, p += 2 * $w)
+		{
+			uint[<16>] x = bitcast(bytes16($w, mem::load((char[<64>]*)p, 1)), uint[<16>]);
+			mem::store((uint[<16>]*)(out + i), ((x >> sh) & mask) + vbase, 1);
+		}
+	$else
+		ulong[<8>] sh = { (0 * $w) & 7, (1 * $w) & 7, (2 * $w) & 7, (3 * $w) & 7, (4 * $w) & 7, (5 * $w) & 7, (6 * $w) & 7, (7 * $w) & 7 };
+		ulong[<8>] mask = (1UL << $w) - 1;
+		uint[<8>] vbase = base;
+		for (uint i = 0; i < n; i += 8, p += $w)
+		{
+			ulong[<8>] x = bitcast(bytes8($w, mem::load((char[<64>]*)p, 1)), ulong[<8>]);
+			mem::store((uint[<8>]*)(out + i), (uint[<8>])((x >> sh) & mask) + vbase, 1);
+		}
+	$endif
+}
+
+alias UnpackSFn = fn void(char* p, int* out, uint n, uint base);
+
+fn void unpack_s1(char* p, int* out, uint n, uint base) => unpack_s(1, p, out, n, base);
+fn void unpack_s2(char* p, int* out, uint n, uint base) => unpack_s(2, p, out, n, base);
+fn void unpack_s3(char* p, int* out, uint n, uint base) => unpack_s(3, p, out, n, base);
+fn void unpack_s4(char* p, int* out, uint n, uint base) => unpack_s(4, p, out, n, base);
+fn void unpack_s5(char* p, int* out, uint n, uint base) => unpack_s(5, p, out, n, base);
+fn void unpack_s6(char* p, int* out, uint n, uint base) => unpack_s(6, p, out, n, base);
+fn void unpack_s7(char* p, int* out, uint n, uint base) => unpack_s(7, p, out, n, base);
+fn void unpack_s8(char* p, int* out, uint n, uint base) => unpack_s(8, p, out, n, base);
+fn void unpack_s9(char* p, int* out, uint n, uint base) => unpack_s(9, p, out, n, base);
+fn void unpack_s10(char* p, int* out, uint n, uint base) => unpack_s(10, p, out, n, base);
+fn void unpack_s11(char* p, int* out, uint n, uint base) => unpack_s(11, p, out, n, base);
+fn void unpack_s12(char* p, int* out, uint n, uint base) => unpack_s(12, p, out, n, base);
+fn void unpack_s13(char* p, int* out, uint n, uint base) => unpack_s(13, p, out, n, base);
+fn void unpack_s14(char* p, int* out, uint n, uint base) => unpack_s(14, p, out, n, base);
+fn void unpack_s15(char* p, int* out, uint n, uint base) => unpack_s(15, p, out, n, base);
+fn void unpack_s16(char* p, int* out, uint n, uint base) => unpack_s(16, p, out, n, base);
+fn void unpack_s17(char* p, int* out, uint n, uint base) => unpack_s(17, p, out, n, base);
+fn void unpack_s18(char* p, int* out, uint n, uint base) => unpack_s(18, p, out, n, base);
+fn void unpack_s19(char* p, int* out, uint n, uint base) => unpack_s(19, p, out, n, base);
+fn void unpack_s20(char* p, int* out, uint n, uint base) => unpack_s(20, p, out, n, base);
+fn void unpack_s21(char* p, int* out, uint n, uint base) => unpack_s(21, p, out, n, base);
+fn void unpack_s22(char* p, int* out, uint n, uint base) => unpack_s(22, p, out, n, base);
+fn void unpack_s23(char* p, int* out, uint n, uint base) => unpack_s(23, p, out, n, base);
+fn void unpack_s24(char* p, int* out, uint n, uint base) => unpack_s(24, p, out, n, base);
+fn void unpack_s25(char* p, int* out, uint n, uint base) => unpack_s(25, p, out, n, base);
+fn void unpack_s26(char* p, int* out, uint n, uint base) => unpack_s(26, p, out, n, base);
+fn void unpack_s27(char* p, int* out, uint n, uint base) => unpack_s(27, p, out, n, base);
+fn void unpack_s28(char* p, int* out, uint n, uint base) => unpack_s(28, p, out, n, base);
+fn void unpack_s29(char* p, int* out, uint n, uint base) => unpack_s(29, p, out, n, base);
+fn void unpack_s30(char* p, int* out, uint n, uint base) => unpack_s(30, p, out, n, base);
+fn void unpack_s31(char* p, int* out, uint n, uint base) => unpack_s(31, p, out, n, base);
+fn void unpack_s32(char* p, int* out, uint n, uint base) => unpack_s(32, p, out, n, base);
+
+UnpackSFn[33] unpack_s_fn = {
+	null, &unpack_s1, &unpack_s2, &unpack_s3, &unpack_s4, &unpack_s5, &unpack_s6, &unpack_s7,
+	&unpack_s8, &unpack_s9, &unpack_s10, &unpack_s11, &unpack_s12, &unpack_s13, &unpack_s14, &unpack_s15,
+	&unpack_s16, &unpack_s17, &unpack_s18, &unpack_s19, &unpack_s20, &unpack_s21, &unpack_s22, &unpack_s23,
+	&unpack_s24, &unpack_s25, &unpack_s26, &unpack_s27, &unpack_s28, &unpack_s29, &unpack_s30, &unpack_s31,
+	&unpack_s32,
+};
+
+fn void unpack(Col* c, long b, uint start, uint n, int* out) @inline
+{
+	Entry* e = &c.dir[b];
+	if (e.width == 0)
+	{
+		int[<16>] base = (int)e.min;
+		for (uint i = 0; i < n; i += 16) mem::store((int[<16>]*)(out + i), base, 1);
+		return;
+	}
+	unpack_s_fn[e.width]((char*)(c.block_words(b) + (ulong)(start / 64) * e.width), out, n, (uint)e.min);
+}
+
+// ------------------------------------------------------------------------------------------------ 1. sélection
+// Les vecteurs lus ont seize cases de marge : la dernière lecture est entière, et le masque écarte ce qui dépasse n.
+macro uint between16(int* v, uint left, int[<16>] lo, int[<16>] hi)
+{
+	int[<16>] x = mem::load((int[<16>]*)v, 1);
+	uint bits = (uint)(x.comp_ge(lo) & x.comp_le(hi)).mask_to_int();
+	return left >= 16 ? bits : bits & ((1u << left) - 1);
+}
+
+// Le langage n'a pas la compression des voies retenues. À sa place, une table : pour chaque masque de 8 bits, les
+// rangs de ses bits à un, tassés au début. Les huit rangs sont écrits d'un coup, et seuls les premiers comptent.
+char[8][256] compact @align(8);
+
+fn void level_init()
+{
+	for (uint m = 0; m < 256; m++)
+	{
+		uint k = 0;
+		for (uint b = 0; b < 8; b++)
+		{
+			if (m >> b & 1) compact[m][k++] = (char)b;
+		}
+	}
+}
+
+// Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises. Les positions sont écrites par
+// huit : pos a seize cases de marge.
+fn uint sel_between(int* v, uint n, int lo, int hi, uint base, int* pos) @inline
+{
+	int[<16>] vlo = lo;
+	int[<16>] vhi = hi;
+	uint k = 0;
+	for (uint i = 0; i < n; i += 16)
+	{
+		uint bits = between16(v + i, n - i, vlo, vhi);
+		uint low = bits & 0xFF;
+		uint high = bits >> 8;
+		int[<8>] first = (int)(base + i);
+		mem::store((int[<8>]*)(pos + k), (int[<8>])mem::load((char[<8>]*)&compact[low], 1) + first, 1);
+		k += (uint)low.popcount();
+		first += 8;
+		mem::store((int[<8>]*)(pos + k), (int[<8>])mem::load((char[<8>]*)&compact[high], 1) + first, 1);
+		k += (uint)high.popcount();
+	}
+	return k;
+}
+
+// Parmi n entrées (position, charge) : garde celles dont la valeur v[i] est entre lo et hi.
+fn uint keep_between(int* v, int* pos_in, int* pay_in, uint n, int lo, int hi, int* pos_out, int* pay_out) @inline
+{
+	int[<16>] vlo = lo;
+	int[<16>] vhi = hi;
+	uint k = 0;
+	for (uint i = 0; i < n; i += 16)
+	{
+		uint bits = between16(v + i, n - i, vlo, vhi);
+		for (uint j = 0; j < 16; j++)
+		{
+			pos_out[k] = pos_in[i + j];
+			pay_out[k] = pay_in[i + j];
+			k += bits >> j & 1;
+		}
+	}
+	return k;
+}
+
+// ------------------------------------------------------------------------------------------------ 2. agrégation de T1
+// Huit lignes à la fois : pour chacun des six groupes, un masque et cinq additions masquées. La boucle des groupes
+// est déroulée à la compilation ($for) : les trente accumulateurs tiennent dans des registres.
+fn void t1_aggregate(Agg1* agg, int* grp, int* qty, int* ext, int* disc, long* dp, long* ch, int* ship, int cut, uint n,
+                     int* sel) @inline
+{
+	long[<8>][5][6] acc;
+	long[6] cnt;
+	long[<8>] zero;
+	int[<8>] vcut = cut;
+	int[<8>] ramp = { 0, 1, 2, 3, 4, 5, 6, 7 };
+	for (uint i = 0; i < n; i += 8)
+	{
+		bool[<8>] live = ramp.comp_lt((int[<8>])(int)(n - i));
+		if (ship) live = live & mem::load((int[<8>]*)(ship + i), 1).comp_le(vcut);
+		int[<8>] g8 = mem::load((int[<8>]*)(grp + i), 1);
+		long[<8>] q = (long[<8>])mem::load((int[<8>]*)(qty + i), 1);
+		long[<8>] e = (long[<8>])mem::load((int[<8>]*)(ext + i), 1);
+		long[<8>] d = (long[<8>])mem::load((int[<8>]*)(disc + i), 1);
+		long[<8>] x = mem::load((long[<8>]*)(dp + i), 1);
+		long[<8>] y = mem::load((long[<8>]*)(ch + i), 1);
+		$for var $g = 0; $g < 6; $g++:
+		{
+			bool[<8>] m = g8.comp_eq((int[<8>])$g) & live;
+			acc[$g][0] += math::select(m, q, zero);
+			acc[$g][1] += math::select(m, e, zero);
+			acc[$g][2] += math::select(m, x, zero);
+			acc[$g][3] += math::select(m, y, zero);
+			acc[$g][4] += math::select(m, d, zero);
+			cnt[$g] += ((uint)m.mask_to_int()).popcount();
+		}
+		$endfor
+	}
+	$for var $g = 0; $g < 6; $g++:
+		agg[$g].qty += acc[$g][0].sum();
+		agg[$g].base += acc[$g][1].sum();
+		agg[$g].disc_price += acc[$g][2].sum();
+		agg[$g].charge += acc[$g][3].sum();
+		agg[$g].disc += acc[$g][4].sum();
+		agg[$g].count += cnt[$g];
+	$endfor
+}
+
+// ------------------------------------------------------------------------------------------------ 3. sous-chaînes
+// Candidates parmi les 64 positions qui partent de p : premier octet de l'aiguille en p + i, dernier en p + i + m - 1.
+fn ulong search_candidates(char* p, uint m, char c0, char c1) @inline
+{
+	char[<64>] a = mem::load((char[<64>]*)p, 1);
+	char[<64>] b = mem::load((char[<64>]*)(p + m - 1), 1);
+	return (ulong)(a.comp_eq((char[<64>])c0) & b.comp_eq((char[<64>])c1)).mask_to_int();
+}
