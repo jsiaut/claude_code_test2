@@ -18,8 +18,8 @@ import os, re, subprocess, sys, zlib
 OLAP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP = re.compile(r"(CHECKLIST\.md|build\.sh|go\.mod|\.csproj)$")
 SPECIAL = re.compile(r"(olap_special\.h(pp)?|special\.(rs|go|d|nim|odin|c3|swift|jl)|Special\.(java|cs)|olap_s\.zig|engine-level_s\.adb)$")
-# Commentaires. Par défaut (C, C++, Rust, Go, Java, C#, Zig, D, Odin, C3, Swift) : « // » jusqu'à la fin de la ligne et
-# « /* ... */ ».
+# Commentaires. Par défaut (C, C++, Rust, Go, Java, C#, Zig, D, Odin, C3, Swift, Chapel) : « // » jusqu'à la fin de la
+# ligne et « /* ... */ ».
 # Sinon, par langage : une liste d'expressions dont le texte reconnu est retiré ; quand l'expression a un groupe, il
 # est gardé (une chaîne littérale, que l'expression reconnaît pour ne pas y voir un commentaire).
 LINE_COMMENT = re.compile(r"//.*")
@@ -34,7 +34,7 @@ COMMENTS = {
     "julia": [re.compile(r'("[^"\n]*")|#.*')],
     "oxcaml": [re.compile(r'("[^"\n]*")|\(\*.*?\*\)', re.S)],
     # « -- » et « {- ... -} » ; « {-# ... #-} » est une directive, donc du code
-    "haskell": [re.compile(r'("[^"\n]*")|\{-(?!#).*?-\}|--.*', re.S)],
+    "haskell": [re.compile(r'("[^"\n]*")|\{-(?!#).*?-\}|--[^\n]*', re.S)],
 }
 ESCAPES = {
     "c": [],  # le langage entier est sans vérification : rien à compter
@@ -65,6 +65,8 @@ ESCAPES = {
                ("fonctions C appelées directement", r"\bexternal c_\w+"), ("Obj.magic", r"\bObj\.magic\b")],
     "haskell": [("accès par adresse", r"\b(peek|poke)(ByteOff|ElemOff)?\b|\b[rw](i|64|32|8|p)\b"),
                 ("fonctions C importées", r"\bforeign import\b"), ("primitives non boxées", r"\b\w+#")],
+    "chapel": [("pointeurs C", r"\bc_ptr(To)?\b"), ("déréférencements", r"\.deref\(\)"),
+               ("fonctions du système déclarées", r"\bextern proc\b")],
 }
 SIMD = {
     "c": r"_mm\d*_\w+", "cpp": r"_mm\d*_\w+", "rust": r"_mm\d*_\w+", "go": r"\barchsimd\.\w+",
