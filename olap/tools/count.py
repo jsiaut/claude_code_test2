@@ -71,7 +71,8 @@ ESCAPES = {
                ("fonctions du système déclarées", r"\bextern proc\b")],
     "mojo": [("pointeurs non vérifiés", r"\bunsafe_(offset|bitcast|load|alloc|memcpy|memset_zero)\b"),
              ("adresses entières", r"\bunsafe_from_address\b"), ("fonctions du système", r"\bexternal_call\["),
-             ("module privé de l'exécutif", r"\b_asyncrt\b")],
+             ("module privé de l'exécutif", r"\b_asyncrt\b"),
+             ("intrinsèque de LLVM par son nom, assembleur en ligne", r"\b(llvm_intrinsic|inlined_assembly)\[")],
 }
 SIMD = {
     "c": r"_mm\d*_\w+", "cpp": r"_mm\d*_\w+", "rust": r"_mm\d*_\w+", "go": r"\barchsimd\.\w+",
@@ -81,6 +82,7 @@ SIMD = {
     "nim": r"\b(M512|M256)\b|importc: \"_mm\w+\"|__builtin_prefetch",
     "odin": r"\bsimd\.\w+|#simd\[|\bintrinsics\.(unaligned_load|unaligned_store|non_temporal_store|prefetch_read_data|count_ones)|_mm_sfence",
     "c3": r"\[<\d+>\]|\bswizzle\(|\bmem::(load|store)\(|\.comp_(eq|ge|le|lt)\(|\.mask_to_int\(|\bmath::select\(|@prefetch\(",
+    "mojo": r"\b(I16|U16|I8|L8|W8|B64)\b|\bSIMD\[|\b(compressed_store|pack_bits|permute_bytes|stream_store|fetch)\(|\bprefetch\[",
 }
 
 

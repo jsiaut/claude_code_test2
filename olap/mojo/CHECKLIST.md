@@ -3,12 +3,17 @@
 * **Chaîne** : Mojo 1.2.0, `mojo build -D ASSERT=none` (optimisation au niveau 3 et processeur de la machine par
   défaut).
 * **Bibliothèques tierces** : aucune (bibliothèque standard `std`).
-* **Niveaux** : portable. Le niveau spécialisé n'est pas écrit.
+* **Niveaux** : portable et spécialisé (`-D SPECIAL=true`), dans le même fichier : le niveau spécialisé est fait des
+  branches `comptime if SPECIAL`. Tout ce que spécialise la référence l'est : décodage, sélection, agrégation de T1,
+  recherche de sous-chaîne, répartition par tampons et écriture non temporelle, préchargement.
 * **Échappatoires** : pointeurs non vérifiés partout (`Pointer[..., MutUntrackedOrigin]`, `unsafe_offset`,
   `unsafe_bitcast`, `unsafe_load`, mémoire de `unsafe_alloc`) ; adresses rangées comme des entiers
   (`unsafe_from_address`) ; fonctions de la bibliothèque C appelées par leur nom (`external_call` : `madvise`,
   `open`, `lseek`, `read`, `close`, `write`, `memcmp`) ; module privé de l'exécutif (`std.runtime._asyncrt`) pour
-  les fils ; `-D ASSERT=none` (assertions de la bibliothèque coupées).
+  les fils ; `-D ASSERT=none` (assertions de la bibliothèque coupées). Au niveau spécialisé : types vectoriels du
+  langage (`SIMD[...]`) et ses intrinsèques (`compressed_store`, `prefetch`, `pack_bits`) ; une intrinsèque de LLVM
+  appelée par son nom (`llvm_intrinsic` : la permutation d'octets) ; assembleur en ligne (`inlined_assembly` :
+  l'écriture non temporelle et `sfence`).
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -61,3 +66,15 @@
   `+` est dépréciée (`unsafe_offset`).
 * `as_c_string_span().ptr()`, la forme non dépréciée pour passer un chemin à `open`, arrête ici le compilateur
   (« recursive reference to declaration ») : le chemin est copié dans une zone terminée par un octet nul.
+
+**Ce que le niveau spécialisé a appris** (29 novembre 2026, v7.1).
+
+* Le langage a les types vectoriels, les comparaisons en masques, la compression et le préchargement. Il n'a ni la
+  permutation d'octets à indices variables sur 512 bits, ni l'écriture non temporelle : la première passe par une
+  intrinsèque de LLVM appelée par son nom, la seconde par l'assembleur en ligne.
+* Le langage n'a pas de variables globales où ranger les tables du décodage : comme au niveau portable, chaque
+  largeur a son instance, et les indices de la permutation et les décalages y sont des constantes. T1 est à 0,83
+  fois le temps du niveau spécialisé de C, qui lit ces valeurs dans des tables.
+* Mesuré hors campagne, à quatre fils : ce niveau est à 1 % de celui de C en moyenne géométrique. T6 est à 1,20 :
+  le décodage aux positions retenues reste une boucle scalaire, que le compilateur ne vectorise pas.
+* Les colonnes sont chargées avec 64 octets de marge au lieu de 8 : le décodage spécialisé lit 64 octets d'un coup.

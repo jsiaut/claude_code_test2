@@ -1,6 +1,7 @@
 # v7 (docs/V7.md ; olap/SPEC.md) : banc OLAP en Mojo, porté de la référence C (olap/c/olap.c), même architecture.
-# Niveau portable : aucune vectorisation explicite, aucune construction propre à une famille de processeurs.
-# Bibliothèque standard seulement (std).
+# Bibliothèque standard seulement (std). Deux niveaux dans ce fichier (olap/SPEC.md, 7), choisis à la compilation :
+# portable (aucune vectorisation explicite, aucune construction propre à une famille de processeurs) ; spécialisé,
+# sous -D SPECIAL=true (AVX-512 : F, BW, DQ, VL, VBMI), dans les branches « comptime if SPECIAL ».
 #
 # Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
 #   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
@@ -12,11 +13,13 @@
 # collection et lue par des pointeurs non vérifiés ; les structures de la référence (table, liste, tampons de
 # partition) gardent leur forme : des mots à des positions fixes.
 from std.time import perf_counter_ns
-from std.sys import argv
+from std.sys import argv, get_defined_bool, inlined_assembly
+from std.sys.intrinsics import compressed_store, llvm_intrinsic, prefetch, PrefetchOptions
 from std.ffi import external_call
-from std.bit import count_trailing_zeros
+from std.bit import count_trailing_zeros, pop_count
 from std.memory.alloc import unsafe_alloc
-from std.memory import unsafe_memcpy, unsafe_memset_zero
+from std.memory import bitcast, pack_bits, unsafe_memcpy, unsafe_memset_zero
+from std.simd import SIMD
 from std.atomic import Atomic, Ordering
 from std.collections import List, Array
 from std.runtime._asyncrt import create_task
@@ -31,6 +34,18 @@ comptime ARENA_BLOCK = 32 << 20   # octets d'un bloc d'arène
 comptime HUGE_PAGE = 1 << 21      # octets d'une page large
 comptime K1: UInt64 = 0x9E3779B97F4A7C15
 comptime K2: UInt64 = 0xC2B2AE3D27D4EB4F
+
+# Niveau spécialisé : types vectoriels du langage ; compression et préchargement par ses intrinsèques ; permutation
+# d'octets par une intrinsèque de LLVM appelée par son nom ; écriture non temporelle par l'assembleur en ligne.
+comptime SPECIAL = get_defined_bool["SPECIAL", False]()
+comptime LEVEL = "s" if SPECIAL else "p"
+comptime AHEAD = 16               # tuples d'avance pour le préchargement
+comptime I16 = SIMD[DType.int32, 16]
+comptime U16 = SIMD[DType.uint32, 16]
+comptime I8 = SIMD[DType.int32, 8]
+comptime L8 = SIMD[DType.int64, 8]
+comptime W8 = SIMD[DType.uint64, 8]
+comptime B64 = SIMD[DType.uint8, 64]
 
 comptime P = Pointer[UInt8, MutUntrackedOrigin]
 comptime P32 = Pointer[Int32, MutUntrackedOrigin]
@@ -95,6 +110,11 @@ def rp(p: P, o: Int) -> P:  # une adresse qui ne manque pas
 @inline(.always)
 def wp(p: P, o: Int, v: P):
     wi(p, o, Int(v))
+
+@inline(.always)
+def fetch(p: P):  # préchargement de la ligne de cache, au niveau spécialisé seulement
+    comptime if SPECIAL:
+        prefetch[PrefetchOptions().for_read().high_locality().to_data_cache()](p)
 
 # Petites structures, alignées sur une ligne de cache et mises à zéro.
 def structs(n: Int) -> P:
@@ -250,7 +270,7 @@ def col_open(data_dir: String, table: String, name: String) raises -> Col:
         raise Error("ouverture de " + path)
     var size = external_call["lseek", Int](fd, 0, Int32(2))  # SEEK_END
     _ = external_call["lseek", Int](fd, 0, Int32(0))
-    var base = huge_alloc(size + 8)
+    var base = huge_alloc(size + 64)  # 64 octets de marge : le décodage spécialisé lit 64 octets d'un coup
     var got = 0
     while got < size:
         var n = external_call["read", Int](fd, at(base, got), size - got)
@@ -334,15 +354,72 @@ def unpack_width(w: Int, inp: PU64, dst: P32, n: Int, base: Int32):
             unpack_w[k](inp, dst, n, base)
             return
 
-# Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64.
+# Niveau spécialisé. Seize valeurs à la fois (largeur de 25 bits au plus) : elles occupent 2 x largeur octets ; une
+# permutation d'octets (vpermb) amène dans chaque voie de 32 bits les 4 octets où commence sa valeur, un décalage
+# variable la cale, un masque la borne. Au-delà de 25 bits : huit valeurs à la fois dans des voies de 64 bits. Les
+# indices et les décalages sont des constantes de l'instance ; les 64 octets sont lus en entier (marge de col_open).
+@inline(.always)
+def permute_bytes(x: B64, idx: B64) -> B64:
+    return llvm_intrinsic["llvm.x86.avx512.permvar.qi.512", B64, has_side_effect=False](x, idx)
+
+@inline(.never)
+def unpack_s[W: Int](inp: P, dst: P32, n: Int, base: Int32):
+    var idx = B64(0)
+    var p = inp
+    var i = 0
+    comptime if W <= 25:
+        var sh = U16(0)
+        comptime for j in range(16):
+            comptime for k in range(4):
+                idx[4 * j + k] = UInt8(((j * W) >> 3) + k)
+            sh[j] = UInt32((j * W) & 7)
+        var mask = U16(UInt32((1 << W) - 1))
+        var vbase = I16(base)
+        while i < n:
+            var x = bitcast[DType.uint32, 16](permute_bytes(p.unsafe_load[width=64, alignment=1](0), idx))
+            dst.unsafe_offset(i).unsafe_store[alignment=4](0, bitcast[DType.int32, 16]((x >> sh) & mask) + vbase)
+            p = p.unsafe_offset(2 * W)
+            i += 16
+    else:
+        var sh = W8(0)
+        comptime for j in range(8):
+            comptime for k in range(8):
+                idx[8 * j + k] = UInt8(((j * W) >> 3) + k)
+            sh[j] = UInt64((j * W) & 7)
+        var mask = W8(UInt64((1 << W) - 1))
+        var vbase = I8(base)
+        while i < n:
+            var x = bitcast[DType.uint64, 8](permute_bytes(p.unsafe_load[width=64, alignment=1](0), idx))
+            dst.unsafe_offset(i).unsafe_store[alignment=4](0, ((x >> sh) & mask).cast[DType.int32]() + vbase)
+            p = p.unsafe_offset(W)
+            i += 8
+
+@inline(.never)
+def unpack_width_s(w: Int, inp: P, dst: P32, n: Int, base: Int32):
+    comptime for k in range(1, 33):
+        if w == k:
+            unpack_s[k](inp, dst, n, base)
+            return
+
+# Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64 (de 16 au
+# niveau spécialisé).
 def unpack(c: Col, b: Int, start: Int, n: Int, dst: P32):
     var w = e_width(c, b)
     var base = Int32(e_min(c, b))
-    if w == 0:
-        for i in range(n):
-            dst[unsafe_offset=i] = base
-        return
-    unpack_width(w, pu64(c.data, e_data_off(c, b) + 8 * ((start >> 6) * w)), dst, n, base)
+    comptime if SPECIAL:
+        if w == 0:
+            var i = 0
+            while i < n:
+                dst.unsafe_offset(i).unsafe_store[alignment=4](0, I16(base))
+                i += 16
+            return
+        unpack_width_s(w, at(c.data, e_data_off(c, b) + 8 * ((start >> 6) * w)), dst, n, base)
+    else:
+        if w == 0:
+            for i in range(n):
+                dst[unsafe_offset=i] = base
+            return
+        unpack_width(w, pu64(c.data, e_data_off(c, b) + 8 * ((start >> 6) * w)), dst, n, base)
 
 # Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : dst[i] est celle de pos[i].
 @inline(.always)
@@ -456,6 +533,10 @@ def map_find_h(m: P, key: Int, h: UInt64) -> Int:
 @inline(.always)
 def map_find(m: P, key: Int) -> Int:
     return map_find_h(m, key, hash_int(key))
+
+@inline(.always)
+def map_fetch(m: P, key: Int):  # précharge la case où tombe la clé (niveau spécialisé)
+    fetch(at(rp(m, 0), 16 * slot(hash_int(key), ri(m, 8))))
 
 @inline(.always)
 def map_get(m: P, key: Int) -> Int:  # valeur d'une clé présente
@@ -674,9 +755,31 @@ def t1_exprs(s: Scratch, n: Int):
 # Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement. La boucle est
 # déroulée quatre fois à la main.
 @inline(.always)
+def ramp16() -> I16:  # 0, 1, ..., 15
+    var r = I16(0)
+    comptime for j in range(16):
+        r[j] = Int32(j)
+    return r
+
+# Niveau spécialisé : masque des valeurs de v[i .. i + 16) comprises entre lo et hi ; ce qui dépasse n est écarté.
+@inline(.always)
+def between16(v: P32, i: Int, n: Int, lo: I16, hi: I16) -> SIMD[DType.bool, 16]:
+    var x = v.unsafe_offset(i).unsafe_load[width=16, alignment=4](0)
+    return x.ge(lo) & x.le(hi) & ramp16().lt(I16(Int32(n - i)))
+
+@inline(.always)
 def sel_between(v: P32, n: Int, lo: Int32, hi: Int32, base: Int, pos: P32) -> Int:
     var k = 0
     var i = 0
+    comptime if SPECIAL:  # comparaison de 16 valeurs et compression des positions retenues
+        var idx = ramp16() + I16(Int32(base))
+        while i < n:
+            var m = between16(v, i, n, I16(lo), I16(hi))
+            compressed_store(idx, pos.unsafe_offset(k), m)
+            k += Int(pop_count(pack_bits(m)))
+            idx += I16(16)
+            i += 16
+        return k
     while i + 4 <= n:
         comptime for j in range(4):
             var x = v[unsafe_offset=i + j]
@@ -695,6 +798,14 @@ def sel_between(v: P32, n: Int, lo: Int32, hi: Int32, base: Int, pos: P32) -> In
 def keep_between(v: P32, pos_in: P32, pay_in: P32, n: Int, lo: Int32, hi: Int32, pos_out: P32, pay_out: P32) -> Int:
     var k = 0
     var i = 0
+    comptime if SPECIAL:
+        while i < n:
+            var m = between16(v, i, n, I16(lo), I16(hi))
+            compressed_store(pos_in.unsafe_offset(i).unsafe_load[width=16, alignment=4](0), pos_out.unsafe_offset(k), m)
+            compressed_store(pay_in.unsafe_offset(i).unsafe_load[width=16, alignment=4](0), pay_out.unsafe_offset(k), m)
+            k += Int(pop_count(pack_bits(m)))
+            i += 16
+        return k
     while i + 4 <= n:
         comptime for j in range(4):
             var x = v[unsafe_offset=i + j]
@@ -724,8 +835,43 @@ def t1_add(agg: P, grp: P32, qty: P32, ext: P32, disc: P32, dp: P64, ch: P64, i:
     add_to(agg, o + 40, 1)
 
 @inline(.always)
+def load8(p: P32, i: Int) -> I8:
+    return p.unsafe_offset(i).unsafe_load[width=8, alignment=4](0)
+
+@inline(.always)
 def t1_aggregate(agg: P, grp: P32, qty: P32, ext: P32, disc: P32, dp: P64, ch: P64, filter: Bool, ship: P32, cut: Int32,
                  n: Int, sel: P32):
+    comptime if SPECIAL:  # huit lignes à la fois : pour chacun des six groupes, un masque et cinq additions masquées
+        var acc = Array[L8, 30](fill=L8(0))
+        var cnt = Array[Int, 6](fill=0)
+        var ramp = I8(0)
+        comptime for j in range(8):
+            ramp[j] = Int32(j)
+        var i = 0
+        while i < n:
+            var live = ramp.lt(I8(Int32(n - i)))
+            if filter:
+                live = live & load8(ship, i).le(I8(cut))
+            var g8 = load8(grp, i)
+            var q = load8(qty, i).cast[DType.int64]()
+            var e = load8(ext, i).cast[DType.int64]()
+            var d = load8(disc, i).cast[DType.int64]()
+            var x = dp.unsafe_offset(i).unsafe_load[width=8, alignment=8](0)
+            var y = ch.unsafe_offset(i).unsafe_load[width=8, alignment=8](0)
+            comptime for g in range(6):
+                var m = g8.eq(I8(Int32(g))) & live
+                acc[5 * g] = m.select(acc[5 * g] + q, acc[5 * g])
+                acc[5 * g + 1] = m.select(acc[5 * g + 1] + e, acc[5 * g + 1])
+                acc[5 * g + 2] = m.select(acc[5 * g + 2] + x, acc[5 * g + 2])
+                acc[5 * g + 3] = m.select(acc[5 * g + 3] + y, acc[5 * g + 3])
+                acc[5 * g + 4] = m.select(acc[5 * g + 4] + d, acc[5 * g + 4])
+                cnt[g] += Int(pop_count(pack_bits(m)))
+            i += 8
+        comptime for g in range(6):
+            comptime for j in range(5):
+                add_to(agg, 64 * g + 8 * j, Int(acc[5 * g + j].reduce_add()))
+            add_to(agg, 64 * g + 40, cnt[g])
+        return
     if not filter:
         for i in range(n):
             t1_add(agg, grp, qty, ext, disc, dp, ch, i)
@@ -738,13 +884,23 @@ def t1_aggregate(agg: P, grp: P32, qty: P32, ext: P32, disc: P32, dp: P64, ch: P
 # Tampons d'un fil : pour chaque partition, une liste de morceaux de CHUNK octets pris dans son arène. Structure :
 # quatre tableaux de NPART adresses (place du prochain tuple, fin du morceau en cours, premier et dernier
 # morceau), la taille d'un tuple, l'arène. Un morceau commence par 64 octets : suivant, octets pris (32 bits).
-comptime PARTS_SIZE = 32 * NPART + 64
+# Niveau spécialisé : chaque partition a un tampon de 64 octets ; plein, il part d'un trait dans le morceau, sans
+# passer par le cache. La structure a deux champs de plus : l'adresse des NPART tampons, et l'occupation de chacun
+# (un octet) ; P_CUR désigne alors la place du prochain tampon dans le morceau.
+comptime PARTS_SIZE = 33 * NPART + 64
 comptime P_CUR = 0
 comptime P_END = 8 * NPART
 comptime P_HEAD = 16 * NPART
 comptime P_TAIL = 24 * NPART
 comptime P_TSIZE = 32 * NPART
 comptime P_ARENA = 32 * NPART + 8
+comptime P_WC = 32 * NPART + 16
+comptime P_FILL = 32 * NPART + 64
+
+@inline(.always)
+def stream_store(dst: P, src: P):  # 64 octets alignés, écrits sans passer par le cache
+    var v = src.unsafe_load[width=64, alignment=64](0)
+    inlined_assembly["vmovntdq $0, ($1)", NoneType, constraints="v,r,~{memory}", has_side_effect=True](v, dst)
 
 @inline(.always)
 def parts_of(base: P, tid: Int) -> P:
@@ -752,6 +908,10 @@ def parts_of(base: P, tid: Int) -> P:
 
 def parts_init(p: P, a: P, tsize: Int):
     unsafe_memset_zero(p, 32 * NPART)
+    comptime if SPECIAL:
+        unsafe_memset_zero(at(p, P_FILL), NPART)
+        if ri(p, P_WC) == 0:
+            wp(p, P_WC, huge_alloc(64 * NPART))
     wi(p, P_TSIZE, tsize)
     wp(p, P_ARENA, a)
 
@@ -775,17 +935,41 @@ def parts_chunk(p: P, k: Int) -> Int:
 # Rend l'adresse du prochain tuple (de tsize octets) de la partition k.
 @inline(.always)
 def parts_push(p: P, tsize: Int, k: Int) -> P:
-    var t = ri(p, P_CUR + 8 * k)
-    if t == ri(p, P_END + 8 * k):
-        t = parts_chunk(p, k)
-    wi(p, P_CUR + 8 * k, t + tsize)
-    return to_ptr(t)
+    comptime if SPECIAL:
+        var f = r8(p, P_FILL + k)
+        var buf = ri(p, P_WC) + 64 * k
+        if f == 64:  # tampon plein : il est vidé avant de resservir
+            var dst = ri(p, P_CUR + 8 * k)
+            if dst == ri(p, P_END + 8 * k):
+                dst = parts_chunk(p, k)
+            stream_store(to_ptr(dst), to_ptr(buf))
+            wi(p, P_CUR + 8 * k, dst + 64)
+            f = 0
+        p[unsafe_offset=P_FILL + k] = UInt8(f + tsize)
+        return to_ptr(buf + f)
+    else:
+        var t = ri(p, P_CUR + 8 * k)
+        if t == ri(p, P_END + 8 * k):
+            t = parts_chunk(p, k)
+        wi(p, P_CUR + 8 * k, t + tsize)
+        return to_ptr(t)
 
 def parts_close(p: P):
     for k in range(NPART):
+        comptime if SPECIAL:
+            var f = r8(p, P_FILL + k)
+            if f != 0:
+                var dst = ri(p, P_CUR + 8 * k)
+                if dst == ri(p, P_END + 8 * k):
+                    dst = parts_chunk(p, k)
+                unsafe_memcpy(dest=to_ptr(dst), src=to_ptr(ri(p, P_WC) + 64 * k), count=f)
+                wi(p, P_CUR + 8 * k, dst + f)
+                p[unsafe_offset=P_FILL + k] = 0
         var t = ri(p, P_TAIL + 8 * k)
         if t != 0:
             w32(to_ptr(t), 8, ri(p, P_CUR + 8 * k) - (t + 64))
+    comptime if SPECIAL:
+        inlined_assembly["sfence", NoneType, constraints="~{memory}", has_side_effect=True]()
 
 def parts_count(base: P, nt: Int, k: Int) -> Int:
     var n = 0
@@ -891,6 +1075,14 @@ comptime HIGHS: UInt64 = 0x8080808080808080
 def zero_bytes(x: UInt64) -> UInt64:  # bit de poids fort de chaque octet nul de x, exactement
     return ~(((x & ~HIGHS) + ~HIGHS) | x) & HIGHS
 
+# Niveau spécialisé : candidates parmi les 64 positions qui partent de p ; premier octet de l'aiguille en p + i,
+# dernier en p + i + m - 1.
+@inline(.always)
+def search_candidates(p: P, m: Int, c0: Int, c1: Int) -> UInt64:
+    var a = p.unsafe_load[width=64, alignment=1](0)
+    var b = p.unsafe_offset(m - 1).unsafe_load[width=64, alignment=1](0)
+    return UInt64(pack_bits(a.eq(B64(UInt8(c0))) & b.eq(B64(UInt8(c1)))))
+
 def search_block(buf: P, nbytes: Int, len: P32, needle: P, m: Int, rows: P32) -> Int:
     var r = 0
     var k = 0
@@ -903,19 +1095,32 @@ def search_block(buf: P, nbytes: Int, len: P32, needle: P, m: Int, rows: P32) ->
     var i = 0
     while i < stop:
         var cand: UInt64 = 0
-        # boucle serrée sur les mots sans candidate
-        while i + 8 <= stop:
-            cand = zero_bytes((r64(buf, i) ^ first) | (r64(buf, i + m - 1) ^ last))
+        var step = 8
+        var shift = 3  # un bit candidat par octet du mot : rang du bit / 8
+        comptime if SPECIAL:
+            # 64 positions d'un coup, un bit candidat par position ; la boucle ne s'arrête qu'à une candidate
+            while i + 64 + m - 1 <= nbytes:
+                cand = search_candidates(at(buf, i), m, n0, n1)
+                if cand != 0:
+                    break
+                i += 64
             if cand != 0:
-                break
-            i += 8
-        if cand == 0:  # fin du bloc : moins de 8 positions, octet par octet
-            for j in range(i, stop):
-                if r8(buf, j) == n0 and r8(buf, j + m - 1) == n1:
-                    cand |= UInt64(0x80) << UInt64(8 * (j - i))
-        var next = i + 8
+                step = 64
+                shift = 0
+        if cand == 0:
+            # boucle serrée sur les mots sans candidate
+            while i + 8 <= stop:
+                cand = zero_bytes((r64(buf, i) ^ first) | (r64(buf, i + m - 1) ^ last))
+                if cand != 0:
+                    break
+                i += 8
+            if cand == 0:  # fin du bloc : moins de 8 positions, octet par octet
+                for j in range(i, stop):
+                    if r8(buf, j) == n0 and r8(buf, j + m - 1) == n1:
+                        cand |= UInt64(0x80) << UInt64(8 * (j - i))
+        var next = i + step
         while cand != 0:
-            var hit = i + (Int(count_trailing_zeros(cand)) >> 3)  # un bit candidat par octet du mot : rang du bit / 8
+            var hit = i + (Int(count_trailing_zeros(cand)) >> shift)
             cand &= cand - 1
             if not same_short(at(buf, hit + 1), at(needle, 1), m - 2):
                 continue
@@ -1195,6 +1400,10 @@ def t9_line_task(c: Ctx, tid: Int):
                 unpack_sel(l_qty, b, s.pos, k, s.e)
                 unpack_sel(l_ext, b, s.pos, k, s.f)
                 unpack_sel(l_disc, b, s.pos, k, s.g)
+                comptime if SPECIAL:
+                    for i in range(k):  # les cases des deux tables sont préchargées pour tout le vecteur
+                        map_fetch(ps, (Int(s.b[unsafe_offset=i]) << 32) | Int(s.c[unsafe_offset=i]))
+                        map_fetch(supp, Int(s.c[unsafe_offset=i]))
                 for i in range(k):
                     var sk = Int(s.c[unsafe_offset=i])
                     var okey = Int(s.d[unsafe_offset=i])
@@ -1273,6 +1482,9 @@ def t9_join_task(c: Ctx, tid: Int):
                 var p = at(chunk, 64)
                 var e = at(chunk, 64 + r32(chunk, 8))
                 while p != e:
+                    comptime if SPECIAL:
+                        if Int(p) + 8 * AHEAD < Int(e):
+                            map_fetch(m, r32(p, 8 * AHEAD))
                     var cell = map_find(m, r32(p, 0))
                     if cell != 0:
                         var year = year_of(c.years, r32(p, 4))
@@ -1454,6 +1666,9 @@ def t18_agg_task(c: Ctx, tid: Int):  # une partition : somme par commande ; gard
                 var p = at(chunk, 64)
                 var e = at(chunk, 64 + r32(chunk, 8))
                 while p != e:
+                    comptime if SPECIAL:
+                        if Int(p) + 8 * AHEAD < Int(e):
+                            map_fetch(m, r32(p, 8 * AHEAD))
                     add_to(map_upsert(m, r32(p, 0)), 8, r32(p, 4))
                     p = at(p, 8)
                 ch = ri(chunk, 0)
@@ -1905,6 +2120,9 @@ def c4_count_task(c: Ctx, tid: Int):
                 var p = at(chunk, 64)
                 var e = at(chunk, 64 + r32(chunk, 8))
                 while p != e:
+                    comptime if SPECIAL:
+                        if Int(p) + 8 * AHEAD < Int(e):
+                            map_fetch(m, ri(p, 8 * AHEAD))
                     var key = ri(p, 0)
                     if key == -1:  # la valeur qui marque les cases vides est comptée à part
                         minus1 = 1
@@ -2029,6 +2247,16 @@ def cs_agg_task(c: Ctx, tid: Int):
                 var p = at(chunk, 64)
                 var e = at(chunk, 64 + r32(chunk, 8))
                 while p != e:
+                    comptime if SPECIAL:
+                        # à AHEAD tuples : la case et les octets du tuple ; à mi-distance : les octets de la case
+                        if Int(p) + 32 * AHEAD < Int(e):
+                            var cells = rp(m, 0)
+                            var mask = ri(m, 8)
+                            fetch(at(cells, 32 * slot(r64(p, 32 * AHEAD), mask)))
+                            fetch(at(bytes, ri(p, 32 * AHEAD + 16)))
+                            var near = at(cells, 32 * slot(r64(p, 16 * AHEAD), mask))
+                            if r64(near, 0) == r64(p, 16 * AHEAD):
+                                fetch(at(bytes, ri(near, 16)))
                     smap_add(m, r64(p, 0), ri(p, 8), ri(p, 16), r32(p, 24))
                     p = at(p, 32)
                 ch = ri(chunk, 0)
@@ -2231,7 +2459,7 @@ def main() raises:
         else:
             cs_run(c, res)
         var dt = Int(perf_counter_ns() - t0)
-        var line = "RESULT;" + query + ";p;" + String(nt) + ";" + String(r) + ";" + seconds(dt) + ";"
+        var line = "RESULT;" + query + ";" + LEVEL + ";" + String(nt) + ";" + String(r) + ";" + seconds(dt) + ";"
         line += hex16(fnv1a(res)) + "\n"
         _ = external_call["write", Int](Int32(1), line.unsafe_ptr(), line.byte_length())
         if print_result and r == reps - 1:
