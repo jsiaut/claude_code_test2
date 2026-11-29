@@ -48,7 +48,16 @@ public final class Olap {
     static void putLong(long a, long v) { MEM.set(JAVA_LONG_UNALIGNED, a, v); }
     static void putInt(long a, int v) { MEM.set(JAVA_INT_UNALIGNED, a, v); }
     static void fill(long a, long n, byte v) { MEM.asSlice(a, n).fill(v); }
-    static boolean same(long a, long b, long n) { return MemorySegment.mismatch(MEM, a, a + n, MEM, b, b + n) < 0; }
+    /** Octets égaux. À partir de 32 octets : la fonction de la bibliothèque C, comme la référence (appel sans changement
+     *  d'état du fil) ; en dessous, où l'appel coûterait plus que la comparaison, celle de MemorySegment. */
+    static boolean same(long a, long b, long n) {
+        if (n < 32) return MemorySegment.mismatch(MEM, a, a + n, MEM, b, b + n) < 0;
+        try {
+            return (int) MEMCMP.invokeExact(a, b, n) == 0;
+        } catch (Throwable t) {
+            throw new IllegalStateException(t);
+        }
+    }
     /** Ordre des chaînes d'octets, comme memcmp puis la longueur. */
     static int compare(long a, long na, long b, long nb) {
         final long n = Math.min(na, nb), d = MemorySegment.mismatch(MEM, a, a + n, MEM, b, b + n);
@@ -56,13 +65,15 @@ public final class Olap {
     }
 
     // Toute la mémoire hors tas vient du système par zones alignées sur 2 Mio et signalées comme pages larges.
-    static final MethodHandle ALIGNED_ALLOC, MADVISE;
+    static final MethodHandle ALIGNED_ALLOC, MADVISE, MEMCMP;
     static {
         final Linker linker = Linker.nativeLinker();
         ALIGNED_ALLOC = linker.downcallHandle(linker.defaultLookup().find("aligned_alloc").orElseThrow(),
                 FunctionDescriptor.of(ADDRESS, JAVA_LONG, JAVA_LONG));
         MADVISE = linker.downcallHandle(linker.defaultLookup().find("madvise").orElseThrow(),
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT));
+        MEMCMP = linker.downcallHandle(linker.defaultLookup().find("memcmp").orElseThrow(),
+                FunctionDescriptor.of(JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_LONG), Linker.Option.critical(false));
     }
     static long hugeAlloc(long n) {
         n = (n + HUGE_PAGE - 1) & -HUGE_PAGE;

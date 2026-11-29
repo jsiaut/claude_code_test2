@@ -5,8 +5,8 @@
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable et spécialisé, ce dernier incomplet (voir les manques).
 * **Échappatoires** : mémoire hors tas par l'API FFM (`java.lang.foreign`) ; un segment qui couvre tout l'espace
-  d'adressage (`MemorySegment.NULL.reinterpret`) donne l'accès par adresse brute ; deux fonctions du système appelées
-  par `Linker` (`aligned_alloc`, `madvise`).
+  d'adressage (`MemorySegment.NULL.reinterpret`) donne l'accès par adresse brute ; trois fonctions de la bibliothèque
+  C appelées par `Linker` (`aligned_alloc`, `madvise`, `memcmp`).
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -19,7 +19,7 @@
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | colonnes et arènes : `aligned_alloc` sur 2 Mio puis `madvise` ; les vecteurs de travail sont des tableaux du tas, mis en pages larges par l'option de la machine virtuelle |
 | Agrégation | tableau indexé par les codes de deux petites clés | comme la référence (un tableau de `long` par fil) |
 | Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; les tuples sont écrits champ par champ à une adresse |
-| Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | même disposition en mémoire, lue champ par champ : le langage n'a pas de types valeur pour la décrire |
+| Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | même disposition en mémoire, lue champ par champ : le langage n'a pas de types valeur pour la décrire ; les chaînes de 32 octets et plus sont comparées par `memcmp`, comme la référence, les autres par `MemorySegment.mismatch` |
 | Jointure | filtre de Bloom devant la sonde | comme la référence |
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | `Thread`, moniteur (`wait`, `notifyAll`), `AtomicLong` |
@@ -32,3 +32,10 @@
 * Niveau spécialisé : l'API vectorielle donne le décodage, la sélection, l'agrégation de T1, la recherche de
   sous-chaîne, et les expressions et hachages par vecteur ; elle n'a ni écriture non temporelle ni préchargement : la répartition et les sondes restent celles
   du niveau portable.
+
+**Ce que la reprise a appris** (29 novembre 2026).
+
+* Comparer toutes les chaînes par `MemorySegment.mismatch` coûtait cher sur les longues : C33 à 1,7 fois le temps de
+  C. Avec `memcmp` de la bibliothèque C à partir de 32 octets (appel déclaré `critical`, sans changement d'état du
+  fil), C33 est à 1,5. En dessous de 32 octets, l'appel coûte plus que la comparaison : C16 passe de 1,2 à 1,3 si
+  toutes les chaînes y vont.
