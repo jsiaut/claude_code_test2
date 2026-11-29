@@ -2,12 +2,12 @@
 // (aucune vectorisation explicite) ou special.c3, compilé à sa place.
 //
 // Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-//   requêtes : t1 t6 t9 t18 (TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+//   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
 //   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 //              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 module olap;
 import std::atomic, std::bits, std::core::mem, std::thread, std::time;
-import libc;
+import libc, olap::qs;
 
 const PBITS = 10;                // bits de partition
 const VEC = 2048;                // lignes d'un vecteur
@@ -1561,6 +1561,148 @@ fn void t18_run()
 	}
 }
 
+// ================================================================================================ TS (tri de orders)
+// Ordre : prix décroissant, date, clé de commande. Tuple de 16 octets : clé de tri (écart au prix maximal sur les
+// bits hauts, date sur les 16 bits bas), puis clé de commande. Le tri est dans le module générique en fin de fichier.
+const long TS_RANKS = 10000;  // rangs par ligne du résultat
+
+struct TSTuple
+{
+	long key, okey;
+}
+
+fn bool TSTuple.less(&self, TSTuple* b) @inline => self.key < b.key || (self.key == b.key && self.okey < b.okey);
+
+struct TSState
+{
+	Col price, date, okey;
+	Counter ctr;
+	long pmax, total, nblocks;
+	uint shift;                    // partition : écart au prix maximal >> shift
+	ulong[NPART] base;             // rang de départ de chaque partition
+	long*[MAXT] sum, lkey, lokey;  // par fil et par bloc de rangs : somme, dernière ligne
+}
+
+TSState ts;
+
+fn void ts_scatter_task(int tid)  // tuples répartis par plages de prix
+{
+	Scratch* s = scratch[tid];
+	Parts* p = &parts[tid];
+	p.init(&arena[tid], TSTuple::size);
+	for (long b; (b = ts.ctr.take()) >= 0;)
+	{
+		uint count = ts.price.dir[b].count;
+		for (uint st = 0; st < count; st += VEC)
+		{
+			uint n = count - st < VEC ? count - st : VEC;
+			unpack(&ts.price, b, st, n, &s.a);
+			unpack(&ts.date, b, st, n, &s.b);
+			unpack(&ts.okey, b, st, n, &s.c);
+			for (uint i = 0; i < n; i++) s.x[i] = ts.pmax - s.a[i];
+			for (uint i = 0; i < n; i++)
+			{
+				TSTuple* t = p.push((uint)(s.x[i] >> ts.shift));
+				t.key = s.x[i] << 16 | s.b[i];
+				t.okey = s.c[i];
+			}
+		}
+	}
+	p.close();
+}
+
+fn void ts_sort_task(int tid)  // une partition : recopiée, triée, puis parcourue avec le rang de chaque ligne
+{
+	Arena* a = &arena[tid];
+	long* sum = ts.sum[tid] = a.alloc((usz)ts.nblocks * 8);
+	long* lkey = ts.lkey[tid] = a.alloc((usz)ts.nblocks * 8);
+	long* lokey = ts.lokey[tid] = a.alloc((usz)ts.nblocks * 8);
+	for (long b = 0; b < ts.nblocks; b++)
+	{
+		sum[b] = 0;
+		lokey[b] = -1;
+	}
+	for (long k; (k = ts.ctr.take()) >= 0;)
+	{
+		ulong n = parts_count(&parts, (uint)k);
+		if (!n) continue;
+		TSTuple* tu = a.alloc(n * TSTuple::size);
+		ulong i = 0;
+		@parts_each(TSTuple, &parts, (uint)k; TSTuple* t, TSTuple* e)
+		{
+			tu[i++] = *t;
+		};
+		qs::quick_sort{TSTuple}(tu, (long)n);
+		long r = (long)ts.base[k];  // rang de la ligne qui précède la partition
+		for (i = 0; i < n; i++)
+		{
+			r++;
+			long b = (r - 1) / TS_RANKS;
+			sum[b] += r * (tu[i].okey % 1000);
+			if (r % TS_RANKS == 0 || r == ts.total)
+			{
+				lkey[b] = tu[i].key;
+				lokey[b] = tu[i].okey;
+			}
+		}
+	}
+}
+
+fn void ts_open()
+{
+	ts.price = col_open("orders", "o_totalprice");
+	ts.date = col_open("orders", "o_orderdate");
+	ts.okey = col_open("orders", "o_orderkey");
+	long pmin = long::max;
+	ts.pmax = long::min;
+	for (ulong b = 0; b < ts.price.nblocks; b++)  // bornes du prix : cartes de zones
+	{
+		if (ts.price.dir[b].min < pmin) pmin = ts.price.dir[b].min;
+		if (ts.price.dir[b].max > ts.pmax) ts.pmax = ts.price.dir[b].max;
+	}
+	ts.total = (long)ts.price.nrows;
+	ts.nblocks = (ts.total + TS_RANKS - 1) / TS_RANKS;
+	for (ts.shift = 0; (ts.pmax - pmin) >> ts.shift >= NPART; ts.shift++) {}
+}
+
+fn void ts_run()
+{
+	ts.ctr.set(ts.price.nblocks);
+	run(&ts_scatter_task);
+	ulong rank = 0;
+	for (uint k = 0; k < NPART; k++)
+	{
+		ts.base[k] = rank;
+		rank += parts_count(&parts, k);
+	}
+	ts.ctr.set(NPART);
+	run(&ts_sort_task);
+	for (long b = 0; b < ts.nblocks; b++)
+	{
+		long sum = 0;
+		long key = 0;
+		long okey = -1;
+		for (int t = 0; t < nt; t++)
+		{
+			sum += ts.sum[t][b];
+			if (ts.lokey[t][b] >= 0)
+			{
+				key = ts.lkey[t][b];
+				okey = ts.lokey[t][b];
+			}
+		}
+		long last = (b + 1) * TS_RANKS < ts.total ? (b + 1) * TS_RANKS : ts.total;
+		long[4] vals = { last, okey, ts.pmax - (key >> 16), key & 0xFFFF };
+		foreach (v : vals)
+		{
+			out_int(v);
+			out_str("|");
+		}
+		out_int(sum);
+		out_str("\n");
+	}
+}
+
 // ================================================================================================ C4
 struct C4State
 {
@@ -1872,6 +2014,7 @@ fn int main(String[] args)
 		case "t6": t6_open(); runq = &t6_run;
 		case "t9": t9_open(); runq = &t9_run;
 		case "t18": t18_open(); runq = &t18_run;
+		case "ts": ts_open(); runq = &ts_run;
 		case "c4": c4_open(); runq = &c4_run;
 		case "c12": cs_open(12); runq = &cs_run;
 		case "c16": cs_open(16); runq = &cs_run;
@@ -1894,4 +2037,50 @@ fn int main(String[] args)
 		libc::fflush(libc::stdout());
 	}
 	return 0;
+}
+
+// ================================================================================================ tri générique
+// Tri d'une partition (SPEC 4.8). Le type porte la comparaison : une méthode `less`, intégrée en ligne.
+module olap::qs <Type>;
+
+fn void quick_sort(Type* a, long n)
+{
+	while (n > 24)
+	{
+		Type* m = a + n / 2;
+		Type* l = a + n - 1;
+		Type x;
+		if (m.less(a)) { x = *a; *a = *m; *m = x; }
+		if (l.less(a)) { x = *a; *a = *l; *l = x; }
+		if (l.less(m)) { x = *m; *m = *l; *l = x; }
+		Type pivot = *m;
+		long i = 0;
+		long j = n - 1;
+		while (true)
+		{
+			do { i++; } while (a[i].less(&pivot));
+			do { j--; } while (pivot.less(&a[j]));
+			if (i >= j) break;
+			x = a[i]; a[i] = a[j]; a[j] = x;
+		}
+		long left = j + 1;  // a[0 .. j] <= pivot <= a[j + 1 .. n - 1]
+		if (left < n - left)
+		{
+			quick_sort(a, left);
+			a += left;
+			n -= left;
+		}
+		else
+		{
+			quick_sort(a + left, n - left);
+			n = left;
+		}
+	}
+	for (long i = 1; i < n; i++)
+	{
+		Type x = a[i];
+		long j = i;
+		for (; j > 0 && x.less(&a[j - 1]); j--) a[j] = a[j - 1];
+		a[j] = x;
+	}
 }

@@ -1382,6 +1382,161 @@ void t18Run() {
     }
 }
 
+// ================================================================================================ TS (tri de orders)
+// Ordre : prix décroissant, date, clé de commande. Tuple de 16 octets : clé de tri (écart au prix maximal sur les
+// bits hauts, date sur les 16 bits bas), puis clé de commande.
+enum TS_RANKS = 10_000;  // rangs par ligne du résultat
+
+struct TSTuple {
+    long key, okey;
+}
+
+struct TS {
+    Col price, date, okey;
+    Counter ctr;
+    long pmax, total, nblocks;
+    int shift;                     // partition : écart au prix maximal >> shift
+    ulong[NPART] base;             // rang de départ de chaque partition
+    long*[MAXT] sum, lkey, lokey;  // par fil et par bloc de rangs : somme, dernière ligne
+}
+
+__gshared TS ts;
+
+void tsScatterTask(int tid) {  // tuples répartis par plages de prix
+    Scratch* s = scratch[tid];
+    Parts* p = &parts[tid];
+    p.setup(&arena[tid], TSTuple.sizeof);
+    for (long b; (b = ts.ctr.take()) >= 0;) {
+        const uint count = ts.price.dir[b].count;
+        for (uint st = 0; st < count; st += VEC) {
+            const uint n = count - st < VEC ? count - st : VEC;
+            unpack(ts.price, b, st, n, s.a.ptr);
+            unpack(ts.date, b, st, n, s.b.ptr);
+            unpack(ts.okey, b, st, n, s.c.ptr);
+            foreach (i; 0 .. n)
+                s.x[i] = ts.pmax - s.a[i];
+            foreach (i; 0 .. n) {
+                auto t = cast(TSTuple*)p.push(cast(uint)(s.x[i] >> ts.shift));
+                t.key = s.x[i] << 16 | s.b[i];
+                t.okey = s.c[i];
+            }
+        }
+    }
+    p.close();
+}
+
+pragma(inline, true) bool tsLess(ref const TSTuple a, ref const TSTuple b) {
+    return a.key < b.key || (a.key == b.key && a.okey < b.okey);
+}
+
+/// Tri d'une partition (SPEC 4.8), paramétré par le type et par la comparaison, connue à la compilation.
+void quickSort(T, alias less)(T* a, long n) {
+    while (n > 24) {
+        T* m = a + n / 2, l = a + n - 1;
+        T x;
+        if (less(*m, *a)) { x = *a; *a = *m; *m = x; }
+        if (less(*l, *a)) { x = *a; *a = *l; *l = x; }
+        if (less(*l, *m)) { x = *m; *m = *l; *l = x; }
+        const T pivot = *m;
+        long i = 0, j = n - 1;
+        for (;;) {
+            do i++; while (less(a[i], pivot));
+            do j--; while (less(pivot, a[j]));
+            if (i >= j)
+                break;
+            x = a[i]; a[i] = a[j]; a[j] = x;
+        }
+        const long left = j + 1;  // a[0 .. left] <= pivot <= a[left .. n]
+        if (left < n - left) {
+            quickSort!(T, less)(a, left);
+            a += left;
+            n -= left;
+        } else {
+            quickSort!(T, less)(a + left, n - left);
+            n = left;
+        }
+    }
+    foreach (i; 1 .. n) {
+        const T x = a[i];
+        long j = i;
+        for (; j > 0 && less(x, a[j - 1]); j--)
+            a[j] = a[j - 1];
+        a[j] = x;
+    }
+}
+
+void tsSortTask(int tid) {  // une partition : recopiée, triée, puis parcourue avec le rang de chaque ligne
+    Arena* a = &arena[tid];
+    long* sum = ts.sum[tid] = cast(long*)a.alloc(ts.nblocks * 8);
+    long* lkey = ts.lkey[tid] = cast(long*)a.alloc(ts.nblocks * 8);
+    long* lokey = ts.lokey[tid] = cast(long*)a.alloc(ts.nblocks * 8);
+    foreach (b; 0 .. ts.nblocks) {
+        sum[b] = 0;
+        lokey[b] = -1;
+    }
+    for (long k; (k = ts.ctr.take()) >= 0;) {
+        const ulong n = partsCount(parts.ptr, NT, cast(uint)k);
+        if (!n)
+            continue;
+        auto tu = cast(TSTuple*)a.alloc(n * TSTuple.sizeof);
+        ulong i = 0;
+        partsEach!(TSTuple, (const(TSTuple)* t, const(TSTuple)* e) { tu[i++] = *t; })(parts.ptr, NT, cast(uint)k);
+        quickSort!(TSTuple, tsLess)(tu, cast(long)n);
+        long r = cast(long)ts.base[k];  // rang de la ligne qui précède la partition
+        for (i = 0; i < n; i++) {
+            r++;
+            const long b = (r - 1) / TS_RANKS;
+            sum[b] += r * (tu[i].okey % 1000);
+            if (r % TS_RANKS == 0 || r == ts.total) {
+                lkey[b] = tu[i].key;
+                lokey[b] = tu[i].okey;
+            }
+        }
+    }
+}
+
+void tsOpen() {
+    ts.price = colOpen("orders", "o_totalprice");
+    ts.date = colOpen("orders", "o_orderdate");
+    ts.okey = colOpen("orders", "o_orderkey");
+    long pmin = long.max;
+    ts.pmax = long.min;
+    foreach (b; 0 .. ts.price.nblocks) {  // bornes du prix : cartes de zones
+        if (ts.price.dir[b].min < pmin)
+            pmin = ts.price.dir[b].min;
+        if (ts.price.dir[b].max > ts.pmax)
+            ts.pmax = ts.price.dir[b].max;
+    }
+    ts.total = cast(long)ts.price.nrows;
+    ts.nblocks = (ts.total + TS_RANKS - 1) / TS_RANKS;
+    for (ts.shift = 0; (ts.pmax - pmin) >> ts.shift >= NPART; ts.shift++) {
+    }
+}
+
+void tsRun() {
+    ts.ctr.set(ts.price.nblocks);
+    run(&tsScatterTask);
+    ulong rank = 0;
+    foreach (uint k; 0 .. NPART) {
+        ts.base[k] = rank;
+        rank += partsCount(parts.ptr, NT, k);
+    }
+    ts.ctr.set(NPART);
+    run(&tsSortTask);
+    foreach (b; 0 .. ts.nblocks) {
+        long sum = 0, key = 0, okey = -1;
+        foreach (t; 0 .. NT) {
+            sum += ts.sum[t][b];
+            if (ts.lokey[t][b] >= 0) {
+                key = ts.lkey[t][b];
+                okey = ts.lokey[t][b];
+            }
+        }
+        const long last = (b + 1) * TS_RANKS < ts.total ? (b + 1) * TS_RANKS : ts.total;
+        outf("%lld|%lld|%lld|%lld|%lld\n", last, okey, ts.pmax - (key >> 16), key & 0xFFFF, sum);
+    }
+}
+
 // ================================================================================================ C4
 struct C4 {
     Col uid;
@@ -1665,11 +1820,11 @@ extern (C) int main(int argc, char** argv) {
         void function() open, run;
     }
 
-    static immutable Query[10] queries = [
+    static immutable Query[11] queries = [
         Query("t1", &t1Open, &t1Run), Query("t6", &t6Open, &t6Run), Query("t9", &t9Open, &t9Run),
-        Query("t18", &t18Open, &t18Run), Query("c4", &c4Open, &c4Run), Query("c12", &c12Open, &csRun),
-        Query("c16", &c16Open, &csRun), Query("c33", &c33Open, &csRun), Query("c36", &c36Open, &csRun),
-        Query("c20", &c20Open, &c20Run),
+        Query("t18", &t18Open, &t18Run), Query("ts", &tsOpen, &tsRun), Query("c4", &c4Open, &c4Run),
+        Query("c12", &c12Open, &csRun), Query("c16", &c16Open, &csRun), Query("c33", &c33Open, &csRun),
+        Query("c36", &c36Open, &csRun), Query("c20", &c20Open, &c20Run),
     ];
     foreach (ref query; queries)
         if (!strcmp(q, query.name.ptr)) {

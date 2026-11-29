@@ -1233,6 +1233,150 @@ proc t18Run() =
     outStr("|" & $rows[i].cust & "|" & $rows[i].okey & "|" & $rows[i].date & "|" & $rows[i].price & "|" &
            $rows[i].sum & "\n")
 
+# ================================================================================================ TS (tri de orders)
+# Ordre : prix décroissant, date, clé de commande. Tuple de 16 octets : clé de tri (écart au prix maximal sur les
+# bits hauts, date sur les 16 bits bas), puis clé de commande.
+const TS_RANKS = 10_000  # rangs par ligne du résultat
+type
+  TSTuple = object
+    key, okey: int64
+  TS = object
+    price, date, okey: Col
+    ctr: Counter
+    pmax, total, nblocks: int
+    shift: int                                 # partition : écart au prix maximal shr shift
+    base: array[NPART, uint64]                 # rang de départ de chaque partition
+    sum, lkey, lokey: array[MAXT, Arr[int64]]  # par fil et par bloc de rangs : somme, dernière ligne
+
+var ts: TS
+
+proc tsScatterTask(tid: int) {.nimcall, gcsafe.} =  # tuples répartis par plages de prix
+  {.cast(gcsafe).}:
+    let s = scratch[tid]
+    let p = addr parts[tid]
+    init(p[], addr arena[tid], uint32(sizeof(TSTuple)))
+    while true:
+      let b = ts.ctr.take()
+      if b < 0: break
+      let count = ts.price.dir[b].count
+      var st = 0'u32
+      while st < count:
+        let n = min(count - st, VEC)
+        unpack(ts.price, b, st, n, p32(s.a))
+        unpack(ts.date, b, st, n, p32(s.b))
+        unpack(ts.okey, b, st, n, p32(s.c))
+        for i in 0 ..< int(n): s.x[i] = ts.pmax - s.a[i]
+        for i in 0 ..< int(n):
+          let t = cast[ptr TSTuple](push(p[], int(s.x[i] shr ts.shift)))
+          t.key = (s.x[i] shl 16) or s.b[i]
+          t.okey = s.c[i]
+        st += VEC
+    close(p[])
+
+proc less(a, b: TSTuple): bool {.inline.} = a.key < b.key or (a.key == b.key and a.okey < b.okey)
+
+# Tri d'une partition (SPEC 4.8), générique : la comparaison `less` du type est liée à l'instanciation.
+proc quickSort[T](first: Arr[T], count: int) =
+  mixin less
+  var
+    a = first
+    n = count
+  while n > 24:
+    let (m, l) = (n div 2, n - 1)
+    if less(a[m], a[0]): swap(a[0], a[m])
+    if less(a[l], a[0]): swap(a[0], a[l])
+    if less(a[l], a[m]): swap(a[m], a[l])
+    let pivot = a[m]
+    var (i, j) = (0, n - 1)
+    while true:
+      inc i
+      while less(a[i], pivot): inc i
+      dec j
+      while less(pivot, a[j]): dec j
+      if i >= j: break
+      swap(a[i], a[j])
+    let left = j + 1  # a[0 ..< left] <= pivot <= a[left ..< n]
+    if left < n - left:
+      quickSort(a, left)
+      a = a +! left
+      n -= left
+    else:
+      quickSort(a +! left, n - left)
+      n = left
+  for i in 1 ..< n:
+    let x = a[i]
+    var j = i
+    while j > 0 and less(x, a[j - 1]):
+      a[j] = a[j - 1]
+      dec j
+    a[j] = x
+
+proc tsSortTask(tid: int) {.nimcall, gcsafe.} =  # une partition : recopiée, triée, puis parcourue avec ses rangs
+  {.cast(gcsafe).}:
+    let
+      a = addr arena[tid]
+      sum = make(a[], int64, ts.nblocks)
+      lkey = make(a[], int64, ts.nblocks)
+      lokey = make(a[], int64, ts.nblocks)
+    ts.sum[tid] = sum
+    ts.lkey[tid] = lkey
+    ts.lokey[tid] = lokey
+    for b in 0 ..< ts.nblocks:
+      sum[b] = 0
+      lokey[b] = -1
+    while true:
+      let k = ts.ctr.take()
+      if k < 0: break
+      let n = int(partsCount(parts, k))
+      if n == 0: continue
+      let tu = make(a[], TSTuple, n)
+      var i = 0
+      partsEach(TSTuple, t, e, parts, k):
+        tu[i] = t[]
+        inc i
+      quickSort(tu, n)
+      var r = int(ts.base[k])  # rang de la ligne qui précède la partition
+      for i in 0 ..< n:
+        inc r
+        let b = (r - 1) div TS_RANKS
+        sum[b] += r * (tu[i].okey mod 1000)
+        if r mod TS_RANKS == 0 or r == ts.total:
+          lkey[b] = tu[i].key
+          lokey[b] = tu[i].okey
+
+proc tsOpen() =
+  ts.price = colOpen("orders", "o_totalprice")
+  ts.date = colOpen("orders", "o_orderdate")
+  ts.okey = colOpen("orders", "o_orderkey")
+  var pmin = high(int)
+  ts.pmax = low(int)
+  for b in 0 ..< ts.price.nblocks:  # bornes du prix : cartes de zones
+    pmin = min(pmin, int(ts.price.dir[b].min))
+    ts.pmax = max(ts.pmax, int(ts.price.dir[b].max))
+  ts.total = ts.price.nrows
+  ts.nblocks = (ts.total + TS_RANKS - 1) div TS_RANKS
+  ts.shift = 0
+  while (ts.pmax - pmin) shr ts.shift >= NPART: inc ts.shift
+
+proc tsRun() =
+  ts.ctr.start(ts.price.nblocks)
+  run(tsScatterTask)
+  var rank = 0'u64
+  for k in 0 ..< NPART:
+    ts.base[k] = rank
+    rank += partsCount(parts, k)
+  ts.ctr.start(NPART)
+  run(tsSortTask)
+  for b in 0 ..< ts.nblocks:
+    var (sum, key, okey) = (0'i64, 0'i64, -1'i64)
+    for t in 0 ..< NT:
+      sum += ts.sum[t][b]
+      if ts.lokey[t][b] >= 0:
+        key = ts.lkey[t][b]
+        okey = ts.lokey[t][b]
+    outStr($min((b + 1) * TS_RANKS, ts.total) & "|" & $okey & "|" & $(ts.pmax - (key shr 16)) & "|" & $(key and 0xFFFF) &
+           "|" & $sum & "\n")
+
 # ================================================================================================ C4
 type C4 = object
   uid: Col
@@ -1472,6 +1616,7 @@ proc main() =
   of "t6": t6Open(); runq = t6Run
   of "t9": t9Open(); runq = t9Run
   of "t18": t18Open(); runq = t18Run
+  of "ts": tsOpen(); runq = tsRun
   of "c4": c4Open(); runq = c4Run
   of "c12": csOpen(12); runq = csRun
   of "c16": csOpen(16); runq = csRun

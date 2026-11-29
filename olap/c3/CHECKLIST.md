@@ -21,6 +21,8 @@
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
 | Jointure | filtre de Bloom devant la sonde | comme la référence |
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
+| Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence |
+| Ordre | tri par comparaison d'une partition qui tient dans le cache | comme la référence : module générique `olap::qs <Type>`, la comparaison est une méthode `less` du type, intégrée en ligne |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | `Thread`, `Mutex` et `ConditionVariable` de `std::thread` ; `Atomic{ulong}.add` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 

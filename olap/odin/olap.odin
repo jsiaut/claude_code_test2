@@ -1622,6 +1622,191 @@ t18_run :: proc() {
 	}
 }
 
+// ================================================================================================ TS (tri de orders)
+// Ordre : prix décroissant, date, clé de commande. Tuple de 16 octets : clé de tri (écart au prix maximal sur les
+// bits hauts, date sur les 16 bits bas), puis clé de commande.
+TS_RANKS :: 10_000 // rangs par ligne du résultat
+
+TS_Tuple :: struct {
+	key, okey: i64,
+}
+
+TS :: struct {
+	price, date, okey: Col,
+	ctr:               Counter,
+	pmax, total:       i64,
+	nblocks:           i64,
+	shift:             uint, // partition : écart au prix maximal >> shift
+	base:              [NPART]u64, // rang de départ de chaque partition
+	sum, lkey, lokey:  [MAXT][^]i64, // par fil et par bloc de rangs : somme, dernière ligne
+}
+
+ts: TS
+
+ts_scatter_task :: proc "contextless" (tid: int) { // tuples répartis par plages de prix
+	s := scratch[tid]
+	p := &parts[tid]
+	parts_init(p, &arena[tid], size_of(TS_Tuple))
+	for {
+		b := take(&ts.ctr)
+		if b < 0 {
+			break
+		}
+		count := ts.price.dir[b].count
+		for st: u32 = 0; st < count; st += VEC {
+			n := min(count - st, VEC)
+			unpack(&ts.price, b, st, n, mp(&s.a))
+			unpack(&ts.date, b, st, n, mp(&s.b))
+			unpack(&ts.okey, b, st, n, mp(&s.c))
+			for i in 0 ..< n {
+				s.x[i] = ts.pmax - i64(s.a[i])
+			}
+			for i in 0 ..< n {
+				t := (^TS_Tuple)(parts_push(p, u32(s.x[i] >> ts.shift)))
+				t.key = s.x[i] << 16 | i64(s.b[i])
+				t.okey = i64(s.c[i])
+			}
+		}
+	}
+	parts_close(p)
+}
+
+ts_less :: #force_inline proc "contextless" (a, b: TS_Tuple) -> bool {
+	return a.key < b.key || (a.key == b.key && a.okey < b.okey)
+}
+
+// Tri d'une partition (SPEC 4.8), paramétré par le type et par la comparaison, connue à la compilation.
+quick_sort :: proc "contextless" ($T: typeid, $less: proc "contextless" (a, b: T) -> bool, first: [^]T, count: int) {
+	a := first
+	n := count
+	for n > 24 {
+		m, l := n / 2, n - 1
+		if less(a[m], a[0]) {
+			a[0], a[m] = a[m], a[0]
+		}
+		if less(a[l], a[0]) {
+			a[0], a[l] = a[l], a[0]
+		}
+		if less(a[l], a[m]) {
+			a[m], a[l] = a[l], a[m]
+		}
+		pivot := a[m]
+		i, j := 0, n - 1
+		for {
+			for i += 1; less(a[i], pivot); i += 1 {}
+			for j -= 1; less(pivot, a[j]); j -= 1 {}
+			if i >= j {
+				break
+			}
+			a[i], a[j] = a[j], a[i]
+		}
+		left := j + 1 // a[:left] <= pivot <= a[left:n]
+		if left < n - left {
+			quick_sort(T, less, a, left)
+			a = a[left:]
+			n -= left
+		} else {
+			quick_sort(T, less, a[left:], n - left)
+			n = left
+		}
+	}
+	for i in 1 ..< n {
+		x := a[i]
+		j := i
+		for ; j > 0 && less(x, a[j - 1]); j -= 1 {
+			a[j] = a[j - 1]
+		}
+		a[j] = x
+	}
+}
+
+ts_sort_task :: proc "contextless" (tid: int) { // une partition : recopiée, triée, puis parcourue avec ses rangs
+	a := &arena[tid]
+	sum := arena_make(a, i64, u64(ts.nblocks))
+	lkey := arena_make(a, i64, u64(ts.nblocks))
+	lokey := arena_make(a, i64, u64(ts.nblocks))
+	ts.sum[tid], ts.lkey[tid], ts.lokey[tid] = sum, lkey, lokey
+	for b in 0 ..< ts.nblocks {
+		sum[b] = 0
+		lokey[b] = -1
+	}
+	for {
+		k := take(&ts.ctr)
+		if k < 0 {
+			break
+		}
+		n := int(parts_count(&parts[0], u32(k)))
+		if n == 0 {
+			continue
+		}
+		tu := arena_make(a, TS_Tuple, u64(n))
+		i := 0
+		for th in 0 ..< nt {
+			for ch := parts[th].head[k]; ch != nil; ch = ch.next {
+				v := chunk_data(ch, TS_Tuple)
+				for q in 0 ..< int(ch.used / size_of(TS_Tuple)) {
+					tu[i] = v[q]
+					i += 1
+				}
+			}
+		}
+		quick_sort(TS_Tuple, ts_less, tu, n)
+		r := i64(ts.base[k]) // rang de la ligne qui précède la partition
+		for q in 0 ..< n {
+			r += 1
+			b := (r - 1) / TS_RANKS
+			sum[b] += r * (tu[q].okey % 1000)
+			if r % TS_RANKS == 0 || r == ts.total {
+				lkey[b] = tu[q].key
+				lokey[b] = tu[q].okey
+			}
+		}
+	}
+}
+
+ts_open :: proc "contextless" () {
+	ts.price = col_open("orders", "o_totalprice")
+	ts.date = col_open("orders", "o_orderdate")
+	ts.okey = col_open("orders", "o_orderkey")
+	pmin := max(i64)
+	ts.pmax = min(i64)
+	for b in 0 ..< ts.price.nblocks { // bornes du prix : cartes de zones
+		pmin = min(pmin, ts.price.dir[b].min)
+		ts.pmax = max(ts.pmax, ts.price.dir[b].max)
+	}
+	ts.total = i64(ts.price.nrows)
+	ts.nblocks = (ts.total + TS_RANKS - 1) / TS_RANKS
+	for ts.shift = 0; (ts.pmax - pmin) >> ts.shift >= NPART; ts.shift += 1 {}
+}
+
+ts_run :: proc "contextless" () {
+	counter_set(&ts.ctr, ts.price.nblocks)
+	run(ts_scatter_task)
+	rank: u64 = 0
+	for k in 0 ..< u32(NPART) {
+		ts.base[k] = rank
+		rank += parts_count(&parts[0], k)
+	}
+	counter_set(&ts.ctr, NPART)
+	run(ts_sort_task)
+	for b in 0 ..< ts.nblocks {
+		sum, key, okey: i64 = 0, 0, -1
+		for t in 0 ..< nt {
+			sum += ts.sum[t][b]
+			if ts.lokey[t][b] >= 0 {
+				key = ts.lkey[t][b]
+				okey = ts.lokey[t][b]
+			}
+		}
+		for v in ([4]i64{min((b + 1) * TS_RANKS, ts.total), okey, ts.pmax - (key >> 16), key & 0xFFFF}) {
+			out_int(v)
+			out_str("|")
+		}
+		out_int(sum)
+		out_str("\n")
+	}
+}
+
 // ================================================================================================ C4
 C4 :: struct {
 	uid:    Col,
@@ -1954,6 +2139,9 @@ main :: proc() {
 	case "t18":
 		t18_open()
 		runq = t18_run
+	case "ts":
+		ts_open()
+		runq = proc() {ts_run()}
 	case "c4":
 		c4_open()
 		runq = proc() {c4_run()}
