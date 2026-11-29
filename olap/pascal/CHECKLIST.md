@@ -5,7 +5,7 @@
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable seulement (voir les manques).
 * **Échappatoires** : pointeurs typés et arithmétique de pointeurs partout (`{$POINTERMATH ON}` : colonnes chargées,
-  arènes, tables, tampons) ; `posix_memalign` et `madvise` (`external 'c'`). Les vérifications de bornes et de
+  arènes, tables, tampons) ; `posix_memalign`, `madvise` et `memcmp` (`external 'c'`). Les vérifications de bornes et de
   débordement sont coupées (`{$R-}{$Q-}`), ce qui est le réglage par défaut du compilateur.
 
 | Famille | Point | Ici |
@@ -31,7 +31,8 @@
   primitives en assembleur sortirait du langage : pas de niveau spécialisé.
 * Pas de vectorisation automatique : décodage, expressions et hachages par vecteur sont scalaires.
 * Pas de généricité sur les constantes dans cette version : routines de décodage engendrées.
-* La comparaison d'octets de la bibliothèque (`CompareByte`) est lente sur les longues chaînes : l'égalité de deux
-  chaînes est écrite ici, par mots de 8 octets (mesuré sur C33 à un fil : de 3,3 à 2,5 s).
+* La comparaison d'octets de la bibliothèque (`CompareByte`) est lente sur les longues chaînes (C33 à un fil :
+  3,3 s). L'égalité de deux chaînes passe par `memcmp` de la bibliothèque C à partir de 32 octets, comme la
+  référence, et par mots de 8 octets en dessous (C33 : 2,5 s par mots seuls, 2,3 s ainsi).
 * Le langage ne distingue pas les majuscules des minuscules : une variable locale `k2` masque une constante `K2`
   sans que le compilateur le signale. Les constantes de hachage s'appellent donc `HK1` et `HK2`.

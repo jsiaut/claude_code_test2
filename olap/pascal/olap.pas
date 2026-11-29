@@ -41,6 +41,7 @@ end;
   sur 2 Mio et signalées comme pages larges. }
 function posix_memalign(memptr: PPointer; alignment, size: PtrUInt): cint; cdecl; external 'c';
 function madvise(addr: Pointer; len: PtrUInt; advice: cint): cint; cdecl; external 'c';
+function memcmp(a, b: Pointer; n: PtrUInt): cint; cdecl; external 'c';
 
 function HugeAlloc(n: PtrUInt): Pointer;
 begin
@@ -546,9 +547,12 @@ begin
   m.n := old.n;
 end;
 
-{ Égalité de n octets : par mots de 8 octets, le dernier masqué (8 octets lisibles après la fin). }
+{ Égalité de n octets. À partir de 32 octets : memcmp de la bibliothèque C, comme la référence. En dessous : par mots
+  de 8 octets, le dernier masqué (8 octets lisibles après la fin), sans appel. }
 function Same(p, q: P8; n: UInt32): Boolean; inline;
 begin
+  if n >= 32 then
+    Exit(memcmp(p, q, n) = 0);
   while n >= 8 do
   begin
     if PU64(p)^ <> PU64(q)^ then
