@@ -32,6 +32,7 @@ COMMENTS = {
     "pascal": [re.compile(r"('[^'\n]*')|\{(?!\$)[^}]*\}|//.*", re.S)],
     "nim": [re.compile(r'("[^"\n]*")|#.*')],
     "julia": [re.compile(r'("[^"\n]*")|#.*')],
+    "mojo": [re.compile(r'("[^"\n]*")|#.*')],
     "oxcaml": [re.compile(r'("[^"\n]*")|\(\*.*?\*\)', re.S)],
     # « -- » et « {- ... -} » ; « {-# ... #-} » est une directive, donc du code
     "haskell": [re.compile(r'("[^"\n]*")|\{-(?!#).*?-\}|--[^\n]*', re.S)],
@@ -67,6 +68,9 @@ ESCAPES = {
                 ("fonctions C importées", r"\bforeign import\b"), ("primitives non boxées", r"\b\w+#")],
     "chapel": [("pointeurs C", r"\bc_ptr(To)?\b"), ("déréférencements", r"\.deref\(\)"),
                ("fonctions du système déclarées", r"\bextern proc\b")],
+    "mojo": [("pointeurs non vérifiés", r"\bunsafe_(offset|bitcast|load|alloc|memcpy|memset_zero)\b"),
+             ("adresses entières", r"\bunsafe_from_address\b"), ("fonctions du système", r"\bexternal_call\["),
+             ("module privé de l'exécutif", r"\b_asyncrt\b")],
 }
 SIMD = {
     "c": r"_mm\d*_\w+", "cpp": r"_mm\d*_\w+", "rust": r"_mm\d*_\w+", "go": r"\barchsimd\.\w+",
