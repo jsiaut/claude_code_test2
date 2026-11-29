@@ -3,7 +3,7 @@
 // (-DSPECIAL) remplace des primitives par celles de olap_special.h.
 //
 // Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-//   requêtes : t1 t6 t9 t18 (TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+//   requêtes : t1 t6 t9 t18 ts (TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
 //   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 //              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 #define _GNU_SOURCE
@@ -1130,6 +1130,127 @@ static void t18_run(void) {
   }
 }
 
+// ================================================================================================ TS (tri de orders)
+// Ordre : prix décroissant, date, clé de commande. 1. chaque ligne devient un tuple de 16 octets, clé de tri (écart
+// au prix maximal sur les bits hauts, date sur les 16 bits bas) et clé de commande, réparti par plages de prix : les
+// partitions sont ordonnées entre elles ; 2. rang de départ de chaque partition ; 3. par partition : tri par
+// comparaison, puis somme de contrôle et dernière ligne de chaque bloc de TS_BLOCK rangs ; 4. fusion.
+#define TS_BLOCK 10000
+typedef struct { int64_t key, okey; } TSTuple;
+static struct {
+  Col price, date, okey;
+  Counter ctr;
+  int64_t pmax, total, nblocks;
+  int shift;                                      // partition : écart au prix maximal >> shift
+  uint64_t base[NPART];                           // rang de départ de chaque partition
+  int64_t *sum[MAXT], *lkey[MAXT], *lokey[MAXT];  // par fil et par bloc de rangs : somme, dernière ligne
+} ts;
+
+static void ts_scatter_task(int tid) {
+  Scratch *s = scratch[tid];
+  Parts *p = &parts[tid];
+  parts_init(p, &arena[tid], sizeof(TSTuple));
+  for (int64_t b; (b = take(&ts.ctr)) >= 0;) {
+    const uint32_t count = ts.price.dir[b].count;
+    for (uint32_t st = 0; st < count; st += VEC) {
+      const uint32_t n = count - st < VEC ? count - st : VEC;
+      unpack(&ts.price, (uint64_t)b, st, n, s->a);
+      unpack(&ts.date, (uint64_t)b, st, n, s->b);
+      unpack(&ts.okey, (uint64_t)b, st, n, s->c);
+      for (uint32_t i = 0; i < n; i++) s->x[i] = ts.pmax - s->a[i];
+      for (uint32_t i = 0; i < n; i++) {
+        TSTuple *t = parts_push(p, (uint32_t)(s->x[i] >> ts.shift));
+        t->key = s->x[i] << 16 | s->b[i]; t->okey = s->c[i];
+      }
+    }
+  }
+  parts_close(p);
+}
+static inline int ts_less(TSTuple a, TSTuple b) { return a.key < b.key || (a.key == b.key && a.okey < b.okey); }
+// Tri rapide : pivot médian de trois, partition de Hoare, insertion à 24 éléments ou moins ; la plus petite part est
+// triée par appel, la plus grande par le tour suivant.
+static void ts_sort(TSTuple *a, int64_t n) {
+  while (n > 24) {
+    TSTuple *m = a + n / 2, *l = a + n - 1, x;
+    if (ts_less(*m, *a)) { x = *a; *a = *m; *m = x; }
+    if (ts_less(*l, *a)) { x = *a; *a = *l; *l = x; }
+    if (ts_less(*l, *m)) { x = *m; *m = *l; *l = x; }
+    const TSTuple pivot = *m;
+    int64_t i = 0, j = n - 1;
+    for (;;) {
+      do i++; while (ts_less(a[i], pivot));
+      do j--; while (ts_less(pivot, a[j]));
+      if (i >= j) break;
+      x = a[i]; a[i] = a[j]; a[j] = x;
+    }
+    const int64_t left = j + 1;  // a[0..j] <= pivot <= a[j+1..n-1]
+    if (left < n - left) { ts_sort(a, left); a += left; n -= left; }
+    else { ts_sort(a + left, n - left); n = left; }
+  }
+  for (int64_t i = 1; i < n; i++) {
+    const TSTuple x = a[i];
+    int64_t j = i;
+    for (; j > 0 && ts_less(x, a[j - 1]); j--) a[j] = a[j - 1];
+    a[j] = x;
+  }
+}
+static void ts_sort_task(int tid) {
+  int64_t *sum = ts.sum[tid] = arena_alloc(&arena[tid], (size_t)ts.nblocks * 8);
+  int64_t *lkey = ts.lkey[tid] = arena_alloc(&arena[tid], (size_t)ts.nblocks * 8);
+  int64_t *lokey = ts.lokey[tid] = arena_alloc(&arena[tid], (size_t)ts.nblocks * 8);
+  for (int64_t b = 0; b < ts.nblocks; b++) { sum[b] = 0; lokey[b] = -1; }
+  for (int64_t k; (k = take(&ts.ctr)) >= 0;) {
+    const uint64_t n = parts_count(parts, NT, (uint32_t)k);
+    if (!n) continue;
+    TSTuple *tu = arena_alloc(&arena[tid], n * sizeof(TSTuple));
+    uint64_t i = 0;
+    PARTS_EACH(TSTuple, t, parts, NT, k) tu[i++] = *t;
+    ts_sort(tu, (int64_t)n);
+    int64_t r = (int64_t)ts.base[k];  // rang de la ligne qui précède la partition
+    for (i = 0; i < n; i++) {
+      r++;
+      const int64_t b = (r - 1) / TS_BLOCK;
+      sum[b] += r * (tu[i].okey % 1000);
+      if (r % TS_BLOCK == 0 || r == ts.total) { lkey[b] = tu[i].key; lokey[b] = tu[i].okey; }
+    }
+  }
+}
+static void ts_open(void) {
+  ts.price = col_open("orders", "o_totalprice"); ts.date = col_open("orders", "o_orderdate");
+  ts.okey = col_open("orders", "o_orderkey");
+  int64_t pmin = INT64_MAX;
+  ts.pmax = INT64_MIN;
+  for (uint64_t b = 0; b < ts.price.nblocks; b++) {  // bornes du prix : cartes de zones
+    if (ts.price.dir[b].min < pmin) pmin = ts.price.dir[b].min;
+    if (ts.price.dir[b].max > ts.pmax) ts.pmax = ts.price.dir[b].max;
+  }
+  ts.total = (int64_t)ts.price.nrows;
+  ts.nblocks = (ts.total + TS_BLOCK - 1) / TS_BLOCK;
+  for (ts.shift = 0; (ts.pmax - pmin) >> ts.shift >= NPART; ts.shift++) {}
+}
+static void ts_run(void) {
+  PHASE_START();
+  counter_set(&ts.ctr, ts.price.nblocks);
+  run(ts_scatter_task);
+  PHASE("répartition par plages");
+  PARTS_STATS("commandes", parts);
+  uint64_t rank = 0;
+  for (uint32_t k = 0; k < NPART; k++) { ts.base[k] = rank; rank += parts_count(parts, NT, k); }
+  counter_set(&ts.ctr, NPART);
+  run(ts_sort_task);
+  PHASE("tri des partitions");
+  for (int64_t b = 0; b < ts.nblocks; b++) {
+    int64_t sum = 0, key = 0, okey = -1;
+    for (int t = 0; t < NT; t++) {
+      sum += ts.sum[t][b];
+      if (ts.lokey[t][b] >= 0) { key = ts.lkey[t][b]; okey = ts.lokey[t][b]; }
+    }
+    const int64_t last = (b + 1) * TS_BLOCK < ts.total ? (b + 1) * TS_BLOCK : ts.total;
+    out("%lld|%lld|%lld|%lld|%lld\n", (long long)last, (long long)okey, (long long)(ts.pmax - (key >> 16)),
+        (long long)(key & 0xFFFF), (long long)sum);
+  }
+}
+
 // ================================================================================================ C4
 static struct { Col uid; Counter ctr; uint64_t count[MAXT][8]; int minus1[MAXT][16]; } c4;
 
@@ -1347,6 +1468,7 @@ int main(int argc, char **argv) {
   else if (!strcmp(q, "t6")) { t6_open(); runq = t6_run; }
   else if (!strcmp(q, "t9")) { t9_open(); runq = t9_run; }
   else if (!strcmp(q, "t18")) { t18_open(); runq = t18_run; }
+  else if (!strcmp(q, "ts")) { ts_open(); runq = ts_run; }
   else if (!strcmp(q, "c4")) { c4_open(); runq = c4_run; }
   else if (!strcmp(q, "c12")) { cs_open(12); runq = cs_run; }
   else if (!strcmp(q, "c16")) { cs_open(16); runq = cs_run; }

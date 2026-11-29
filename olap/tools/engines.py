@@ -18,7 +18,7 @@ import duckdb
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CH = os.environ.get("CLICKHOUSE", "/opt/clickhouse/usr/bin/clickhouse")
-QUERIES = {"tpch": ["t1", "t6", "t9", "t18"], "hits": ["c4", "c12", "c16", "c20", "c33", "c36"]}
+QUERIES = {"tpch": ["t1", "t6", "t9", "t18", "ts"], "hits": ["c4", "c12", "c16", "c20", "c33", "c36"]}
 
 # Forme canonique des résultats : entiers exacts (montants en centièmes, produits en 1e-4 et 1e-6, dates en jours),
 # ordre total. DuckDB puis ClickHouse.
@@ -37,6 +37,11 @@ CANON = {
             "WHERE o_orderkey IN (SELECT l_orderkey FROM lineitem GROUP BY l_orderkey HAVING sum(l_quantity) > 300) "
             "AND c_custkey = o_custkey AND o_orderkey = l_orderkey GROUP BY c_name, c_custkey, o_orderkey, o_orderdate, "
             "o_totalprice ORDER BY o_totalprice DESC, o_orderdate, o_orderkey LIMIT 100"),
+    # TS : par bloc de 10 000 rangs de l'ordre (prix décroissant, date, clé), sa dernière ligne et une somme qui
+    # dépend du rang exact de chaque ligne
+    "ts": ("SELECT max(rn), %(argmax)s(o_orderkey, rn), %(argmax)s(p, rn), %(argmax)s(d, rn), sum(rn * (o_orderkey %% 1000)) "
+           "FROM (SELECT o_orderkey, %(p)s AS p, %(days)s AS d, row_number() OVER (ORDER BY o_totalprice DESC, o_orderdate, "
+           "o_orderkey) AS rn FROM orders) GROUP BY %(block)s ORDER BY 1"),
     "c4": "SELECT count(DISTINCT UserID) FROM hits",
     "c12": ("SELECT SearchPhrase, count(*) AS c FROM hits WHERE SearchPhrase <> '' GROUP BY SearchPhrase "
             "ORDER BY c DESC, SearchPhrase LIMIT 10"),
@@ -50,10 +55,12 @@ CANON = {
 SUBST = {
     "duckdb": {"q": C.format("l_quantity"), "e": C.format("l_extendedprice"), "d": C.format("l_discount"),
                "t": C.format("l_tax"), "c": C.format("ps_supplycost"), "p": C.format("o_totalprice"),
-               "year": "year(o_orderdate)", "days": "CAST(o_orderdate - DATE '1970-01-01' AS BIGINT)"},
+               "year": "year(o_orderdate)", "days": "CAST(o_orderdate - DATE '1970-01-01' AS BIGINT)",
+               "argmax": "arg_max", "block": "(rn - 1) // 10000"},
     "clickhouse": {"q": "toInt64(l_quantity * 100)", "e": "toInt64(l_extendedprice * 100)", "d": "toInt64(l_discount * 100)",
                    "t": "toInt64(l_tax * 100)", "c": "toInt64(ps_supplycost * 100)", "p": "toInt64(o_totalprice * 100)",
-                   "year": "toYear(o_orderdate)", "days": "toInt32(o_orderdate)"},
+                   "year": "toYear(o_orderdate)", "days": "toInt32(o_orderdate)", "argmax": "argMax",
+                   "block": "intDiv(rn - 1, 10000)"},
 }
 CH_TPCH = {
     "lineitem": ("l_orderkey Int32, l_linenumber Int32, l_partkey Int32, l_suppkey Int32, l_quantity Decimal(15,2), "

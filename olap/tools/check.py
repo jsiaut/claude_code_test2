@@ -12,7 +12,7 @@ import os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get("OLAP_DATA", "/opt/olap/data")
 DIRS = {"small": {"t": "sf01", "c": "hits_small"}, "full": {"t": "sf10", "c": "hits20"}}
-QUERIES = ["t1", "t6", "t9", "t18", "c4", "c12", "c16", "c20", "c33", "c36"]
+QUERIES = ["t1", "t6", "t9", "t18", "ts", "c4", "c12", "c16", "c20", "c33", "c36"]
 
 
 def fnv1a(b):

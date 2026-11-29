@@ -7,7 +7,7 @@ Lit raw.jsonl et calib.json (campaign.py) ; écrit dans le répertoire de la cam
 analysis.json (les mêmes nombres). Rien n'est mesuré ici.
 
 Temps d'une cellule : médiane, sur les passes, du temps médian de chaque processus. Débit : lignes de la table de
-faits par seconde. Note d'un langage : moyenne géométrique des dix débits, niveau portable, tous cœurs ; elle fixe
+faits par seconde. Note d'un langage : moyenne géométrique des débits des requêtes, niveau portable, tous cœurs ; elle fixe
 l'ordre. Incertitude : chaque variante tire, pour chaque cellule, autant de processus qu'elle en a, avec remise, et
 prend leur médiane ; puis un jeu de poids, à parts égales entre trois familles (poids de chaque requête tiré
 uniformément entre 0,5 et 1,5 ; TPC-H et ClickBench à égalité ; une requête retirée). Rang plausible : du 5e au 95e
@@ -17,7 +17,8 @@ variantes au moins."""
 import json, math, os, statistics, sys
 import numpy as np
 
-QUERIES = ["t1", "t6", "t9", "t18", "c4", "c12", "c16", "c20", "c33", "c36"]
+ALL_QUERIES = ["t1", "t6", "t9", "t18", "ts", "c4", "c12", "c16", "c20", "c33", "c36"]
+NUMBER = {10: "dix", 11: "onze"}
 ROWS = {"t": 59986052, "c": 20000000}
 ENGINES = ("duckdb", "clickhouse")
 NAMES = {"c": "C", "cpp": "C++", "rust": "Rust", "zig": "Zig", "go": "Go", "java": "Java", "csharp": "C#", "fortran": "Fortran",
@@ -70,6 +71,8 @@ def main():
     n_var, seed = int(opt("variants", "20000")), int(opt("seed", "7"))
     cells, rss, base, stamps, bad, retried = load(out)
     med = {k: statistics.median(v) for k, v in cells.items()}
+    QUERIES = [q for q in ALL_QUERIES if any(k[3] == q for k in med)]  # les requêtes que la campagne a mesurées
+    count = NUMBER.get(len(QUERIES), str(len(QUERIES)))
     threads = sorted({k[2] for k in med})
     top = max(threads)
     impls = sorted({k[0] for k in med})
@@ -77,7 +80,7 @@ def main():
     engines = [i for i in impls if i in ENGINES]
 
     def rate(impl, level, nt):
-        """Débit en millions de lignes par seconde, moyenne géométrique des dix requêtes ; None si une cellule manque."""
+        """Débit en millions de lignes par seconde, moyenne géométrique des requêtes ; None si une cellule manque."""
         if not all((impl, level, nt, q) in med for q in QUERIES):
             return None
         return geo([ROWS[q[0]] / med[(impl, level, nt, q)] for q in QUERIES]) / 1e6
@@ -96,7 +99,8 @@ def main():
             logr[:, a, b] = np.log(ROWS[q[0]] / np.median(draw, axis=1))
     family = rng.integers(0, 3, size=n_var)
     w = rng.uniform(0.5, 1.5, size=(n_var, len(QUERIES)))
-    halves = np.array([1 / 8 if q[0] == "t" else 1 / 12 for q in QUERIES])
+    n_tpch = sum(q[0] == "t" for q in QUERIES)  # TPC-H et ClickBench à égalité : la moitié du poids de chaque côté
+    halves = np.array([1 / (2 * n_tpch) if q[0] == "t" else 1 / (2 * (len(QUERIES) - n_tpch)) for q in QUERIES])
     w[family == 1] = halves
     dropped = rng.integers(0, len(QUERIES), size=n_var)
     for n in np.nonzero(family == 2)[0]:
@@ -123,7 +127,7 @@ def main():
     p(f"# Campagne {os.path.basename(os.path.normpath(out))} : analyse\n")
     p(f"*Écrit par `olap/tools/analyze.py` ; {n_var} variantes, graine {seed}. Ne pas modifier à la main.*\n")
     p(f"## Classement : niveau portable, {top} fils\n")
-    p("Débit en millions de lignes par seconde : moyenne géométrique des dix requêtes.\n")
+    p(f"Débit en millions de lignes par seconde : moyenne géométrique des {count} requêtes.\n")
     p(f"| Rang | Langage | Débit, portable, {top} fils | Temps rapporté au premier | Rang plausible | Devance le suivant | Étage | "
       f"Portable, 1 fil | Spécialisé, {top} fils | Spécialisé, 1 fil |")
     p("|---:|---|---:|---:|---|---:|---:|---:|---:|---:|")
@@ -173,7 +177,7 @@ def main():
 
     spec = [i for i in order if rate(i, "s", top) is not None]
     p("## Niveau spécialisé et fils\n")
-    p("Moyennes géométriques, sur les dix requêtes, des rapports de temps.\n")
+    p(f"Moyennes géométriques, sur les {count} requêtes, des rapports de temps.\n")
     p(f"| Langage | Portable / spécialisé, {top} fils | Portable / spécialisé, 1 fil | Un fil / {top} fils, portable | "
       f"Spécialisé, {top} fils, rapporté à {name(ref)} |")
     p("|---|---:|---:|---:|---:|")
@@ -186,8 +190,8 @@ def main():
 
     p("## Mémoire\n")
     p(f"Mio, niveau portable, {top} fils. Mémoire de travail : mémoire de pointe du processus moins sa mémoire de départ "
-      "(colonnes chargées, fils créés) ; son maximum sur les dix requêtes, et la requête où il est atteint. Surcoût de "
-      f"départ : médiane, sur les dix requêtes, de la mémoire de départ moins celle de {name(ref)}.\n")
+      f"(colonnes chargées, fils créés) ; son maximum sur les {count} requêtes, et la requête où il est atteint. Surcoût de "
+      f"départ : médiane, sur les {count} requêtes, de la mémoire de départ moins celle de {name(ref)}.\n")
     p(f"| Langage | Mémoire de travail, maximum | Requête | Rapportée à {name(ref)} | Surcoût de départ |")
     p("|---|---:|---|---:|---:|")
     work = {i: {q: (rss[(i, "p", top, q)] - base[(i, "p", top, q)]) / 1024 for q in QUERIES} for i in order}

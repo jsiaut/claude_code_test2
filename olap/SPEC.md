@@ -4,7 +4,8 @@
 données, paramètres, primitives, table de hachage, plan physique de chaque requête, forme des résultats. Le plan daté
 est [`docs/V7.md`](../docs/V7.md). L'implémentation de référence est [`c/olap.c`](c/olap.c) : en cas de doute, elle
 fait foi. État : gelé le 28 novembre 2026, après la validation de la référence C contre DuckDB et ClickHouse ;
-précisé le même jour par les six premiers portages (réglages libres, compilateur, marges), sans changement de plan.*
+précisé le même jour par les six premiers portages (réglages libres, compilateur, marges), sans changement de plan ;
+étendu le 29 novembre par une onzième requête, TS, un tri ([`docs/V7.md`](../docs/V7.md), 23).*
 
 ## 1. Contrat d'une implémentation
 
@@ -12,8 +13,8 @@ précisé le même jour par les six premiers portages (réglages libres, compila
 olap <requête> <fils> <répétitions> <répertoire des données> [--print]
 ```
 
-* `requête` : `t1`, `t6`, `t9`, `t18` (TPC-H ; le répertoire contient `lineitem/`, `orders/`, …) ou `c4`, `c12`, `c16`,
-  `c20`, `c33`, `c36` (ClickBench ; le répertoire contient `hits/`).
+* `requête` : `t1`, `t6`, `t9`, `t18`, `ts` (TPC-H ; le répertoire contient `lineitem/`, `orders/`, …) ou `c4`, `c12`,
+  `c16`, `c20`, `c33`, `c36` (ClickBench ; le répertoire contient `hits/`).
 * Le processus charge en mémoire les colonnes que lit la requête (4.6), crée ses fils, puis exécute la requête
   `répétitions` fois. Chaque exécution part des octets du format et fabrique toutes ses structures ; la mémoire des
   arènes peut être gardée d'une exécution à l'autre. La mesure écarte les premières exécutions (échauffement).
@@ -174,6 +175,17 @@ fil, qui lit ses tuples fil après fil, dans l'ordre de leurs morceaux.
   par une boucle serrée qui ne s'arrête qu'à une candidate.
 * **Année d'une date** : par une table des premiers jours de chaque année depuis 1970.
 
+### 4.8 Tri d'une partition
+
+TS trie des tuples de 16 octets : deux entiers signés de 64 bits, une clé de tri puis une clé de commande, comparés
+dans cet ordre. Le tri est écrit dans chaque langage, sans tri de bibliothèque, et c'est le même :
+
+* tri rapide tant que la tranche a plus de 24 éléments : le premier, le médian et le dernier éléments sont mis en
+  ordre ; le pivot est la valeur du médian ; partition de Hoare (`i` avance tant que l'élément est avant le pivot,
+  `j` recule tant que le pivot est avant l'élément, les deux éléments sont échangés tant que `i < j`) ; la plus petite
+  des deux parts est triée par un appel, la plus grande par le tour suivant ;
+* tri par insertion à 24 éléments ou moins.
+
 ## 5. Plans physiques
 
 « Parcours » : phase parallèle sur les blocs, vecteur par vecteur. « Sonde » : filtre de Bloom, puis table.
@@ -219,6 +231,22 @@ L'arithmétique est entière et exacte.
 6. Second parcours de `lineitem` : sonde par `l_orderkey` ; aux lignes retenues, quantité ; somme par commande.
 7. Tri par prix décroissant, date, commande ; cent premières lignes.
 
+### TS — tri de toute la table `orders`
+
+Ordre : `o_totalprice` décroissant, `o_orderdate`, `o_orderkey`. Ce n'est pas une requête de TPC-H : c'est la clause
+d'ordre de Q18, appliquée à toute la table.
+
+1. Parcours de `orders` : prix, date et clé en entier. Chaque ligne devient un tuple (4.8) : clé de tri
+   `(prix maximal − prix) × 65 536 + date`, puis `o_orderkey`. Les tuples sont répartis **par plages de prix** : la
+   partition est `(prix maximal − prix) >> d`, où `d` est le plus petit décalage qui range l'écart entre le prix
+   maximal et le prix minimal sous 1 024. Les deux bornes viennent des cartes de zones. Les partitions sont ainsi
+   ordonnées entre elles.
+2. Le fil principal cumule les effectifs des partitions : rang de départ de chacune.
+3. Par partition : ses tuples sont recopiés dans un tableau contigu et triés (4.8). Le fil parcourt le tableau trié
+   avec le rang de chaque ligne (à partir de 1) et tient, par bloc de 10 000 rangs consécutifs, la somme des
+   `rang × (o_orderkey mod 1000)` et la dernière ligne du bloc.
+4. Fusion : sommes des fils additionnées ; une ligne par bloc.
+
 ### C4 — valeurs distinctes
 
 1. Parcours de `hits` : `UserID`, réparti par son hachage.
@@ -242,7 +270,8 @@ Parcours de `hits` : longueurs de `URL` ; recherche de « google » dans les oct
 ### Ce que les plans ne font pas
 
 Ils n'exploitent ni la densité des clés de TPC-H (aucun adressage direct par la clé) ni l'ordre de `lineitem` par
-commande (ni agrégation en flux, ni fusion de clés consécutives). Les clés de regroupement de T1 sont des codes de
+commande (ni agrégation en flux, ni fusion de clés consécutives). TS trie chaque partition en entier, par
+comparaison : ni sélection du k-ième, ni tri par base. Les clés de regroupement de T1 sont des codes de
 dictionnaire : leur densité est une propriété du format.
 
 ## 6. Résultats canoniques
@@ -255,6 +284,7 @@ Une ligne par ligne de résultat, champs séparés par `|`, fin de ligne `\n`, o
 | T6 | somme des `prix × remise` | |
 | T9 | nation, année, somme des montants | nation, puis année décroissante |
 | T18 | nom du client, client, commande, date, prix, somme des quantités | prix décroissant, date, commande ; 100 lignes |
+| TS | rang de la dernière ligne du bloc, sa commande, son prix, sa date, somme du bloc | rang ; une ligne par bloc de 10 000 rangs |
 | C4 | nombre de valeurs distinctes | |
 | C12, C33, C36 | chaîne, compte | compte décroissant, puis chaîne ; 10 lignes |
 | C16 | `UserID`, chaîne, compte | compte décroissant, `UserID`, chaîne ; 10 lignes |
@@ -274,7 +304,8 @@ déduisent de ses sommes et de son compte.
   d'octets et décalages variables) ; la sélection (compression des positions retenues) ; l'agrégation de T1 (sommes
   masquées par groupe) ; la recherche de sous-chaîne (64 positions à la fois) ; la répartition (un tampon de 64 octets
   par partition, vidé par une écriture non temporelle) ; le préchargement des cases et des octets à venir dans les
-  agrégations et les jointures par partition. Une implémentation spécialise ce que son langage permet d'écrire ; là
+  agrégations et les jointures par partition. Le tri de TS (4.8) n'est pas spécialisé : à ce niveau, TS prend la
+  répartition du niveau et garde son tri. Une implémentation spécialise ce que son langage permet d'écrire ; là
   où le compilateur ne vectorise pas de lui-même, elle écrit aussi en SIMD explicite les expressions et les
   hachages par vecteur, que la référence laisse à son compilateur aux deux niveaux.
 * **Compilateur.** Un langage qui en a plusieurs est mesuré avec celui de la référence quand il le partage (C et C++
@@ -306,5 +337,7 @@ la référence », ou ce que le langage empêche et ce qui est fait à la place.
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | toutes sauf T1, T6, C20 |
 | Jointure | filtre de Bloom devant la sonde | T9, T18 |
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | T9 |
+| Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | TS |
+| Ordre | tri par comparaison d'une partition qui tient dans le cache | TS |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | toutes |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | toutes |

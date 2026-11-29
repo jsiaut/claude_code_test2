@@ -32,7 +32,7 @@ ROOT = os.path.dirname(OLAP)
 DATA = os.environ.get("OLAP_DATA", "/opt/olap/data")
 PY = os.environ.get("OLAP_PYTHON", "/opt/olap-venv/bin/python")
 DIRS = {"t": "sf10", "c": "hits20"}
-QUERIES = ["t1", "t6", "t9", "t18", "c4", "c12", "c16", "c20", "c33", "c36"]
+QUERIES = ["t1", "t6", "t9", "t18", "ts", "c4", "c12", "c16", "c20", "c33", "c36"]
 ROWS = {"t": 59986052, "c": 20000000}  # lignes de la table de faits : le débit est en lignes par seconde
 LEVELS = {"p": "portable", "s": "spécialisé"}
 ENGINES = ("duckdb", "clickhouse")
@@ -232,7 +232,7 @@ def ranking(cells, hand, threads):
     top = max(threads)
     impls = sorted({c[0] for c in hand}, key=lambda i: -(rate(i, "p", top, statistics.median) or 0))
     best = rate(impls[0], "p", top, statistics.median)
-    print(f"\nDébit en millions de lignes par seconde (moyenne géométrique des dix requêtes) ; ordre : portable, {top} fils\n")
+    print(f"\nDébit en millions de lignes par seconde (moyenne géométrique des requêtes) ; ordre : portable, {top} fils\n")
     print("| Rang | Implémentation | " + " | ".join(f"{LEVELS[lv]}, {nt} fil(s)" for nt in sorted(threads, reverse=True) for lv in LEVELS)
           + f" | portable, {top} fils, rapporté au premier |")
     print("|---:|---|" + "---:|" * (2 * len(threads) + 1))
