@@ -2,9 +2,12 @@
 
 * **Chaîne** : Odin dev-2026-10 (LLVM 22), `-o:speed -microarch:native -no-bounds-check`.
 * **Bibliothèques tierces** : aucune.
-* **Niveaux** : portable. Le niveau spécialisé n'est pas écrit.
+* **Niveaux** : portable et spécialisé (`special.odin`, sous `-define:SPECIAL=true`). Tout ce que spécialise la
+  référence l'est ; le décodage l'est sous une autre forme (voir plus bas).
 * **Échappatoires** : multi-pointeurs (`[^]T`) et conversions de pointeurs partout (colonnes chargées, arènes,
   tables, tampons) ; `-no-bounds-check` ; fonctions du système déclarées (`foreign`) ; procédures `"contextless"`.
+  Au niveau spécialisé : vecteurs du langage (`#simd[N]T`, `core:simd`) et intrinsèques (`base:intrinsics` :
+  compression, écriture non temporelle, préchargement) ; une intrinsèque x86 (`_mm_sfence`).
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -26,3 +29,18 @@
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 
 **Manques.** Aucun qui ait changé l'architecture.
+
+**Ce que le niveau spécialisé a appris** (29 novembre 2026, v7.1).
+
+* Tout s'écrit avec les vecteurs du langage, sans intrinsèque propre à x86 : comparaisons par voie, compression
+  (`masked_compress_store`), masque en bits (`extract_msbs`), écriture non temporelle (`non_temporal_store`). Mesuré
+  hors campagne, à quatre fils : ce niveau est à 4 % de celui de C en moyenne géométrique.
+* **Une chose manque : la permutation d'octets sur 512 bits entiers** (`vpermb`). Celle du langage
+  (`runtime_swizzle`) opère par tranche de 128 bits. Le décodage charge quatre fenêtres de 16 octets, une par
+  tranche, les réunit et permute dans chaque tranche ; le reste (décalage variable, masque) est celui de la
+  référence. Coût mesuré : T6 à 1,11 fois le temps du niveau spécialisé de C.
+* La boucle des six groupes de T1, écrite comme dans la référence, laissait les trente accumulateurs en mémoire :
+  le compilateur ne la déroule qu'à moitié. Déroulée à la compilation (`#unroll for`), T1 passe de 1,44 à 1,07 fois
+  le temps de C.
+* `unpack_sel` reçoit `#no_alias` sur ses deux pointeurs : le langage n'a pas de règle des types pour le
+  recouvrement. T6 passe de 1,05 à 0,93 au niveau portable, de 1,18 à 1,11 au niveau spécialisé.

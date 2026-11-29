@@ -375,7 +375,7 @@ unpack_portable :: #force_inline proc "contextless" (col: ^Col, b: i64, start, n
 }
 
 // Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
-unpack_sel :: #force_inline proc "contextless" (col: ^Col, b: i64, pos: [^]i32, n: u32, out: [^]i32) {
+unpack_sel :: #force_inline proc "contextless" (col: ^Col, b: i64, #no_alias pos: [^]i32, n: u32, #no_alias out: [^]i32) {
 	e := &col.dir[b]
 	inp := block_words(col, b)
 	w := e.width
