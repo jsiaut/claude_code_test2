@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Analyse d'une campagne du banc OLAP (docs/V7.md, 10 et 20) : note, incertitude, colonnes « à côté ».
+
+Usage : analyze.py <répertoire de la campagne> [--variants=20000] [--seed=7]
+
+Lit raw.jsonl et calib.json (campaign.py) ; écrit dans le répertoire de la campagne report.md (tableaux en Markdown) et
+analysis.json (les mêmes nombres). Rien n'est mesuré ici.
+
+Temps d'une cellule : médiane, sur les passes, du temps médian de chaque processus. Débit : lignes de la table de
+faits par seconde. Note d'un langage : moyenne géométrique des dix débits, niveau portable, tous cœurs ; elle fixe
+l'ordre. Incertitude : chaque variante tire, pour chaque cellule, autant de processus qu'elle en a, avec remise, et
+prend leur médiane ; puis un jeu de poids, à parts égales entre trois familles (poids de chaque requête tiré
+uniformément entre 0,5 et 1,5 ; TPC-H et ClickBench à égalité ; une requête retirée). Rang plausible : du 5e au 95e
+centile du rang. Devance le suivant : part des variantes où un langage a une meilleure note que le suivant de l'ordre
+publié. Marche : entre deux voisins quand chaque langage au-dessus devance chaque langage au-dessous dans 95 % des
+variantes au moins."""
+import json, math, os, statistics, sys
+import numpy as np
+
+QUERIES = ["t1", "t6", "t9", "t18", "c4", "c12", "c16", "c20", "c33", "c36"]
+ROWS = {"t": 59986052, "c": 20000000}
+ENGINES = ("duckdb", "clickhouse")
+NAMES = {"c": "C", "cpp": "C++", "rust": "Rust", "zig": "Zig", "go": "Go", "java": "Java", "csharp": "C#", "fortran": "Fortran",
+         "ada": "Ada", "pascal": "Pascal", "d": "D", "nim": "Nim", "odin": "Odin", "c3": "C3", "swift": "Swift", "julia": "Julia",
+         "oxcaml": "OxCaml", "haskell": "Haskell", "chapel": "Chapel", "mojo": "Mojo", "duckdb": "DuckDB", "clickhouse": "ClickHouse"}
+STEP = 0.95
+
+
+def fr(x, nd=2):
+    """Nombre à la française : virgule décimale, espace des milliers."""
+    s = f"{x:,.{nd}f}".replace(",", " ").replace(".", ",")
+    return s
+
+
+def fils(nt):
+    return "1 fil" if nt == 1 else f"{nt} fils"
+
+
+def opt(name, default):
+    for a in sys.argv[2:]:
+        if a.startswith(f"--{name}="):
+            return a.split("=", 1)[1]
+    return default
+
+
+def load(out):
+    cells, rss, base, stamps, bad, retried = {}, {}, {}, set(), 0, 0
+    for r in map(json.loads, open(os.path.join(out, "raw.jsonl"))):
+        if not r["ok"]:
+            if r.get("error") == "vol de temps":
+                retried += 1
+            else:
+                bad += 1
+            continue
+        k = (r["impl"], r["level"], r["threads"], r["query"])
+        cells.setdefault(k, {})[r["pass"]] = r["median"]
+        rss[k] = max(rss.get(k, 0), r["maxrss_kb"])
+        base[k] = r.get("base_rss_kb") or 0
+        stamps.add((str(r["machine"]), r["cpu"], r["boot_id"]))
+    cells = {k: [v[p] for p in sorted(v)] for k, v in cells.items()}
+    return cells, rss, base, stamps, bad, retried
+
+
+def geo(v):
+    return math.exp(sum(math.log(x) for x in v) / len(v))
+
+
+def main():
+    out = sys.argv[1]
+    n_var, seed = int(opt("variants", "20000")), int(opt("seed", "7"))
+    cells, rss, base, stamps, bad, retried = load(out)
+    med = {k: statistics.median(v) for k, v in cells.items()}
+    threads = sorted({k[2] for k in med})
+    top = max(threads)
+    impls = sorted({k[0] for k in med})
+    langs = [i for i in impls if i not in ENGINES and all((i, "p", nt, q) in med for nt in threads for q in QUERIES)]
+    engines = [i for i in impls if i in ENGINES]
+
+    def rate(impl, level, nt):
+        """Débit en millions de lignes par seconde, moyenne géométrique des dix requêtes ; None si une cellule manque."""
+        if not all((impl, level, nt, q) in med for q in QUERIES):
+            return None
+        return geo([ROWS[q[0]] / med[(impl, level, nt, q)] for q in QUERIES]) / 1e6
+
+    score = {i: rate(i, "p", top) for i in langs}
+    order = sorted(langs, key=lambda i: -score[i])
+    engines.sort(key=lambda e: -(rate(e, "-", top) or 0))
+
+    # variantes : rééchantillonnage des processus de chaque cellule, puis poids des requêtes
+    rng = np.random.default_rng(seed)
+    logr = np.empty((n_var, len(order), len(QUERIES)))
+    for a, i in enumerate(order):
+        for b, q in enumerate(QUERIES):
+            v = np.array(cells[(i, "p", top, q)])
+            draw = v[rng.integers(0, len(v), size=(n_var, len(v)))]
+            logr[:, a, b] = np.log(ROWS[q[0]] / np.median(draw, axis=1))
+    family = rng.integers(0, 3, size=n_var)
+    w = rng.uniform(0.5, 1.5, size=(n_var, len(QUERIES)))
+    halves = np.array([1 / 8 if q[0] == "t" else 1 / 12 for q in QUERIES])
+    w[family == 1] = halves
+    dropped = rng.integers(0, len(QUERIES), size=n_var)
+    for n in np.nonzero(family == 2)[0]:
+        w[n] = 1.0
+        w[n, dropped[n]] = 0.0
+    w /= w.sum(axis=1, keepdims=True)
+    s = np.einsum("nlq,nq->nl", logr, w)
+    rank = (-s).argsort(axis=1).argsort(axis=1) + 1  # rang de chaque langage dans chaque variante
+    lo = np.quantile(rank, 0.05, axis=0, method="inverted_cdf").astype(int)
+    hi = np.quantile(rank, 0.95, axis=0, method="inverted_cdf").astype(int)
+    beats = (s[:, :, None] > s[:, None, :]).mean(axis=0)  # beats[a][b] : part des variantes où a devance b
+    steps = [k for k in range(len(order) - 1) if beats[: k + 1, k + 1:].min() >= STEP]
+    floor, floors = 1, []
+    for k in range(len(order)):
+        floors.append(floor)
+        if k in steps:
+            floor += 1
+
+    L = []
+    p = L.append
+    name = lambda i: NAMES.get(i, i)  # noqa: E731
+    cell = lambda x, nd=0: "" if x is None else fr(x, nd)  # noqa: E731
+    npass = max(len(v) for v in cells.values())
+    p(f"# Campagne {os.path.basename(os.path.normpath(out))} : analyse\n")
+    p(f"*Écrit par `olap/tools/analyze.py` ; {n_var} variantes, graine {seed}. Ne pas modifier à la main.*\n")
+    p(f"## Classement : niveau portable, {top} fils\n")
+    p("Débit en millions de lignes par seconde : moyenne géométrique des dix requêtes.\n")
+    p(f"| Rang | Langage | Débit, portable, {top} fils | Temps rapporté au premier | Rang plausible | Devance le suivant | Étage | "
+      f"Portable, 1 fil | Spécialisé, {top} fils | Spécialisé, 1 fil |")
+    p("|---:|---|---:|---:|---|---:|---:|---:|---:|---:|")
+    for k, i in enumerate(order):
+        nxt = f"{100 * beats[k, k + 1]:.0f} %" if k + 1 < len(order) else ""
+        p(f"| {k + 1} | {name(i)} | {fr(score[i], 0)} | {fr(score[order[0]] / score[i])} | {lo[k]} à {hi[k]} | {nxt} | {floors[k]} | "
+          f"{cell(rate(i, 'p', 1))} | {cell(rate(i, 's', top))} | {cell(rate(i, 's', 1))} |")
+    for e in engines:
+        p(f"| | *{name(e)}* | *{cell(rate(e, '-', top))}* | | | | | *{cell(rate(e, '-', 1))}* | | |")
+    p("")
+    if steps:
+        p("Marches (chaque langage au-dessus devance chaque langage au-dessous dans 95 % des variantes au moins) : "
+          + " ; ".join(f"entre {name(order[k])} et {name(order[k + 1])}" for k in steps) + ".\n")
+    else:
+        p("Aucune marche : aucun découpage du classement n'est tenu par 95 % des variantes.\n")
+    weakest = sorted(((beats[a, b], order[a], order[b]) for a in range(len(order)) for b in range(a + 1, len(order))))[:5]
+    p("Paires les moins départagées de l'ordre publié (le premier devance le second dans la part indiquée des variantes) : "
+      + " ; ".join(f"{name(a)} et {name(b)}, {100 * x:.0f} %" for x, a, b in weakest) + ".\n")
+
+    for nt in sorted(threads, reverse=True):
+        p(f"## Temps par requête : niveau portable, {fils(nt)}\n")
+        p("Millisecondes ; en gras, le meilleur temps écrit à la main.\n")
+        p("| Langage | " + " | ".join(q.upper() for q in QUERIES) + " |")
+        p("|---|" + "---:|" * len(QUERIES))
+        best = {q: min(med[(i, "p", nt, q)] for i in order) for q in QUERIES}
+        for i in order:
+            row = [med[(i, "p", nt, q)] for q in QUERIES]
+            p(f"| {name(i)} | " + " | ".join(("**%s**" if t == best[q] else "%s") % fr(1e3 * t, 1 if t < 0.1 else 0)
+                                              for q, t in zip(QUERIES, row)) + " |")
+        for e in engines:
+            if all((e, "-", nt, q) in med for q in QUERIES):
+                p(f"| *{name(e)}* | " + " | ".join(f"*{fr(1e3 * med[(e, '-', nt, q)], 1 if med[(e, '-', nt, q)] < 0.1 else 0)}*"
+                                                   for q in QUERIES) + " |")
+        p("")
+
+    ref = "c" if "c" in order else order[0]
+    for nt in sorted(threads, reverse=True):
+        p(f"## Temps rapporté à {name(ref)} : niveau portable, {fils(nt)}\n")
+        p("| Langage | " + " | ".join(q.upper() for q in QUERIES) + " | Moyenne géométrique | Plus grand écart |")
+        p("|---|" + "---:|" * (len(QUERIES) + 1) + "---|")
+        for i in order:
+            r = [med[(i, "p", nt, q)] / med[(ref, "p", nt, q)] for q in QUERIES]
+            worst = max(range(len(QUERIES)), key=lambda b: r[b])
+            p(f"| {name(i)} | " + " | ".join(fr(x) for x in r) + f" | {fr(geo(r))} | "
+              + ("" if i == ref else f"{QUERIES[worst].upper()} : {fr(r[worst])}") + " |")
+        p("")
+
+    spec = [i for i in order if rate(i, "s", top) is not None]
+    p("## Niveau spécialisé et fils\n")
+    p("Moyennes géométriques, sur les dix requêtes, des rapports de temps.\n")
+    p(f"| Langage | Portable / spécialisé, {top} fils | Portable / spécialisé, 1 fil | Un fil / {top} fils, portable | "
+      f"Spécialisé, {top} fils, rapporté à {name(ref)} |")
+    p("|---|---:|---:|---:|---:|")
+    for i in order:
+        gain = {nt: geo([med[(i, "p", nt, q)] / med[(i, "s", nt, q)] for q in QUERIES]) if i in spec else None for nt in (top, 1)}
+        scale = geo([med[(i, "p", 1, q)] / med[(i, "p", top, q)] for q in QUERIES]) if 1 in threads else None
+        to_ref = geo([med[(i, "s", top, q)] / med[(ref, "s", top, q)] for q in QUERIES]) if i in spec and ref in spec else None
+        p(f"| {name(i)} | {cell(gain[top], 2)} | {cell(gain[1], 2)} | {cell(scale, 2)} | {cell(to_ref, 2)} |")
+    p("")
+
+    p("## Mémoire\n")
+    p(f"Mio, niveau portable, {top} fils. Mémoire de travail : mémoire de pointe du processus moins sa mémoire de départ "
+      "(colonnes chargées, fils créés) ; son maximum sur les dix requêtes, et la requête où il est atteint. Surcoût de "
+      f"départ : médiane, sur les dix requêtes, de la mémoire de départ moins celle de {name(ref)}.\n")
+    p(f"| Langage | Mémoire de travail, maximum | Requête | Rapportée à {name(ref)} | Surcoût de départ |")
+    p("|---|---:|---|---:|---:|")
+    work = {i: {q: (rss[(i, "p", top, q)] - base[(i, "p", top, q)]) / 1024 for q in QUERIES} for i in order}
+    for i in order:
+        q = max(QUERIES, key=lambda x: work[i][x])
+        over = statistics.median((base[(i, "p", top, x)] - base[(ref, "p", top, x)]) / 1024 for x in QUERIES)
+        p(f"| {name(i)} | {fr(work[i][q], 0)} | {q.upper()} | {fr(work[i][q] / max(1.0, work[ref][q]))} | {fr(over, 0)} |")
+    p("")
+
+    worst = None
+    if engines:
+        p("## Repère : DuckDB et ClickHouse\n")
+        p("Rapport du meilleur temps écrit à la main (tous langages, tous niveaux) au meilleur des deux moteurs ; critère "
+          "de la section 11 : au plus 2.\n")
+        p("| Requête | " + " | ".join(f"{fils(nt)} : meilleur écrit à la main | meilleur moteur | rapport" for nt in threads) + " |")
+        p("|---|" + "---|---|---:|" * len(threads))
+        worst = 0.0
+        for q in QUERIES:
+            row = []
+            for nt in threads:
+                hand = min(((med[k], k) for k in med if k[0] not in ENGINES and k[2] == nt and k[3] == q), key=lambda x: x[0])
+                eng = min(((med[k], k) for k in med if k[0] in ENGINES and k[2] == nt and k[3] == q), key=lambda x: x[0])
+                worst = max(worst, hand[0] / eng[0])
+                level = {"p": "portable", "s": "spécialisé"}[hand[1][1]]
+                row.append(f"{name(hand[1][0])}, {level} : {fr(1e3 * hand[0], 1)} ms | {name(eng[1][0])} : {fr(1e3 * eng[0], 1)} ms | "
+                           f"{fr(hand[0] / eng[0])}")
+            p(f"| {q.upper()} | " + " | ".join(row) + " |")
+        p(f"\nPire rapport : {fr(worst)} ; critère " + ("satisfait." if worst <= 2 else "NON SATISFAIT.") + "\n")
+
+    spread = [(max(v) - min(v)) / statistics.median(v) for v in cells.values() if len(v) > 1]
+    p("## Mesure\n")
+    p(f"{sum(len(v) for v in cells.values())} processus retenus sur {len(cells)} cellules, {npass} passes ; {bad} en échec, "
+      f"{retried} refaits pour vol de temps. Écart entre passes d'une même cellule (étendue rapportée à la médiane) : "
+      f"médiane {fr(100 * statistics.median(spread), 1)} %, neuvième décile {fr(100 * float(np.quantile(spread, 0.9)), 1)} %, "
+      f"maximum {fr(100 * max(spread), 1)} %. Machine(s) : "
+      + ", ".join(sorted(f"{m} ({c}, démarrage {b[:8]})" for m, c, b in stamps)) + ".")
+    incomplete = sorted(k for k, v in cells.items() if len(v) < npass)
+    if incomplete:
+        p(f"\nCellules à moins de {npass} passes : " + ", ".join("/".join(map(str, k)) for k in incomplete) + ".")
+    open(os.path.join(out, "report.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
+
+    js = {"variants": n_var, "seed": seed, "threads": threads, "order": order, "steps": [order[k] for k in steps],
+          "languages": {i: {"rank": k + 1, "score": score[i], "ratio_to_first": score[order[0]] / score[i],
+                            "rank_low": int(lo[k]), "rank_high": int(hi[k]), "floor": floors[k],
+                            "beats_next": float(beats[k, k + 1]) if k + 1 < len(order) else None,
+                            "portable_1": rate(i, "p", 1), "special_top": rate(i, "s", top), "special_1": rate(i, "s", 1)}
+                        for k, i in enumerate(order)},
+          "beats": {order[a]: {order[b]: float(beats[a, b]) for b in range(len(order)) if b != a} for a in range(len(order))},
+          "engines": {e: {str(nt): rate(e, "-", nt) for nt in threads} for e in engines}, "criterion_worst": worst,
+          "times": {"/".join(map(str, k)): v for k, v in sorted(med.items())}}
+    json.dump(js, open(os.path.join(out, "analysis.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1, sort_keys=True)
+    print("\n".join(L[: 8 + len(order) + len(engines)]))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        raise SystemExit(__doc__)
+    main()
