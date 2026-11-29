@@ -32,6 +32,9 @@ COMMENTS = {
     "pascal": [re.compile(r"('[^'\n]*')|\{(?!\$)[^}]*\}|//.*", re.S)],
     "nim": [re.compile(r'("[^"\n]*")|#.*')],
     "julia": [re.compile(r'("[^"\n]*")|#.*')],
+    "oxcaml": [re.compile(r'("[^"\n]*")|\(\*.*?\*\)', re.S)],
+    # « -- » et « {- ... -} » ; « {-# ... #-} » est une directive, donc du code
+    "haskell": [re.compile(r'("[^"\n]*")|\{-(?!#).*?-\}|--.*', re.S)],
 }
 ESCAPES = {
     "c": [],  # le langage entier est sans vérification : rien à compter
@@ -58,6 +61,10 @@ ESCAPES = {
               ("état partagé hors contrôle", r"nonisolated\(unsafe\)")],
     "julia": [("pointeurs bruts", r"\bPtr\{|\bunsafe_(load|store!)"), ("fonctions natives", r"\bccall\("),
               ("bornes non vérifiées", r"@inbounds")],
+    "oxcaml": [("accès par adresse", r"\b(get|set)(64|32|8|i|i32)\b"), ("primitives du compilateur", r"\[@@builtin\]"),
+               ("fonctions C appelées directement", r"\bexternal c_\w+"), ("Obj.magic", r"\bObj\.magic\b")],
+    "haskell": [("accès par adresse", r"\b(peek|poke)(ByteOff|ElemOff)?\b|\b[rw](i|64|32|8|p)\b"),
+                ("fonctions C importées", r"\bforeign import\b"), ("primitives non boxées", r"\b\w+#")],
 }
 SIMD = {
     "c": r"_mm\d*_\w+", "cpp": r"_mm\d*_\w+", "rust": r"_mm\d*_\w+", "go": r"\barchsimd\.\w+",
