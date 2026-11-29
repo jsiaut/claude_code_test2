@@ -1,0 +1,51 @@
+# Haskell : liste de contrôle ([`SPEC.md`](../SPEC.md), 8)
+
+* **Chaîne** : GHC 9.14.1, backend LLVM (`-fllvm`, LLVM 18), `-O2 -mbmi2 -threaded`.
+* **Bibliothèques tierces** : aucune (`base` et `bytestring`, livrés avec GHC).
+* **Niveaux** : portable. Le niveau spécialisé n'est pas écrit.
+* **Échappatoires** : toute la mémoire des données est hors du tas du ramasse-miettes, lue et écrite par adresse
+  (`Ptr`, `peekByteOff`, `pokeByteOff`, `peekElemOff`) ; fonctions de la bibliothèque C importées
+  (`foreign import ccall unsafe` : `posix_memalign`, `madvise`, `memcmp`, `memset`, `memcpy`) ; primitives non
+  boxées (`MagicHash`) pour le compteur atomique et la comparaison sans branchement.
+
+| Famille | Point | Ici |
+|---|---|---|
+| Calcul d'expressions | décodage par routines spécialisées par largeur | routines écrites par un programme (`gen_unpack.hs`) : les mots du groupe sont lus, puis ses 64 valeurs écrites ; le backend LLVM les vectorise |
+| Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; les boucles d'expressions restent scalaires |
+| Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
+| Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
+| Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence |
+| Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | comme la référence |
+| Agrégation | tableau indexé par les codes de deux petites clés | comme la référence ; le tableau des groupes d'un fil est dans une zone à lui, pas sur la pile |
+| Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; la table d'une partition est une structure en mémoire, relue à chaque emploi |
+| Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
+| Jointure | filtre de Bloom devant la sonde | comme la référence |
+| Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
+| Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | un fil léger par cœur, épinglé (`forkOn`), qui attend sa tâche dans une `MVar` ; `fetchAddIntArray#` |
+| Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
+
+**Manques.**
+
+* Pas de types valeur modifiables : une table ou une liste ne peut pas vivre en registres le temps d'une boucle
+  comme la structure locale de la référence ; elle reste en mémoire, ses champs relus à chaque opération. Les
+  compteurs d'une boucle passent en arguments d'une fonction récursive terminale.
+* Les boucles d'expressions et la sélection ne sont pas vectorisées : T1 est à 1,6 fois le temps de C.
+* Pas de déroulage de boucle à la compilation hors Template Haskell : le texte des routines de décodage est
+  engendré par un programme.
+* Le ramasse-miettes n'a rien à parcourir, mais l'évaluation paresseuse peut ranger sur son tas ce qu'une boucle
+  calcule (voir plus bas).
+
+**Ce que le portage a appris.**
+
+* Les statistiques de l'exécutif (`+RTS -s`) donnent les octets alloués par requête : c'est le moyen de voir ce
+  qu'une boucle range sur le tas. L'agrégation de T1 y rangeait une adresse par ligne (16 octets, 60 millions de
+  fois) : l'adresse d'un groupe servait à six cumuls. Écrite en « adresse de base et décalage », elle n'alloue plus
+  rien : T1 passe de 2,14 à 1,63. Le hachage d'une chaîne, rendu comme valeur par sa boucle, était rangé de même :
+  écrit dans le vecteur par la boucle elle-même, C16 passe de 1,41 à 1,28.
+* Rendre toutes les liaisons strictes (extension `Strict`) améliore T1 mais dégrade T6 (de 0,95 à 1,34) ; forcer
+  l'évaluation des adresses (`!`) augmente les allocations au lieu de les réduire. Ni l'un ni l'autre n'est gardé.
+* Le fil principal d'un programme est lié à un fil du système, ce qui ralentit ses échanges avec les autres : le
+  travail part d'un fil léger épinglé sur le premier cœur.
+* Sans réglage de la langue du système, la sortie standard refuse les caractères accentués : le programme qui
+  engendre les routines fixe son encodage.
