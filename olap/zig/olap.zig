@@ -320,7 +320,7 @@ fn unpack(c: *const Col, b: usize, start: usize, n: usize, out: [*]i32) void {
     unpack_fn[e.width].?(c.words(b) + start / 64 * e.width, out, n, @bitCast(@as(i32, @truncate(e.min))));
 }
 /// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
-fn unpackSel(c: *const Col, b: usize, pos: []const i32, out: [*]i32) void {
+fn unpackSel(c: *const Col, b: usize, noalias pos: []const i32, noalias out: [*]i32) void {
     const e = &c.dir[b];
     const in = c.words(b);
     const w: u64 = e.width;

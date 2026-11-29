@@ -33,3 +33,8 @@ largeur est un masque de `@shuffle` calculé à la compilation), l'agrégation d
 sous-chaîne et les comparaisons de la sélection ; `@prefetch` pour le préchargement. Trois instructions n'ont pas
 d'opération dans le langage et passent par l'assembleur en ligne : la compression des positions (`vpcompressd`),
 l'écriture non temporelle (`vmovntdq`) et `sfence`.
+
+**Ce que la v7.1 a appris** (29 novembre 2026). `unpackSel` reçoit `noalias` sur ses deux pointeurs. En C, la règle
+des types du langage dit au compilateur qu'une écriture d'entiers de 32 bits ne touche pas les mots de 64 bits de la
+colonne, et la boucle est vectorisée avec des lectures dispersées ; Zig n'a pas cette règle. Mesuré hors campagne, à
+quatre fils, temps rapportés à C : T6 de 1,13 à 1,02 au niveau portable, de 1,16 à 1,02 au niveau spécialisé.
