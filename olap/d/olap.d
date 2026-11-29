@@ -308,7 +308,7 @@ pragma(inline, true) void unpackPortable(ref const Col c, ulong b, uint start, u
 }
 
 // Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : outp[i] est celle de pos[i].
-pragma(inline, true) void unpackSel(ref const Col c, ulong b, const(int)* pos, uint n, int* outp) {
+pragma(inline, true) void unpackSel(ref const Col c, ulong b, @restrict const(int)* pos, uint n, @restrict int* outp) {
     const(Entry)* e = &c.dir[b];
     const(ulong)* inp = c.blockWords(b);
     const uint w = e.width, base = cast(uint)e.min;

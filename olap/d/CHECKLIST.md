@@ -2,10 +2,14 @@
 
 * **Chaîne** : LDC 1.43.0 (D 2.113, LLVM 21), `-O3 -release -boundscheck=off -mcpu=native -singleobj`.
 * **Bibliothèques tierces** : aucune (bibliothèque d'exécution et bibliothèque standard du langage).
-* **Niveaux** : portable. Le niveau spécialisé n'est pas écrit.
+* **Niveaux** : portable et spécialisé (`special.d`, compilé à la place de `portable.d`). Tout ce que spécialise la
+  référence l'est : décodage, sélection, agrégation de T1, recherche de sous-chaîne, répartition par tampons et
+  écriture non temporelle, préchargement.
 * **Échappatoires** : pointeurs bruts et `cast` partout (colonnes chargées, arènes, tables, tampons) ; variables
   globales partagées par `__gshared` ; `-boundscheck=off` ; `@restrict` (attribut de LDC) ; fonctions de la
-  bibliothèque C par les liaisons du langage, et `madvise` déclaré (`extern (C)`).
+  bibliothèque C par les liaisons du langage, et `madvise` déclaré (`extern (C)`). Au niveau spécialisé : types
+  vectoriels du langage (`core.simd`), trois fonctions intégrées du compilateur (`ldc.gccbuiltins_x86`), et onze
+  fragments écrits dans la représentation intermédiaire de LLVM (`ldc.llvmasm`).
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -36,3 +40,17 @@ n'est alloué sur son tas après le démarrage (les fils et leurs verrous).
   numéro, et le programme tournait sans fin sur des structures corrompues. Chaque fil est créé par un appel de
   fonction, qui a sa propre fermeture.
 * `init` est une propriété prédéfinie de tout type : les initialisations s'appellent `setup`.
+
+**Ce que le niveau spécialisé a appris** (29 novembre 2026, v7.1).
+
+* Le langage a les types vectoriels de 512 bits et leur arithmétique, mais pas de mot pour un masque d'un bit par
+  voie, un chargement masqué, une compression ou une écriture non temporelle ; les fonctions intégrées du compilateur
+  ne les couvrent pas non plus, LLVM les ayant retirées de ses intrinsèques propres à x86. Ils sont écrits en IR de
+  LLVM, en ligne. Mesuré hors campagne, à quatre fils : ce niveau est à 2 % de celui de C en moyenne géométrique.
+* Un vecteur déclaré `const` et passé en argument fait planter le compilateur (LDC 1.43.0) : les vecteurs locaux
+  sont déclarés sans `const`.
+* **L'écart de T6 avait une cause** : le décodage aux positions retenues (`unpackSel`) n'était pas vectorisé. En C,
+  le compilateur sait qu'une écriture d'entiers de 32 bits ne touche pas les mots de 64 bits de la colonne (règle des
+  types du langage) et vectorise la boucle avec des lectures dispersées ; D n'a pas cette règle. Avec `@restrict` sur
+  les deux pointeurs, à quatre fils, temps rapportés à C : T6 de 1,31 à 1,16 au niveau portable et de 1,09 à 0,99
+  au niveau spécialisé ; T9 de 1,07 à 0,96 et de 0,98 à 0,94.

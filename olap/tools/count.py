@@ -52,7 +52,8 @@ ESCAPES = {
     "ada": [("vérifications coupées", r"pragma Suppress"), ("conversions non vérifiées (instances)", r"is new Ada\.Unchecked_Conversion"),
             ("adresses", r"'Address|Address =>"), ("fonctions importées", r"\bImport\b")],
     "pascal": [("pointeurs (^ et @)", r"\^|@"), ("fonctions du système", r"external 'c'")],
-    "d": [("cast", r"\bcast\("), ("__gshared", r"\b__gshared\b"), ("fonctions du système déclarées", r"extern \(C\)")],
+    "d": [("cast", r"\bcast\("), ("__gshared", r"\b__gshared\b"), ("fonctions du système déclarées", r"extern \(C\)"),
+          ("IR de LLVM en ligne", r"\b__ir(Ex)?(_pure)?!")],
     "nim": [("cast", r"\bcast\["), ("addr", r"\b(addr|unsafeAddr)\b"), ("fonctions importées", r"importc"),
             ("gcsafe forcé", r"cast\(gcsafe\)")],
     "odin": [("conversions de pointeurs", r"\(\[?\^\]?\w+\)\(|\brawptr\(|\buintptr\("),
@@ -76,6 +77,7 @@ SIMD = {
     "c": r"_mm\d*_\w+", "cpp": r"_mm\d*_\w+", "rust": r"_mm\d*_\w+", "go": r"\barchsimd\.\w+",
     "java": r"\b(IntVector|LongVector|ByteVector|VectorMask|VectorShuffle)\b", "csharp": r"\b(Avx512\w*|Avx2|Sse)\.\w+|\bVector(256|512)\b",
     "zig": r"@Vector|@shuffle|@select|@reduce|@prefetch",
+    "d": r"\b(int16|int8|long8|byte64|ubyte64)\b|__builtin_ia32_\w+|\b__ir(Ex)?(_pure)?!|llvm_prefetch",
 }
 
 
