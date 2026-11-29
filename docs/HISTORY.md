@@ -1,13 +1,34 @@
 # Historique de l'étude et archive
 
-*État au 28 novembre 2026. Le dépôt ne garde que ce qui sert au classement publié (v6.1) ; ce document dit d'où vient la
-méthode, ce que les étapes précédentes ont établi, et où retrouver tout ce qui a été retiré de la branche.*
+*État au 29 novembre 2026. Le dépôt ne garde que ce qui sert au classement publié : la v7, le banc OLAP
+([`V7.md`](V7.md)). Ce document dit d'où vient l'étude, ce que ses étapes précédentes ont établi, et où retrouver
+tout ce qui a quitté la branche. Les étapes v1 à v6.1 répondaient à une question plus large, par une autre méthode
+(sept noyaux, un code naturel, une grille jugée) : leurs classements ne se comparent pas à celui de la v7.*
 
 ## L'archive
 
-L'état complet du dépôt avant le nettoyage est le commit `5fbe6a6864db5fd1ce28fcf37fc45fc09379a350`, ancêtre de cette
-branche et tête de la branche `claude/great-goodall-49iwdz` : 3 711 fichiers, dont les données brutes de toutes les
-campagnes, les 246 répertoires du banc, tous les plans, audits, journaux et rapports. Rien n'en a été effacé.
+**La v6.1 entière a quitté la branche le 29 novembre, à la publication de la v7** ([`V7.md`](V7.md), 3) : les noyaux
+et leurs vingt implémentations (`bench/`), les sondes et la grille de contrôle (`probes/`, `docs/CAPABILITIES.md`),
+l'analyse (`analysis/`), ses outils (`tools/`), ses campagnes (`results/final` et les mesures à part) et ses
+documents (la méthode, la spécification des noyaux, les plans datés de la v4 à la v6.1). Son état complet est le
+commit `64df3704e25bda76336b06d4273dcf388cfccd87`, ancêtre de cette branche. Tous les documents que cite la suite
+sous la forme `docs/….md` s'y lisent, sauf mention d'un commit plus ancien.
+
+```bash
+git show 64df370:README.md
+```
+
+```bash
+git checkout 64df370 -- bench probes analysis tools results docs env README.md
+```
+
+La première commande lit le classement de la v6.1. La seconde remet la v6.1 dans l'arbre de travail, à côté du banc
+OLAP : le README, le garde-fou, le script d'installation et ce document y reprennent leur état de la v6.1.
+
+L'état complet du dépôt avant le nettoyage du 24 novembre est le commit
+`5fbe6a6864db5fd1ce28fcf37fc45fc09379a350`, ancêtre de cette branche et tête de la branche
+`claude/great-goodall-49iwdz` : 3 711 fichiers, dont les données brutes de toutes les campagnes, les 246 répertoires
+du banc, tous les plans, audits, journaux et rapports. Rien n'en a été effacé.
 
 ```bash
 git show 5fbe6a6:docs/METHODOLOGY.md
@@ -22,22 +43,22 @@ La première commande lit un fichier de l'archive, la seconde le remet dans l'ar
 Deux jeux de mesures plus récents ont quitté la branche le 26 novembre, quand la campagne de la v5 a pris la place
 de la précédente : les mesures de la campagne des 22 et 23 novembre (machine 35) et la campagne inachevée des 24 et
 25 novembre. Ils sont dans le commit `76d07af` ; les commandes pour les relire ou les recalculer sont dans
-[`V5.md`](V5.md), 9.8.
+`docs/V5.md`, 9.8.
 
 Cinq langages ont quitté la branche le 27 novembre (v6 : Python, JavaScript, PHP, BQN et Lua), avec leurs
 implémentations, leurs sondes, leurs mesures et leurs cases de la grille. L'état à 25 langages, celui de la v5.4, est
 le commit `de697499dcd4e6286cbc8a4ef04ed84cb40e4641` ; son calcul redonne les classements à 25 langages cités plus
-bas, et un fichier retiré s'y relit par `git show de69749:<chemin>` ([`V6.md`](V6.md)).
+bas, et un fichier retiré s'y relit par `git show de69749:<chemin>` (`docs/V6.md`).
 
 OCaml a quitté la branche le 28 novembre (v6.1), remplacé par OxCaml : son implémentation (`bench/ocaml`, dont
 `bench/oxcaml/ms.ml` garde la source à l'octet près), ses sondes et sa ligne de la grille. Ses mesures de la campagne
 restent dans `results/final` : elles servent de base au transport d'OxCaml. L'état avec OCaml, celui de la v6, est le
 commit `be0936fad9225a4cf97bd5622fe8c145aef83060` ; son calcul redonne le classement de la v6 cité plus bas, et un
-fichier retiré s'y relit par `git show be0936f:<chemin>` ([`V6_1.md`](V6_1.md)).
+fichier retiré s'y relit par `git show be0936f:<chemin>` (`docs/V6_1.md`).
 
 ## Les étapes
 
-| Date (2026) | Étape | Ce qu'elle a fixé dans la méthode actuelle | Documents, dans l'archive |
+| Date (2026) | Étape | Ce qu'elle a fixé dans la méthode de la v6.1 | Documents, dans l'archive |
 |---|---|---|---|
 | 28 octobre | v1 : spécification et plan écrits avant les mesures, campagne de 21 langages sur un Cascade Lake | noyaux, trois piliers, poids 35 / 40 / 25, grille (règle v1) | `docs/METHODOLOGY.md` (plan, puis journal daté de tous les écarts jusqu'au 23 novembre) |
 | 29 octobre | Premier audit, v2 | règle v2 de la grille, K10 hors score, 20 000 variantes de l'analyse | `docs/AUDIT_2026-10-29.md`, `docs/AUDIT_RESPONSE.md`, `docs/ANALYSIS_V2.md` |
@@ -51,24 +72,27 @@ fichier retiré s'y relit par `git show be0936f:<chemin>` ([`V6_1.md`](V6_1.md))
 | 21 et 22 novembre | Point 4 : un code optimisé convergent | C1 à C6, catalogue des formes | `docs/V4_CONVERGE.md` |
 | 22 novembre | Point 5 : le coût d'accès au plafond | rien : publié à côté du classement | `docs/V4_COST.md` |
 | 22 novembre | Point 6 : une piste ouverte aux bibliothèques tierces | rien : publiée à côté du classement | `docs/V4_OPEN.md` |
-| 22 et 23 novembre | Campagne finale : le classement de la v4 | — | [`V4_FINAL.md`](V4_FINAL.md), gardé dans le dépôt |
-| 24 novembre | Nettoyage du dépôt, sans changement de chiffre | [`METHOD.md`](METHOD.md), `tools/check.sh` | ce document |
-| 24 novembre | v4.1 : quatre corrections de l'analyse, sans mesure nouvelle | A1 à A4 ; ordre publié : le score moyen des variantes, qui est aussi le score affiché | [`V4_1.md`](V4_1.md), gardé dans le dépôt |
-| 24 au 26 novembre | v5 : script d'installation des chaînes, une source par langage, C aussi par gcc ; campagne rejouée sur un autre processeur (machine 38), dont viennent les mesures du classement publié | A5 et A6 ; une campagne par modèle de processeur | [`V5.md`](V5.md), gardé dans le dépôt |
-| 26 novembre | v5.1 : le mode du code naturel tiré au sort, entre deux modes puis entre trois, sans mesure nouvelle | A7 et A8 | [`V5_1.md`](V5_1.md), gardé dans le dépôt |
-| 26 novembre | v5.2 : Zig classé, par exception, avec sa version de développement, remesurée à côté d'un témoin | l'exception et son astérisque ; le transport par témoin | [`V5_2.md`](V5_2.md), gardé dans le dépôt |
-| 27 novembre | v5.3 : deux lectures ajoutées au rapport après une veille sur les bancs comparables, sans mesure nouvelle ; le classement reste celui de la v5.2 | la part de la variance du score que porte chaque composante ; le tri des écarts du code naturel, son registre des causes et son garde-fou | [`V5_3.md`](V5_3.md), gardé dans le dépôt |
-| 27 novembre | v5.4 : l'erreur de mesure que le tri a retrouvée sur K1 de Go est corrigée ; Go est remesuré à part hors de l'expérience `simd` de sa chaîne, à côté de son binaire de la campagne et de C | la construction de Go en deux binaires ; le pont par une cellule de C ; les calculs « Go de la campagne » et « Campagne telle que mesurée » | [`V5_4.md`](V5_4.md), gardé dans le dépôt |
-| 27 novembre | v6 : Python, JavaScript, PHP, BQN et Lua retirés du banc, sans mesure nouvelle ; le classement porte sur 20 langages | le périmètre ; les références prises parmi 20 langages ; deux classes de bruit au lieu de trois | [`V6.md`](V6.md), gardé dans le dépôt |
-| 28 novembre | v6.1 : OxCaml à la place d'OCaml ; il est mesuré à part, à côté d'OCaml 5.5.2 pris pour témoin et de C pris pour pont : le classement publié | le transport d'un langage entier, par témoin pour la source commune et par pont pour ses formes propres ; la règle de la grille pour les extensions d'OxCaml ; la réplication sur les langages communs aux deux campagnes | [`V6_1.md`](V6_1.md), gardé dans le dépôt |
+| 22 et 23 novembre | Campagne finale : le classement de la v4 | — | `docs/V4_FINAL.md` |
+| 24 novembre | Nettoyage du dépôt, sans changement de chiffre | `docs/METHOD.md`, `tools/check.sh` | ce document |
+| 24 novembre | v4.1 : quatre corrections de l'analyse, sans mesure nouvelle | A1 à A4 ; ordre publié : le score moyen des variantes, qui est aussi le score affiché | `docs/V4_1.md` |
+| 24 au 26 novembre | v5 : script d'installation des chaînes, une source par langage, C aussi par gcc ; campagne rejouée sur un autre processeur (machine 38), dont viennent les mesures du classement publié | A5 et A6 ; une campagne par modèle de processeur | `docs/V5.md` |
+| 26 novembre | v5.1 : le mode du code naturel tiré au sort, entre deux modes puis entre trois, sans mesure nouvelle | A7 et A8 | `docs/V5_1.md` |
+| 26 novembre | v5.2 : Zig classé, par exception, avec sa version de développement, remesurée à côté d'un témoin | l'exception et son astérisque ; le transport par témoin | `docs/V5_2.md` |
+| 27 novembre | v5.3 : deux lectures ajoutées au rapport après une veille sur les bancs comparables, sans mesure nouvelle ; le classement reste celui de la v5.2 | la part de la variance du score que porte chaque composante ; le tri des écarts du code naturel, son registre des causes et son garde-fou | `docs/V5_3.md` |
+| 27 novembre | v5.4 : l'erreur de mesure que le tri a retrouvée sur K1 de Go est corrigée ; Go est remesuré à part hors de l'expérience `simd` de sa chaîne, à côté de son binaire de la campagne et de C | la construction de Go en deux binaires ; le pont par une cellule de C ; les calculs « Go de la campagne » et « Campagne telle que mesurée » | `docs/V5_4.md` |
+| 27 novembre | v6 : Python, JavaScript, PHP, BQN et Lua retirés du banc, sans mesure nouvelle ; le classement porte sur 20 langages | le périmètre ; les références prises parmi 20 langages ; deux classes de bruit au lieu de trois | `docs/V6.md` |
+| 28 novembre | v6.1 : OxCaml à la place d'OCaml ; il est mesuré à part, à côté d'OCaml 5.5.2 pris pour témoin et de C pris pour pont : le classement publié | le transport d'un langage entier, par témoin pour la source commune et par pont pour ses formes propres ; la règle de la grille pour les extensions d'OxCaml ; la réplication sur les langages communs aux deux campagnes | `docs/V6_1.md` |
+| 28 et 29 novembre | v7 : l'étude recentrée sur l'OLAP à un nœud ; dix requêtes de TPC-H et de ClickBench écrites dans les vingt langages selon une même architecture, DuckDB et ClickHouse pour repère, une note faite de mesures seules : le classement publié | tout : voir [`V7.md`](V7.md) et [`../olap/SPEC.md`](../olap/SPEC.md) | dans le dépôt |
 
 Le classement de la v3 a été publié du 30 octobre au 23 novembre, avec ses notes et ses errata
 (`docs/RANKING_V3.md`, `results/report_v3.md`).
 
 ## Ce que ces étapes ont établi
 
-Hors les classements des 23, 24, 26 et 27 novembre, les chiffres ci-dessous viennent de campagnes séparées, chacune sur
-son hôte ; ils ne sont pas remesurés dans la campagne publiée. Leur détail est dans le document cité. Les classements
+Tout ce qui suit décrit l'étude d'avant la v7 ; « la campagne publiée » y désigne celle de la v6.1 (25 et 26
+novembre, machine 38). Hors les classements des 23, 24, 26 et 27 novembre, les chiffres ci-dessous viennent de
+campagnes séparées, chacune sur son hôte ; ils ne sont pas remesurés dans cette campagne. Leur détail est dans le
+document cité. Les classements
 ci-dessous comptent 25 langages, sauf le dernier ; depuis la v6, le calcul du dépôt n'en classe plus que 20, et ceux
 qu'il redonnait à l'identique se recalculent depuis le commit `de69749`.
 
@@ -78,45 +102,47 @@ qu'il redonnait à l'identique se recalculent depuis le commit `de69749`.
 * **Classement du 23 novembre** (v4, avant les quatre corrections de l'analyse) : C++, C, Odin, Rust, C3, Nim, D, Zig,
   Ada, Chapel, Fortran, Julia, Swift, Mojo, C#, Go, FreePascal, Java, Haskell, OCaml, BQN, JavaScript, PHP, Python,
   Lua ; deux étages de 19 et 6 langages ; C++ devant C dans 51 % des variantes. Son procès-verbal est
-  [`V4_FINAL.md`](V4_FINAL.md), 12. Sur les mesures de la campagne publiée, la même méthode (« Méthode du 23
+  `docs/V4_FINAL.md`, 12. Sur les mesures de la campagne publiée, la même méthode (« Méthode du 23
   novembre » de `results/report_final.md`) place C devant C++.
 * **Classement du 24 novembre** (v4.1 : la même campagne, celle de la machine 35, après les corrections A1 à A4 ;
   publié jusqu'au 26 novembre) : C, C++, Odin, Rust, D, Nim, C3, Zig, Ada, Julia, Fortran, Chapel, Swift, Mojo, C#,
   Java, Go, FreePascal, Haskell, OCaml, BQN, JavaScript, PHP, Python, Lua ; deux étages de 19 et 6 langages ; C
   premier dans 69 % des variantes. La campagne publiée le redonne à deux échanges de voisins près
-  ([`V5.md`](V5.md), 9.6).
+  (`docs/V5.md`, 9.6).
 * **Classement du 26 novembre au matin** (v5 : la campagne publiée, avant que le mode du code naturel soit tiré au
   sort) : C, C++, Odin, Rust, Nim, D, C3, Zig, Ada, Julia, Fortran, Chapel, Mojo, Swift, C#, Java, Go, FreePascal,
   Haskell, OCaml, BQN, JavaScript, PHP, Python, Lua ; trois étages de 15, 4 et 6 langages ; C premier dans 69 % des
   variantes. Sans l'exception de Zig ni la correction de Go (`FINAL_ZIG17=1 FINAL_GOSIMD=1`), le calcul de la v5.4 le
-  redonne à l'identique (« Sans A7 ») ; son procès-verbal est [`V5.md`](V5.md), 9.
+  redonne à l'identique (« Sans A7 ») ; son procès-verbal est `docs/V5.md`, 9.
 * **Classement du 26 novembre, 15 h** (v5.1, première forme : le mode du code naturel tiré entre R1 et le mode publié
   de chaque chaîne) : C, C++, Odin, Rust, Zig, Nim, C3, D, Ada, Julia, Fortran, Chapel, Mojo, Swift, C#, Java, Go,
   FreePascal, Haskell, OCaml, BQN, JavaScript, PHP, Python, Lua ; deux étages de 19 et 6 langages ; C premier dans
   63 % des variantes. Publié quelques heures : le tirage entre trois modes, qui l'a remplacé, garde les 25 places.
   Sans l'exception de Zig ni la correction de Go (`FINAL_ZIG17=1 FINAL_GOSIMD=1`), le calcul de la v5.4 le redonne à
-  l'identique (« Sans A8 ») ; son procès-verbal est [`V5_1.md`](V5_1.md), 8.
+  l'identique (« Sans A8 ») ; son procès-verbal est `docs/V5_1.md`, 8.
 * **Classement du 26 novembre, 17 h** (v5.1 : le mode du code naturel tiré entre trois politiques, Zig mesuré par sa
   version stable comme les 24 autres) : C, C++, Odin, Rust, Zig, Nim, C3, D, Ada, Julia, Fortran, Chapel, Mojo, Swift,
   C#, Java, Go, FreePascal, Haskell, OCaml, BQN, JavaScript, PHP, Python, Lua ; deux étages de 19 et 6 langages ; C
   premier dans 59 % des variantes. Le calcul de la v5.4 le redonne à l'identique (« Campagne telle que mesurée ») ;
-  son procès-verbal est [`V5_1.md`](V5_1.md), 10.
+  son procès-verbal est `docs/V5_1.md`, 10.
 * **Classement du 26 novembre au soir et du 27 novembre** (v5.2 et v5.3 : Zig par sa version de développement, Go
   encore mesuré dans le binaire de la campagne, dont K1 était faussé) : C, C++, Zig, Odin, Rust, Nim, C3, D, Ada,
   Julia, Fortran, Chapel, Mojo, Swift, C#, Java, Go, FreePascal, Haskell, OCaml, BQN, JavaScript, PHP, Python, Lua ;
   deux étages de 19 et 6 langages ; C premier dans 56 % des variantes. Le calcul de la v5.4 le redonne à l'identique
-  (« Go de la campagne ») ; ses procès-verbaux sont [`V5_2.md`](V5_2.md), 9, et [`V5_3.md`](V5_3.md), 9.
+  (« Go de la campagne ») ; ses procès-verbaux sont `docs/V5_2.md`, 9, et `docs/V5_3.md`, 9.
 * **Classement du 27 novembre, 17 h** (v5.4 : K1 de Go corrigé ; le dernier à 25 langages) : C, C++, Zig, Odin,
   Rust, Nim, C3, D, Ada, Julia, Fortran, Chapel, Mojo, Swift, C#, Go, Java, FreePascal, Haskell, OCaml, BQN,
   JavaScript, PHP, Python, Lua ; deux étages de 19 et 6 langages ; C premier dans 57 % des variantes. C'est l'état
-  du commit `de69749` ; son procès-verbal est [`V5_4.md`](V5_4.md), 9. Le classement de la v6 en garde les 20
-  premiers, dans le même ordre, avec des scores plus hauts de 0,3 point au plus ([`V6.md`](V6.md), 9).
+  du commit `de69749` ; son procès-verbal est `docs/V5_4.md`, 9. Le classement de la v6 en garde les 20
+  premiers, dans le même ordre, avec des scores plus hauts de 0,3 point au plus (`docs/V6.md`, 9).
 * **Classement du 27 novembre au soir** (v6 : 20 langages, OCaml encore classé ; publié jusqu'au 28 novembre) : C,
   C++, Zig, Odin, Rust, Nim, C3, D, Ada, Julia, Fortran, Chapel, Mojo, Swift, C#, Go, Java, FreePascal, Haskell,
   OCaml ; deux étages, les 19 premiers puis OCaml seul (27,9) ; C premier dans 57 % des variantes. C'est l'état du
-  commit `be0936f` ; son procès-verbal est [`V6.md`](V6.md), 9. Le classement publié en garde les 19 premiers, dans le
-  même ordre, avec des scores plus bas de 0,1 point au plus, et place OxCaml 19e, devant Haskell ([`V6_1.md`](V6_1.md),
-  11).
+  commit `be0936f` ; son procès-verbal est `docs/V6.md`, 9.
+* **Classement du 28 novembre** (v6.1 : OxCaml à la place d'OCaml ; le dernier avant la v7) : C, C++, Zig, Odin,
+  Rust, Nim, C3, D, Ada, Julia, Fortran, Chapel, Mojo, Swift, C#, Go, Java, FreePascal, OxCaml, Haskell ; un seul
+  étage. Il garde les 19 premiers de la v6, dans le même ordre, avec des scores plus bas de 0,1 point au plus
+  (`docs/V6_1.md`, 11). C'est l'état du commit `64df370`.
 * **Point 2, tailles** (`docs/V4_SIZES.md`). Entre la taille publiée seule et la moyenne des trois tailles, aucun
   langage ne bouge de plus de deux places ; l'effet de l'hôte est plus grand que celui des tailles.
 * **Point 3, conditions égales** (`docs/V4_EQUAL.md`). Les vérifications et le stencil contigu ne déplacent aucun
@@ -140,40 +166,20 @@ qu'il redonnait à l'identique se recalculent depuis le commit `de69749`.
   les faits, fait le renversement.
 * **Autres chaînes, versions et modes** (C par GCC, flang, Zig 0.18-dev, .NET 11, LuaJIT, Bun, CPython sans GIL…) :
   mesurés pendant la v3 (`docs/RANKING_V3.md`), pas dans la campagne publiée, sauf C par gcc
-  ([`V5.md`](V5.md), 9.5).
+  (`docs/V5.md`, 9.5).
 * **Faits de mécanisme** (`docs/FINDINGS.md` et les documents par langage) : la source des constats résumés dans le
   README, « Ce qui sépare vraiment les langages ».
 
-## Renvois du code vers des documents archivés
+## Ce que la v7 a gardé de ces étapes
 
-Les sources de `bench/` et de `probes/` ne sont pas retouchées : leurs commentaires citent les plans d'origine. Les
-documents gardés tels qu'écrits ([`SPEC.md`](SPEC.md), [`NATURAL.md`](NATURAL.md), [`V4_FINAL.md`](V4_FINAL.md)) en
-citent aussi, ainsi que des copies du banc et des outils retirés.
+* **Les plans datés**, poussés avant les mesures, et le procès-verbal de leurs écarts.
+* **Le harnais** : constructions depuis les fichiers suivis par git, étalonnage, passes à ordre tiré au hasard, un
+  seul modèle de processeur par campagne, résultat vérifié à chaque exécution, empreinte des binaires.
+* **L'analyse d'incertitude** : rééchantillonnage des processus, variantes de poids, rang plausible, « devance le
+  suivant », étages.
+* **Le garde-fou** (`tools/check.sh`) : ce qui est publié se recalcule à l'octet près depuis les mesures brutes.
+* **Vingt langages**, leurs chaînes (`env/install.sh`) et, pour chacun, ce que les relectures avaient appris de son
+  compilateur.
 
-| Cité | Ce que c'était | Où lire la règle aujourd'hui |
-|---|---|---|
-| `docs/METHODOLOGY.md` | plan de la v1 et journal des écarts | [`METHOD.md`](METHOD.md) pour la méthode ; l'archive pour le journal |
-| `docs/V4_PLAN.md` | plan de la v4 ; norme de preuve des sondes (2.1) | `METHOD.md`, 7 |
-| `docs/V4_SIZES.md` | point 2 | `METHOD.md`, 3 |
-| `docs/V4_EQUAL.md` | point 3 | `METHOD.md`, 5 |
-| `docs/V4_CONVERGE.md` | point 4 | `METHOD.md`, 4 |
-| `docs/K9.md` | harnais commun de K9 | [`SPEC.md`](SPEC.md), K9 |
-| `docs/GRID_AUDIT.md`, `docs/ANALYSIS_V2.md` | audit de la grille ; règle v2 | `METHOD.md`, 7 |
-| `docs/ANALYSIS_V3.md` | inférence, étages | `METHOD.md`, 9 |
-| `docs/<LANGAGE>.md` | relecture d'un langage | l'archive |
-| `bench/<langage>_<suffixe>` | copies des relectures et des points 2, 3, 4 et 6 | l'archive ; les formes retenues sont dans `bench/<langage>` (la copie `_cv` du point 4 est devenue la source unique le 24 novembre) |
-| `analysis/analyze_v2.py`, `analysis/analyze_v3.py` | analyses des v2 et v3 | leur code utile est dans `analysis/final_v4.py` |
-| `tools/<x>_check/`, `tools/measure_*.py`, `tools/equal/`, `tools/open/`… | outils des relectures et des points | l'archive |
-| `results/raw*`, `results/report_*.md`, `results/sizes/`, `results/equal/`… | données et rapports des étapes | l'archive |
-
-## Ce que le nettoyage a changé
-
-* 2 911 fichiers retirés de la branche ; 3 711 avant, environ 800 après.
-* Le classement est calculé par un seul module, `analysis/final_v4.py`, qui reprend tel quel le code qu'il importait
-  de dix-huit autres ; `results/report_final.md` et `results/final/analysis.json` sont identiques à l'octet près.
-* `tools/driver.py` ne fait plus que la validation rapide d'une implémentation ; `tools/final/save_progress.sh` pousse
-  sur la branche courante.
-* [`METHOD.md`](METHOD.md) remplace, pour la méthode en vigueur, la lecture de quatre versions de plans.
-* Une phrase de l'ancien README n'était plus exacte et n'a pas été reprise : « un temps sous la borne physique de la
-  machine est rejeté ». Cette règle des v1 à v3 n'est pas dans le calcul de la v4, où les bornes physiques servent de
-  seconde référence ; hors K3, que R4 traite, aucune frontière de la campagne finale n'est sous 0,9 fois sa borne.
+Elle n'a pas gardé les noyaux hors OLAP, le code naturel, la grille jugée ni les poids des piliers
+([`V7.md`](V7.md), 3).

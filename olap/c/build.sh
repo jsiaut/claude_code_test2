@@ -1,5 +1,5 @@
 #!/bin/sh
-# v7 : référence C du banc OLAP. clang 23 (LLVM), C23, optimisation maximale pour la machine cible, comme bench/c.
+# v7 : référence C du banc OLAP. clang 23 (LLVM), C23, optimisation maximale pour la machine cible.
 # Deux binaires de la même source : olap_p (niveau portable) et olap_s (niveau spécialisé, -DSPECIAL).
 # MS_CC=gcc : la même source par gcc 16.
 set -e

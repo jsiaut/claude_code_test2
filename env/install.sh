@@ -1,16 +1,18 @@
 #!/bin/sh
 # Installe les chaînes de compilation et d'exécution des 20 langages du banc, aux versions de env/toolchains.txt et aux
-# chemins que lisent les build.sh, puis les données du banc. Pour Ubuntu 24.04 (x86-64), en root, avec un accès au
-# réseau ; écrit et vérifié sur l'image des sessions Claude Code dans le cloud (24 novembre 2026 ; étape oxcaml : 28
-# novembre). OCaml 5.5.2 est installé en plus d'OxCaml : c'est la chaîne du témoin de sa mesure (docs/V6_1.md).
+# chemins que lisent les build.sh, puis les outils, les deux moteurs de référence et les données du banc OLAP. Pour
+# Ubuntu 24.04 (x86-64), en root, avec un accès au réseau. Les étapes des chaînes ont été écrites et rejouées sur
+# l'image des sessions Claude Code dans le cloud (24 et 28 novembre 2026) ; l'étape olap reprend les commandes qui
+# ont construit les données mesurées (28 novembre) et n'a été rejouée que sur une machine où tout était en place.
 #
 # Usage : sh env/install.sh              tout (les chaînes déjà en place sont sautées)
 #         sh env/install.sh zig go       seulement ces étapes
 #         sh env/install.sh --list       liste des étapes
 #
-# Durée : environ 1 h 45 sur 4 cœurs, dont 35 min pour GCC, 20 pour Chapel et 20 pour OxCaml ; disque : environ
-# 40 Gio, dont 12 pour LLVM 23, 4 pour OxCaml et 5 d'archives dans /opt/dl (empreintes SHA-256 vérifiées), effaçables
-# ensuite. Sources compilées : /opt/src. Après l'installation : sh tools/versions.sh > env/toolchains.txt
+# Durée : environ 2 h sur 4 cœurs, dont 35 min pour GCC, 20 pour Chapel, 20 pour OxCaml et 20 pour les données ;
+# disque : environ 50 Gio, dont 12 pour LLVM 23, 4 pour OxCaml, 10 pour les données et 5 d'archives dans /opt/dl
+# (empreintes SHA-256 vérifiées), effaçables ensuite. Sources compilées : /opt/src. Après l'installation :
+# sh tools/versions.sh > env/toolchains.txt
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DL=/opt/dl
@@ -99,15 +101,7 @@ untar() {
   tar -C "$2" --strip-components="${3:-1}" -xf "$DL/$1"
 }
 
-step_zig() {
-  if has "0.17.0" /opt/zig/zig version; then return; fi
-  say "Zig 0.17.0"
-  fetch https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz zig-x86_64-linux-0.17.0.tar.xz \
-    1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026
-  untar zig-x86_64-linux-0.17.0.tar.xz /opt/zig
-}
-
-# Version de développement de Zig : exception de la v5.2 (docs/V5_2.md), à côté de la 0.17.0 qui reste son témoin.
+# Zig : version de développement 0.18, la seule que le banc emploie (son vectoriseur de boucles manque à la 0.17).
 # ziglang.org ne garde pas ses archives de développement comme ses versions stables.
 step_zigdev() {
   if has "0.18.0-dev.1298+4a0817482" /opt/zig-dev/zig version; then return; fi
@@ -244,24 +238,10 @@ step_ghc() {
   rm -rf "$SRC/ghc-bindist"
 }
 
-# OCaml 5.5.2 avec flambda (l'option -O3 du banc en dépend), sources officielles
-step_ocaml() {
-  if has "5.5.2" /opt/ocaml/bin/ocamlopt -version && has "flambda: true" /opt/ocaml/bin/ocamlopt -config; then return; fi
-  say "OCaml 5.5.2 (flambda)"
-  fetch https://github.com/ocaml/ocaml/releases/download/5.5.2/ocaml-5.5.2.tar.gz ocaml-5.5.2.tar.gz \
-    bb3ffef5e4fce4f04915b9f254f570663311e1f227fd669aa87a5ef7de9a1523
-  untar ocaml-5.5.2.tar.gz "$SRC/ocaml-5.5.2"
-  rm -rf /opt/ocaml
-  (cd "$SRC/ocaml-5.5.2" && ./configure --prefix=/opt/ocaml --enable-flambda > configure.log 2>&1 \
-    && make -j"$J" > build.log 2>&1 && make install > install.log 2>&1)
-  rm -rf "$SRC/ocaml-5.5.2"
-}
-
 # ---------------------------------------------------------------------------------------------------- OxCaml
 # OxCaml 5.4.0-ox7 (étiquette du 21 septembre 2026, la dernière au 28 octobre), construit depuis ses sources par la
 # recette de son paquet opam (oxcaml-compiler.5.4.0-ox7 du dépôt oxcaml/opam-repository), sans opam : amorçage par
 # OCaml 5.4.0, dune 3.23.1 et menhir 20231231, puis le compilateur (optimiseur flambda2, runtime 5). 20 minutes.
-# OCaml 5.5.2 (étape ocaml) reste installé : c'est la chaîne du témoin de la mesure d'OxCaml (docs/V6_1.md).
 step_oxcaml() {
   if has "5.4.0-ox7" cat /opt/oxcaml/RELEASE && has "flambda2: true" /opt/oxcaml/bin/ocamlopt -config; then return; fi
   say "OxCaml 5.4.0-ox7"
@@ -316,7 +296,7 @@ step_ldc() {
     -DD_COMPILER="$SRC/dmd2/linux/bin64/dmd" > cmake.log 2>&1 && ninja > build.log 2>&1)
 }
 
-# Chapel 2.10.0 : sources officielles, LLVM 22 du système, mêmes variables que bench/chapel/build.sh (le runtime est
+# Chapel 2.10.0 : sources officielles, LLVM 22 du système, mêmes variables que olap/chapel/build.sh (le runtime est
 # compilé pour le processeur de la machine)
 step_chapel() {
   if has "chpl version 2.10.0" "$SRC/chapel/bin/linux64-x86_64/chpl" --version; then return; fi
@@ -329,20 +309,44 @@ step_chapel() {
     && make -j"$J" > build.log 2>&1)
 }
 
-# ---------------------------------------------------------------------------------------------------- données
-# Données du banc à la taille publiée (tools/gendata.c), vérifiées contre env/msdata.sha256 ; les autres tailles sont
-# produites à la demande dans /dev/shm par tools/sizes/sizes.py
-step_data() {
-  if (cd /opt/msdata 2> /dev/null && sha256sum --quiet -c "$ROOT/env/msdata.sha256" > /dev/null 2>&1); then return; fi
-  say "données du banc (/opt/msdata)"
-  mkdir -p /opt/msdata
-  gcc -O2 -o "$DL/gendata" "$ROOT/tools/gendata.c"
-  "$DL/gendata" /opt/msdata 2> /dev/null
-  (cd /opt/msdata && sha256sum --quiet -c "$ROOT/env/msdata.sha256")
+# ---------------------------------------------------------------------------------------------------- banc OLAP
+# Outils du banc (environnement Python : DuckDB, pyarrow, numpy), ClickHouse (binaire officiel), puis les données
+# (docs/V7.md, 5) : TPC-H aux échelles 10 et 0,1 par le générateur de DuckDB, vingt partitions de ClickBench
+# (téléchargées : 2,7 Gio, empreintes dans olap/data/hits.sha256) et leur extrait, écrits dans le format commun, puis
+# chargés dans le stockage de chaque moteur. Chaque partie déjà en place est sautée.
+step_olap() {
+  py=/opt/olap-venv/bin/python
+  d=/opt/olap/data
+  if [ ! -x $py ]; then
+    say "outils du banc OLAP (/opt/olap-venv)"
+    python3 -m venv /opt/olap-venv
+    /opt/olap-venv/bin/pip install -q -r "$ROOT/olap/tools/requirements.txt"
+  fi
+  if ! has "26.11.5.8" /opt/clickhouse/usr/bin/clickhouse --version; then
+    say "ClickHouse 26.11.5.8"
+    fetch https://packages.clickhouse.com/tgz/stable/clickhouse-common-static-26.11.5.8-amd64.tgz \
+      clickhouse-common-static-26.11.5.8-amd64.tgz 9d1037c9ff4f2e7d850c1c2e9bdd4d5f97e692b0a04fee30af26097f969ae2c8
+    untar clickhouse-common-static-26.11.5.8-amd64.tgz /opt/clickhouse
+  fi
+  mkdir -p $d
+  [ -f $d/sf10/manifest.json ] || { say "TPC-H, échelle 10"; $py "$ROOT/olap/tools/make_data.py" tpch 10 $d/sf10; }
+  [ -f $d/sf01/manifest.json ] || { say "TPC-H, échelle 0,1"; $py "$ROOT/olap/tools/make_data.py" tpch 0.1 $d/sf01; }
+  if [ ! -f $d/hits20/manifest.json ]; then
+    say "ClickBench, vingt partitions"
+    $py "$ROOT/olap/tools/make_data.py" hits 0,5,10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95 $d/hits20
+  fi
+  if [ ! -f $d/hits_small/manifest.json ]; then
+    say "ClickBench, extrait"
+    mkdir -p $d/hits_small
+    [ -e $d/hits_small/parquet ] || ln -s ../hits20/parquet $d/hits_small/parquet  # les mêmes partitions
+    $py "$ROOT/olap/tools/make_data.py" hits small $d/hits_small
+  fi
+  for t in tpch:sf10 tpch:sf01 hits:hits20 hits:hits_small; do  # stockage de DuckDB et de ClickHouse
+    [ -d $d/${t#*:}/clickhouse ] || { say "moteurs : ${t#*:}"; $py "$ROOT/olap/tools/engines.py" load ${t%:*} $d/${t#*:}; }
+  done
 }
 
-STEPS="apt gcc16 llvm23 zig zigdev go julia nim jdk dotnet swift odin c3 rust fpc mojo ghc ocaml oxcaml ldc chapel"
-STEPS="$STEPS data"
+STEPS="apt gcc16 llvm23 zigdev go julia nim jdk dotnet swift odin c3 rust fpc mojo ghc oxcaml ldc chapel olap"
 
 main() {
   if [ "${1:-}" = "--list" ]; then echo "$STEPS"; exit 0; fi

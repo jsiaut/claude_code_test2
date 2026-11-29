@@ -1,77 +1,81 @@
 #!/bin/sh
-# Garde-fou du dépôt : régénère chaque sortie dérivée et vérifie qu'elle est identique, à l'octet près, à celle du
-# dépôt ; vérifie aussi le plan de la campagne, sans rien mesurer (aucune chaîne de compilation n'est nécessaire).
-# À lancer avant et après tout changement du code d'analyse, des outils ou de la grille.
+# Garde-fou du dépôt : sans rien mesurer ni compiler, vérifie que ce qui est publié se retrouve à partir des mesures
+# brutes et que le dépôt est cohérent. À lancer avant et après tout changement des outils, des résultats ou du README.
 #
-# Usage : sh tools/check.sh            tout, y compris le classement complet (20 000 variantes : environ une demi-heure)
-#         sh tools/check.sh --rapide   le classement est calculé sur 200 variantes et comparé à son empreinte de
-#                                      référence (tools/check.ref) : environ une minute en tout
-#         sh tools/check.sh --ref      réécrit tools/check.ref ; seulement après un changement voulu de l'analyse
+#   1. analyse : olap/tools/analyze.py recalcule le rapport et l'analyse de la campagne publiée (results/olap_c) ; ils
+#      doivent être identiques, à l'octet près, à ceux du dépôt ;
+#   2. résultats : chaque processus retenu de la campagne a rendu, à chaque exécution, l'empreinte du résultat de
+#      référence de sa requête (olap/expected/full) ;
+#   3. implémentations : chaque répertoire de olap/ qui a un build.sh a sa liste de contrôle (sauf la référence C, que
+#      décrit la spécification), et le relevé de la taille du code (results/olap_c/code.md) est celui que redonne
+#      olap/tools/count.py ;
+#   4. README : chaque ligne du classement du rapport s'y retrouve telle quelle.
 #
-# Les sorties régénérées sur place (grille, relevé des formes, graphique) sont comparées à l'index de git : après un
-# échec, « git diff » montre l'écart, « git checkout -- <fichier> » le défait.
+# Usage : sh tools/check.sh. Demande Python avec numpy à la version de olap/tools/requirements.txt (variable
+# OLAP_PYTHON, sinon /opt/olap-venv/bin/python). Quelques secondes.
 set -u
 cd "$(dirname "$0")/.."
 export PYTHONDONTWRITEBYTECODE=1
-MODE=${1:-}
-REF=tools/check.ref
+PY=${OLAP_PYTHON:-/opt/olap-venv/bin/python}
+C=results/olap_c
 fail=0
 ok() { echo "  ok     $1"; }
 ko() { echo "  ÉCHEC  $1"; fail=1; }
-same() { if git diff --quiet -- "$@"; then ok "inchangé : $*"; else ko "diffère du dépôt : $*"; fi; }
-is() { if [ "$2" = "$3" ]; then ok "$1 : $2"; else ko "$1 : « $2 », attendu « $3 »"; fi; }
-quick() {  # empreintes du classement calculé sur 200 variantes et 40 rééchantillonnages
-  UA=200 BOOT=40 FINAL_OUT="$1" python3 analysis/final_v4.py > /dev/null || return 1
-  (cd "$1" && sha256sum analysis.json report_final.md)
-}
 
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 
-if [ "$MODE" = "--ref" ]; then
-  quick "$T" > "$REF" && cat "$REF" && echo "$REF réécrit"
-  exit $?
-fi
-
-echo "1. Grille de contrôle et sondes"
-is "sondes contre grille" "$(python3 analysis/check_probes.py | head -1)" "660 lignes de sonde, 0 divergences"
-same results/probes/summary.md
-python3 analysis/capabilities_md.py > /dev/null || ko "analysis/capabilities_md.py"
-same docs/CAPABILITIES.md
-
-echo "2. Relevé des formes du plafond"
-python3 tools/converge/inventory.py > /dev/null || ko "tools/converge/inventory.py"
-same results/converge/forms.json results/converge/inventory.md
-
-echo "3. Plan de la campagne (rien n'est exécuté)"
-is "constructions" "$(python3 tools/final/build.py --list | tail -1)" "117 constructions"
-is "cellules à étalonner" "$(python3 tools/final/campaign.py calibrate --dry | awk '{n += $(NF - 1)} END {print n}')" "2640"
-is "processus des trois passes" "$(python3 tools/final/campaign.py run --dry | tail -1)" "8640 processus"
-is "remesure de Zig" "$(MS_DEV=1 python3 tools/final/build.py --langs zig --list | tail -1)" "12 constructions"
-is "remesure de Go" "$(MS_GOFIX=1 python3 tools/final/build.py --langs go --list | tail -1)" "12 constructions"
-is "mesure d'OxCaml" "$(MS_OX=1 python3 tools/final/build.py --langs oxcaml,c --list | tail -1)" "24 constructions"
-
-echo "4. Classement"
-if [ "$MODE" = "--rapide" ]; then
-  if quick "$T" > "$T/sums" && cmp -s "$T/sums" "$REF"; then ok "200 variantes : empreintes de $REF"
-  else ko "200 variantes : empreintes différentes de $REF"; fi
+echo "1. analyse"
+mkdir "$T/olap_c"
+cp $C/raw.jsonl $C/calib.json "$T/olap_c/"
+if $PY olap/tools/analyze.py "$T/olap_c" > /dev/null 2> "$T/analyze.err"; then
+  for f in report.md analysis.json; do
+    if cmp -s "$T/olap_c/$f" $C/$f; then ok "$C/$f : recalculé à l'identique"; else ko "$C/$f diffère de son recalcul"; fi
+  done
 else
-  if FINAL_OUT="$T" python3 analysis/final_v4.py > /dev/null; then
-    if cmp -s "$T/report_final.md" results/report_final.md; then ok "inchangé : results/report_final.md"
-    else ko "diffère du dépôt : results/report_final.md"; fi
-    if cmp -s "$T/analysis.json" results/final/analysis.json; then ok "inchangé : results/final/analysis.json"
-    else ko "diffère du dépôt : results/final/analysis.json"; fi
-  else ko "analysis/final_v4.py"; fi
+  ko "analyze.py : $(tail -1 "$T/analyze.err")"
 fi
-# tri des écarts du code naturel (docs/V5_3.md) : tout couple signalé doit avoir une cause au registre de l'analyse
-is "tri des écarts : couples à examiner, causes sans couple" "$(python3 -c "
-import json
-t = json.load(open('results/final/analysis.json'))['triage']
-print(len(t['unexplained']), len(t['stale']))")" "0 0"
 
-echo "5. Graphique"
-python3 analysis/charts_final.py > /dev/null || ko "analysis/charts_final.py"
-same results/charts/classement_v4.svg
+echo "2. résultats"
+if $PY - $C > "$T/sums.out" 2>&1 << 'EOF'
+import json, os, sys
+def fnv1a(b):
+    h = 0xCBF29CE484222325
+    for x in b:
+        h = ((h ^ x) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return f"{h:016x}"
+want, n, bad = {}, 0, 0
+for r in map(json.loads, open(os.path.join(sys.argv[1], "raw.jsonl"))):
+    if not r["ok"] or "sums" not in r:
+        continue
+    q = r["query"]
+    if q not in want:
+        want[q] = fnv1a(open(f"olap/expected/full/{q}.txt", "rb").read())
+    n += 1
+    bad += r["sums"] != [want[q]]
+print(f"{n} processus, {len(want)} requêtes")
+sys.exit(1 if bad or len(want) != 10 else 0)
+EOF
+then ok "empreintes de référence : $(cat "$T/sums.out")"; else ko "empreintes : $(tail -1 "$T/sums.out")"; fi
 
-if [ $fail = 0 ]; then echo "Tout est conforme."; else echo "Au moins un contrôle a échoué."; fi
-exit $fail
+echo "3. implémentations"
+n=0
+for b in olap/*/build.sh; do
+  d=$(dirname "$b")
+  n=$((n + 1))
+  [ "$d" = olap/c ] || [ -f "$d/CHECKLIST.md" ] || ko "$d : pas de liste de contrôle"
+done
+ok "$n implémentations"
+if $PY olap/tools/count.py > "$T/code.md" 2> "$T/count.err" && cmp -s "$T/code.md" $C/code.md; then
+  ok "$C/code.md : recalculé à l'identique"
+else
+  ko "$C/code.md diffère du relevé de count.py"
+fi
+
+echo "4. README"
+miss=$(sed -n '/^## Classement/,/^Marches\|^Aucune marche/p' $C/report.md | grep '^| *[0-9]' | while IFS= read -r line; do
+  grep -qF -- "$line" README.md || echo x
+done | wc -l)
+if [ "$miss" -eq 0 ]; then ok "le classement du README est celui du rapport"; else ko "$miss ligne(s) du classement manquent au README"; fi
+
+if [ $fail -eq 0 ]; then echo "conforme"; else echo "NON CONFORME"; exit 1; fi

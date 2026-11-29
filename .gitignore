@@ -1,45 +1,4 @@
-# artefacts de compilation des implémentations (bench/<langage>/build.sh lancé sur place)
-bench/*/ms
-bench/*/ms_*
-bench/*/target/
-bench/*/zig-out/
-bench/*/.zig-cache/
-bench/*/bin/
-bench/*/obj/
-bench/*/classes/
-bench/*/dist-newstyle/
-bench/*/nimcache/
-bench/*/__pycache__/
-bench/*/*.o
-bench/*/*.ppu
-bench/*/*.hi
-bench/*/*.cmx
-bench/*/*.cmi
-bench/*/*.cmo
-bench/*/*.ali
-bench/*/*.class
-
-# artefacts des sondes de la grille et des listes d'API
-probes/*/bin/
-probes/*/obj/
-probes/*/*.cmi
-probes/*/*.cmx
-probes/*/*.o
-probes/*/*/bin/
-probes/*/*/obj/
-probes/haskell/audit/*_hsc.[ch]
-tools/grid_audit/listings/*/bin/
-tools/grid_audit/listings/*/obj/
-
-# générateur de données compilé à la demande (tools/sizes/sizes.py)
-tools/sizes/gendata
-# écritures d'une campagne en cours (recopiées dans results/final par tools/final/save_progress.sh)
-results/*/work/
-
-*.tmp
-__pycache__/
-
-# v7 : binaires du banc OLAP
+# binaires et fichiers intermédiaires des implémentations (olap/<langage>/build.sh, lancé sur place)
 olap/*/olap_p
 olap/*/olap_s
 olap/*/classes_p/
@@ -52,3 +11,6 @@ olap/*/*.mod
 olap/*/nimcache_p/
 olap/*/nimcache_s/
 olap/*/*.o
+
+*.tmp
+__pycache__/
