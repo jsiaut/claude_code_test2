@@ -219,10 +219,11 @@ def main():
 
     spread = [(max(v) - min(v)) / statistics.median(v) for v in cells.values() if len(v) > 1]
     p("## Mesure\n")
-    p(f"{sum(len(v) for v in cells.values())} processus retenus sur {len(cells)} cellules, {npass} passes ; {bad} en échec, "
-      f"{retried} refaits pour vol de temps. Écart entre passes d'une même cellule (étendue rapportée à la médiane) : "
-      f"médiane {fr(100 * statistics.median(spread), 1)} %, neuvième décile {fr(100 * float(np.quantile(spread, 0.9)), 1)} %, "
-      f"maximum {fr(100 * max(spread), 1)} %. Machine(s) : "
+    noise = (f" Écart entre passes d'une même cellule (étendue rapportée à la médiane) : médiane "
+             f"{fr(100 * statistics.median(spread), 1)} %, neuvième décile {fr(100 * float(np.quantile(spread, 0.9)), 1)} %, "
+             f"maximum {fr(100 * max(spread), 1)} %.") if spread else ""
+    p(f"{fr(sum(len(v) for v in cells.values()), 0)} processus retenus sur {len(cells)} cellules, {npass} passe(s) ; {bad} en échec, "
+      f"{retried} refaits pour vol de temps.{noise} Machine(s) : "
       + ", ".join(sorted(f"{m} ({c}, démarrage {b[:8]})" for m, c, b in stamps)) + ".")
     incomplete = sorted(k for k, v in cells.items() if len(v) < npass)
     if incomplete:
