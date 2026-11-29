@@ -2,11 +2,14 @@
 
 * **Chaîne** : Nim 2.2.12, compilé en C par clang 23 ; `-d:danger --mm:arc --passC:-march=native`.
 * **Bibliothèques tierces** : aucune.
-* **Niveaux** : portable. Le niveau spécialisé n'est pas écrit.
+* **Niveaux** : portable et spécialisé (`special.nim`, inclus à la place de `portable.nim` sous `-d:special`). Tout
+  ce que spécialise la référence l'est : décodage, sélection, agrégation de T1, recherche de sous-chaîne, répartition
+  par tampons et écriture non temporelle, préchargement.
 * **Échappatoires** : `ptr UncheckedArray`, `cast` et `addr` partout (colonnes chargées, arènes, tables, tampons) ;
   `-d:danger` (aucune vérification à l'exécution) ; fonctions POSIX de la bibliothèque standard, et `madvise`,
   `memcmp`, `memset` et `printf` importées du C (`importc`) ; `{.cast(gcsafe).}` dans les tâches, qui lisent des
-  variables globales.
+  variables globales. Au niveau spécialisé : les types et trente et une intrinsèques de `<immintrin.h>`, importés
+  du C un par un (`importc`), et `__builtin_prefetch`.
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -40,3 +43,12 @@
   pointeurs (T1 à un fil : de 1,26 à 1,15 fois le temps de C).
 * T6 reste à 1,17 fois le temps de C pour un nombre d'instructions exécutées égal à 4 % près (compté par valgrind sur
   le petit jeu) : cause non établie.
+
+**Ce que le niveau spécialisé a appris** (29 novembre 2026, v7.1).
+
+* Le langage n'a pas de types vectoriels : il emprunte ceux du compilateur C, avec ses intrinsèques. Le niveau est
+  donc la traduction mot pour mot de celui de la référence ; mesuré hors campagne, à quatre fils, il est à 4 % de
+  celui de C en moyenne géométrique.
+* `unpackSel` reçoit `{.noalias.}` sur ses deux pointeurs (le `restrict` du C) : Nim compile son C sans la règle des
+  types (`-fno-strict-aliasing`). Sans effet mesurable au niveau portable (T6 à 1,03 fois le temps de C avant comme
+  après) ; au niveau spécialisé, T6 passe de 1,16 à 1,09 et T9 de 1,02 à 0,97.

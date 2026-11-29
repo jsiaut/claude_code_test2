@@ -254,7 +254,7 @@ proc unpackPortable(c: Col, b: int, start, n: uint32, outp: Arr[int32]) {.inline
   unpackTab[e.width](blockWords(c, b) +! (int(start div 64) * int(e.width)), outp, n, cast[uint32](int32(e.min)))
 
 # Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : outp[i] est celle de pos[i].
-proc unpackSel(c: Col, b: int, pos: Arr[int32], n: uint32, outp: Arr[int32]) {.inline.} =
+proc unpackSel(c: Col, b: int, pos {.noalias.}: Arr[int32], n: uint32, outp {.noalias.}: Arr[int32]) {.inline.} =
   let
     e = addr c.dir[b]
     inp = blockWords(c, b)

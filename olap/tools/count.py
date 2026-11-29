@@ -78,6 +78,7 @@ SIMD = {
     "java": r"\b(IntVector|LongVector|ByteVector|VectorMask|VectorShuffle)\b", "csharp": r"\b(Avx512\w*|Avx2|Sse)\.\w+|\bVector(256|512)\b",
     "zig": r"@Vector|@shuffle|@select|@reduce|@prefetch",
     "d": r"\b(int16|int8|long8|byte64|ubyte64)\b|__builtin_ia32_\w+|\b__ir(Ex)?(_pure)?!|llvm_prefetch",
+    "nim": r"\b(M512|M256)\b|importc: \"_mm\w+\"|__builtin_prefetch",
 }
 
 
