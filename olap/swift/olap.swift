@@ -4,7 +4,7 @@
 // Le niveau des primitives est dans portable.swift ; les routines de décodage, dans unpack_gen.swift.
 //
 // Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-//   requêtes : t1 t6 t9 t18 (TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+//   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
 //   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 //              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 import Foundation
@@ -1236,6 +1236,157 @@ func t18Run() {
     }
 }
 
+// ================================================================================================ TS (tri de orders)
+// Ordre : prix décroissant, date, clé de commande. Tuple de 16 octets : clé de tri (écart au prix maximal sur les
+// bits hauts, date sur les 16 bits bas), puis clé de commande.
+let TS_RANKS = 10_000  // rangs par ligne du résultat
+struct TSTuple: Comparable {
+    var key: Int, okey: Int
+    @inline(__always) static func < (a: TSTuple, b: TSTuple) -> Bool { a.key < b.key || (a.key == b.key && a.okey < b.okey) }
+}
+struct TSState {
+    var price = Col(), date = Col(), okey = Col()
+    var pmax = 0, total = 0, nblocks = 0
+    var shift = 0                         // partition : écart au prix maximal >> shift
+    var base = zalloc(NPART, Int.self)    // rang de départ de chaque partition
+    // par fil et par bloc de rangs : somme, dernière ligne
+    var sum = zalloc(MAXT, UnsafeMutablePointer<Int>?.self), lkey = zalloc(MAXT, UnsafeMutablePointer<Int>?.self),
+        lokey = zalloc(MAXT, UnsafeMutablePointer<Int>?.self)
+}
+nonisolated(unsafe) var ts = TSState()
+
+func tsScatterTask(_ tid: Int) {  // tuples répartis par plages de prix
+    let q = ts, s = scratch[tid]
+    let p = partsInit(parts, tid, MemoryLayout<TSTuple>.stride)
+    while true {
+        let b = take()
+        if b < 0 { break }
+        let count = Int(q.price.dir[b].count)
+        for st in stride(from: 0, to: count, by: VEC) {
+            let n = min(count - st, VEC)
+            unpack(q.price, b, st, n, s.a)
+            unpack(q.date, b, st, n, s.b)
+            unpack(q.okey, b, st, n, s.c)
+            for i in 0..<n { s.x[i] = q.pmax &- Int(s.a[i]) }
+            for i in 0..<n {
+                let t = partsPush(p, s.x[i] &>> q.shift).assumingMemoryBound(to: TSTuple.self)
+                t.pointee = TSTuple(key: s.x[i] &<< 16 | Int(s.b[i]), okey: Int(s.c[i]))
+            }
+        }
+    }
+    partsClose(p)
+}
+/// Tri d'une partition (SPEC 4.8), générique : la comparaison est celle du type (`Comparable`), que le compilateur
+/// spécialise et intègre en ligne.
+func quickSort<T: Comparable>(_ first: UnsafeMutablePointer<T>, _ count: Int) {
+    var a = first, n = count
+    while n > 24 {
+        let m = n / 2, l = n - 1
+        if a[m] < a[0] { let x = a[0]; a[0] = a[m]; a[m] = x }
+        if a[l] < a[0] { let x = a[0]; a[0] = a[l]; a[l] = x }
+        if a[l] < a[m] { let x = a[m]; a[m] = a[l]; a[l] = x }
+        let pivot = a[m]
+        var i = 0, j = n - 1
+        while true {
+            repeat { i &+= 1 } while a[i] < pivot
+            repeat { j &-= 1 } while pivot < a[j]
+            if i >= j { break }
+            let x = a[i]; a[i] = a[j]; a[j] = x
+        }
+        let left = j + 1  // a[0..<left] <= pivot <= a[left..<n]
+        if left < n - left {
+            quickSort(a, left)
+            a += left
+            n -= left
+        } else {
+            quickSort(a + left, n - left)
+            n = left
+        }
+    }
+    var i = 1
+    while i < n {
+        let x = a[i]
+        var j = i
+        while j > 0 && x < a[j - 1] {
+            a[j] = a[j - 1]
+            j &-= 1
+        }
+        a[j] = x
+        i &+= 1
+    }
+}
+func tsSortTask(_ tid: Int) {  // une partition : recopiée, triée, puis parcourue avec le rang de chaque ligne
+    let q = ts, a = arena + tid, nt = NT
+    let sum = arenaNew(a, q.nblocks, Int.self), lkey = arenaNew(a, q.nblocks, Int.self), lokey = arenaNew(a, q.nblocks, Int.self)
+    q.sum[tid] = sum
+    q.lkey[tid] = lkey
+    q.lokey[tid] = lokey
+    for b in 0..<q.nblocks {
+        sum[b] = 0
+        lokey[b] = -1
+    }
+    while true {
+        let k = take()
+        if k < 0 { break }
+        let n = partsCount(parts, nt, k)
+        if n == 0 { continue }
+        let tu = arenaNew(a, n, TSTuple.self)
+        var i = 0
+        var tuples = PartsIter<TSTuple>(parts, nt, k)
+        while let t = tuples.next() {
+            tu[i] = t.pointee
+            i &+= 1
+        }
+        quickSort(tu, n)
+        var r = q.base[k]  // rang de la ligne qui précède la partition
+        for i in 0..<n {
+            r &+= 1
+            let b = (r - 1) / TS_RANKS
+            sum[b] &+= r &* (tu[i].okey % 1000)
+            if r % TS_RANKS == 0 || r == q.total {
+                lkey[b] = tu[i].key
+                lokey[b] = tu[i].okey
+            }
+        }
+    }
+}
+func tsOpen() {
+    ts.price = colOpen("orders", "o_totalprice"); ts.date = colOpen("orders", "o_orderdate")
+    ts.okey = colOpen("orders", "o_orderkey")
+    var pmin = Int.max
+    ts.pmax = Int.min
+    for b in 0..<ts.price.nblocks {  // bornes du prix : cartes de zones
+        pmin = min(pmin, Int(ts.price.dir[b].min))
+        ts.pmax = max(ts.pmax, Int(ts.price.dir[b].max))
+    }
+    ts.total = ts.price.nrows
+    ts.nblocks = (ts.total + TS_RANKS - 1) / TS_RANKS
+    ts.shift = 0
+    while (ts.pmax - pmin) >> ts.shift >= NPART { ts.shift += 1 }
+}
+func tsRun() {
+    counterSet(ts.price.nblocks)
+    run(tsScatterTask)
+    var rank = 0
+    for k in 0..<NPART {
+        ts.base[k] = rank
+        rank += partsCount(parts, NT, k)
+    }
+    counterSet(NPART)
+    run(tsSortTask)
+    for b in 0..<ts.nblocks {
+        var sum = 0, key = 0, okey = -1
+        for t in 0..<NT {
+            sum &+= ts.sum[t]![b]
+            if ts.lokey[t]![b] >= 0 {
+                key = ts.lkey[t]![b]
+                okey = ts.lokey[t]![b]
+            }
+        }
+        out("\(min((b + 1) * TS_RANKS, ts.total))|\(okey)|\(ts.pmax - (key >> 16))|\(key & 0xFFFF)|\(sum)\n")
+    }
+}
+
 // ================================================================================================ C4
 struct C4State {
     var uid = Col()
@@ -1470,6 +1621,7 @@ func now() -> Double {
         case "t6": t6Open(); runQuery = t6Run
         case "t9": t9Open(); runQuery = t9Run
         case "t18": t18Open(); runQuery = t18Run
+        case "ts": tsOpen(); runQuery = tsRun
         case "c4": c4Open(); runQuery = c4Run
         case "c12": csOpen(12); runQuery = csRun
         case "c16": csOpen(16); runQuery = csRun

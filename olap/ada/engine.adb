@@ -1,7 +1,7 @@
 --  v7 (docs/V7.md ; olap/SPEC.md) : le banc OLAP en Ada (GNAT 16, Ada 2022).
 --
 --  Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
---    requêtes : t1 t6 t9 t18 (TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+--    requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
 --    sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte
 --               est le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 --
@@ -1753,6 +1753,220 @@ package body Engine is
       end loop;
    end T18_Run;
 
+   --  ================================================================================================ TS (tri de orders)
+   --  Ordre : prix décroissant, date, clé de commande. Tuple de 16 octets : clé de tri (écart au prix maximal sur
+   --  les bits hauts, date sur les 16 bits bas), puis clé de commande.
+   TS_RANKS : constant := 10_000;  --  rangs par ligne du résultat
+   type TS_Tuple is record
+      Key, Okey : I64;
+   end record with Convention => C;
+   type TS_Tuples is array (I64 range <>) of TS_Tuple;
+   type TS_Tuple_Vec is array (I64 range 0 .. BIG) of TS_Tuple;
+   type TS_Tuple_Ptr is access all TS_Tuple_Vec;
+   function To_TS is new Ada.Unchecked_Conversion (Address, TS_Tuple_Ptr);
+   type TS_Out_T is record  --  par bloc de rangs : somme, dernière ligne
+      Sum, Lkey, Lokey : I64_Ptr;
+   end record;
+
+   Ts_Price, Ts_Date, Ts_Okey : Col;
+   Ts_Pmax, Ts_Total, Ts_Nblocks : I64 := 0;
+   Ts_Shift : Natural := 0;                         --  partition : écart au prix maximal décalé de Ts_Shift bits
+   Ts_Base : array (0 .. NPART - 1) of I64;         --  rang de départ de chaque partition
+   Ts_Out : array (0 .. MAXT - 1) of TS_Out_T;
+
+   procedure TS_Scatter_Task (Tid : Natural) is  --  tuples répartis par plages de prix
+      S : constant Scratch_Ptr := Scr (Tid);
+      P : Parts renames Parts1 (Tid);
+      B, St, N, Count : I64;
+   begin
+      Parts_Init (P, Tid, 16);
+      loop
+         B := Take;
+         exit when B < 0;
+         Count := I64 (Ts_Price.Dir (B).Count);
+         St := 0;
+         while St < Count loop
+            N := I64'Min (Count - St, VEC);
+            Unpack (Ts_Price, B, St, N, S.A);
+            Unpack (Ts_Date, B, St, N, S.B);
+            Unpack (Ts_Okey, B, St, N, S.C);
+            for I in 0 .. N - 1 loop
+               S.X (I) := Ts_Pmax - I64 (S.A (I));
+            end loop;
+            for I in 0 .. N - 1 loop
+               To_TS (Parts_Push (P, Natural (Shift_Right (As_U64 (S.X (I)), Ts_Shift)))) (0) :=
+                 (Key => S.X (I) * 65536 + I64 (S.B (I)), Okey => I64 (S.C (I)));
+            end loop;
+            St := St + VEC;
+         end loop;
+      end loop;
+      Parts_Close (P);
+   end TS_Scatter_Task;
+
+   --  Tri d'une partition (SPEC 4.8), générique : type des éléments et comparaison.
+   generic
+      type Item is private;
+      type Items is array (I64 range <>) of Item;
+      with function Before (A, B : Item) return Boolean;
+   procedure Quick_Sort (V : in out Items);
+
+   procedure Quick_Sort (V : in out Items) is
+      Lo : I64 := V'First;
+      N : I64 := V'Length;
+      M, L, I, J, Left : I64;
+      X, Pivot : Item;
+   begin
+      while N > 24 loop
+         M := Lo + N / 2;
+         L := Lo + N - 1;
+         if Before (V (M), V (Lo)) then
+            X := V (Lo); V (Lo) := V (M); V (M) := X;
+         end if;
+         if Before (V (L), V (Lo)) then
+            X := V (Lo); V (Lo) := V (L); V (L) := X;
+         end if;
+         if Before (V (L), V (M)) then
+            X := V (M); V (M) := V (L); V (L) := X;
+         end if;
+         Pivot := V (M);
+         I := Lo;
+         J := L;
+         loop
+            loop
+               I := I + 1;
+               exit when not Before (V (I), Pivot);
+            end loop;
+            loop
+               J := J - 1;
+               exit when not Before (Pivot, V (J));
+            end loop;
+            exit when I >= J;
+            X := V (I); V (I) := V (J); V (J) := X;
+         end loop;
+         Left := J + 1 - Lo;  --  les Left premiers sont avant le pivot ou égaux, les autres après ou égaux
+         if Left < N - Left then
+            Quick_Sort (V (Lo .. Lo + Left - 1));
+            Lo := Lo + Left;
+            N := N - Left;
+         else
+            Quick_Sort (V (Lo + Left .. Lo + N - 1));
+            N := Left;
+         end if;
+      end loop;
+      for Q in Lo + 1 .. Lo + N - 1 loop
+         X := V (Q);
+         J := Q;
+         while J > Lo and then Before (X, V (J - 1)) loop
+            V (J) := V (J - 1);
+            J := J - 1;
+         end loop;
+         V (J) := X;
+      end loop;
+   end Quick_Sort;
+
+   function TS_Before (A, B : TS_Tuple) return Boolean is
+     (A.Key < B.Key or else (A.Key = B.Key and then A.Okey < B.Okey)) with Inline;
+   procedure TS_Sort is new Quick_Sort (TS_Tuple, TS_Tuples, TS_Before);
+
+   procedure TS_Sort_Task (Tid : Natural) is  --  une partition : recopiée, triée, puis parcourue avec ses rangs
+      Sum : constant I64_Ptr := To_I64 (Arena_Alloc (Arenas (Tid), Ts_Nblocks * 8));
+      Lkey : constant I64_Ptr := To_I64 (Arena_Alloc (Arenas (Tid), Ts_Nblocks * 8));
+      Lokey : constant I64_Ptr := To_I64 (Arena_Alloc (Arenas (Tid), Ts_Nblocks * 8));
+      K, N, I, R, B : I64;
+      Ch : Address;
+   begin
+      Ts_Out (Tid) := (Sum, Lkey, Lokey);
+      for Q in 0 .. Ts_Nblocks - 1 loop
+         Sum (Q) := 0;
+         Lokey (Q) := -1;
+      end loop;
+      loop
+         K := Take;
+         exit when K < 0;
+         N := Parts_Count (Natural (K));
+         if N > 0 then
+            declare
+               Addr : constant Address := Arena_Alloc (Arenas (Tid), N * 16);
+               Tu : TS_Tuples (0 .. N - 1) with Import, Address => Addr;
+            begin
+               I := 0;
+               for T in 0 .. NT - 1 loop
+                  Ch := Parts1 (T).Head (Natural (K));
+                  while Ch /= Null_Address loop
+                     declare
+                        Src : constant TS_Tuple_Ptr := To_TS (Ch + 64);
+                     begin
+                        for Q in 0 .. I64 (To_Chunk (Ch).Used) / 16 - 1 loop
+                           Tu (I) := Src (Q);
+                           I := I + 1;
+                        end loop;
+                     end;
+                     Ch := To_Chunk (Ch).Next;
+                  end loop;
+               end loop;
+               TS_Sort (Tu);
+               R := Ts_Base (Natural (K));  --  rang de la ligne qui précède la partition
+               for Q in 0 .. N - 1 loop
+                  R := R + 1;
+                  B := (R - 1) / TS_RANKS;
+                  Sum (B) := Sum (B) + R * (Tu (Q).Okey rem 1000);
+                  if R rem TS_RANKS = 0 or else R = Ts_Total then
+                     Lkey (B) := Tu (Q).Key;
+                     Lokey (B) := Tu (Q).Okey;
+                  end if;
+               end loop;
+            end;
+         end if;
+      end loop;
+   end TS_Sort_Task;
+
+   procedure TS_Open is
+      Pmin : I64 := I64'Last;
+   begin
+      Ts_Price := Col_Open ("orders", "o_totalprice");
+      Ts_Date := Col_Open ("orders", "o_orderdate");
+      Ts_Okey := Col_Open ("orders", "o_orderkey");
+      Ts_Pmax := I64'First;
+      for B in 0 .. Ts_Price.Nblocks - 1 loop  --  bornes du prix : cartes de zones
+         Pmin := I64'Min (Pmin, Ts_Price.Dir (B).Lo);
+         Ts_Pmax := I64'Max (Ts_Pmax, Ts_Price.Dir (B).Hi);
+      end loop;
+      Ts_Total := Ts_Price.Nrows;
+      Ts_Nblocks := (Ts_Total + TS_RANKS - 1) / TS_RANKS;
+      Ts_Shift := 0;
+      while Shift_Right (As_U64 (Ts_Pmax - Pmin), Ts_Shift) >= NPART loop
+         Ts_Shift := Ts_Shift + 1;
+      end loop;
+   end TS_Open;
+
+   procedure TS_Run is
+      Rank : I64 := 0;
+      Sum, Key, Okey : I64;
+   begin
+      Counter_Set (Ts_Price.Nblocks);
+      Run (TS_Scatter_Task'Access);
+      for K in 0 .. NPART - 1 loop
+         Ts_Base (K) := Rank;
+         Rank := Rank + Parts_Count (K);
+      end loop;
+      Counter_Set (NPART);
+      Run (TS_Sort_Task'Access);
+      for B in 0 .. Ts_Nblocks - 1 loop
+         Sum := 0;
+         Key := 0;
+         Okey := -1;
+         for T in 0 .. NT - 1 loop
+            Sum := Sum + Ts_Out (T).Sum (B);
+            if Ts_Out (T).Lokey (B) >= 0 then
+               Key := Ts_Out (T).Lkey (B);
+               Okey := Ts_Out (T).Lokey (B);
+            end if;
+         end loop;
+         Out_Str (Img (I64'Min ((B + 1) * TS_RANKS, Ts_Total)) & "|" & Img (Okey) & "|" & Img (Ts_Pmax - Key / 65536)
+                  & "|" & Img (Key rem 65536) & "|" & Img (Sum) & ASCII.LF);
+      end loop;
+   end TS_Run;
+
    --  ================================================================================================ C4
    C4_Uid : Col;
    C4_Count : array (0 .. MAXT - 1) of Padded;
@@ -2087,6 +2301,9 @@ package body Engine is
          elsif Q = "t18" then
             T18_Open;
             Runq := T18_Run'Access;
+         elsif Q = "ts" then
+            TS_Open;
+            Runq := TS_Run'Access;
          elsif Q = "c4" then
             C4_Open;
             Runq := C4_Run'Access;

@@ -21,6 +21,8 @@
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence (types `bind(C)`) |
 | Jointure | filtre de Bloom devant la sonde | comme la référence |
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
+| Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence ; le tuple est un type dérivé `bind(C)` posé sur l'adresse du tampon |
+| Ordre | tri par comparaison d'une partition qui tient dans le cache | tri écrit pour le tuple de TS (`ts_sort`, récursif, sur un tableau de taille présumée) : le langage n'a pas de généricité ; la comparaison est une fonction `pure`, intégrée en ligne |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | une région parallèle d'OpenMP par phase : les fils sont créés à la première et gardés par la bibliothèque, qui les fait attendre activement un court moment avant de les bloquer (son réglage par défaut) ; compteur par `!$omp atomic capture` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 

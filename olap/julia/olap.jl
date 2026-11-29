@@ -2,7 +2,7 @@
 # construction propre à une famille de processeurs.
 #
 # Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]   (le lanceur passe -t <fils> à julia)
-#   requêtes : t1 t6 t9 t18 (TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+#   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
 #   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 #              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 #
@@ -1558,6 +1558,198 @@ function t18_run()
     end
 end
 
+# ================================================================================================ TS (tri de orders)
+# Ordre : prix décroissant, date, clé de commande. Tuple de 16 octets : clé de tri (écart au prix maximal sur les
+# bits hauts, date sur les 16 bits bas), puis clé de commande.
+const TS_RANKS = 10_000  # rangs par ligne du résultat
+
+struct TSTuple
+    key::Int64
+    okey::Int64
+end
+@inline ts_less(a::TSTuple, b::TSTuple) = a.key < b.key || (a.key == b.key && a.okey < b.okey)
+
+mutable struct TSState
+    price::Col
+    date::Col
+    okey::Col
+    pmax::Int
+    total::Int
+    nblocks::Int
+    shift::Int                  # partition : écart au prix maximal >> shift
+    base::Vector{Int}           # rang de départ de chaque partition
+    sum::Vector{Ptr{Int64}}     # par fil et par bloc de rangs : somme, dernière ligne
+    lkey::Vector{Ptr{Int64}}
+    lokey::Vector{Ptr{Int64}}
+    TSState() = new()
+end
+const ts = TSState()
+
+function ts_scatter_task(tid::Int)  # tuples répartis par plages de prix
+    s = @inbounds SCRATCH[tid + 1]
+    p = parts_init!(@inbounds(PARTS[tid + 1]), @inbounds(ARENA[tid + 1]), sizeof(TSTuple))
+    price, date, okey, pmax, shift = ts.price, ts.date, ts.okey, ts.pmax, ts.shift
+    while true
+        b = take()
+        b < 0 && break
+        count = Int(entry(price, b).count)
+        st = 0
+        while st < count
+            n = min(count - st, VEC)
+            unpack(price, b, st, n, s.a)
+            unpack(date, b, st, n, s.b)
+            unpack(okey, b, st, n, s.c)
+            @simd ivdep for i in 0:n-1
+                put!(s.x, i, pmax - at(s.a, i))
+            end
+            for i in 0:n-1
+                gap = at(s.x, i)
+                t = Ptr{TSTuple}(parts_push!(p, gap >> shift))
+                unsafe_store!(t, TSTuple(gap << 16 | at(s.b, i), at(s.c, i)))
+            end
+            st += VEC
+        end
+    end
+    parts_close!(p)
+    return nothing
+end
+
+# Tri d'une partition (SPEC 4.8), générique : le compilateur le spécialise par type d'élément et par comparaison.
+function quick_sort!(a::Ptr{T}, n::Int, less::F) where {T, F}
+    while n > 24
+        m, l = n >> 1, n - 1
+        if less(at(a, m), at(a, 0))
+            x = at(a, 0); put!(a, 0, at(a, m)); put!(a, m, x)
+        end
+        if less(at(a, l), at(a, 0))
+            x = at(a, 0); put!(a, 0, at(a, l)); put!(a, l, x)
+        end
+        if less(at(a, l), at(a, m))
+            x = at(a, m); put!(a, m, at(a, l)); put!(a, l, x)
+        end
+        pivot = at(a, m)
+        i, j = 0, n - 1
+        while true
+            i += 1
+            while less(at(a, i), pivot)
+                i += 1
+            end
+            j -= 1
+            while less(pivot, at(a, j))
+                j -= 1
+            end
+            i >= j && break
+            x = at(a, i); put!(a, i, at(a, j)); put!(a, j, x)
+        end
+        left = j + 1  # a[0:left-1] <= pivot <= a[left:n-1]
+        if left < n - left
+            quick_sort!(a, left, less)
+            a += left * sizeof(T)
+            n -= left
+        else
+            quick_sort!(a + left * sizeof(T), n - left, less)
+            n = left
+        end
+    end
+    for i in 1:n-1
+        x = at(a, i)
+        j = i
+        while j > 0 && less(x, at(a, j - 1))
+            put!(a, j, at(a, j - 1))
+            j -= 1
+        end
+        put!(a, j, x)
+    end
+    return nothing
+end
+
+function ts_sort_task(tid::Int)  # une partition : recopiée, triée, puis parcourue avec le rang de chaque ligne
+    a = @inbounds ARENA[tid + 1]
+    nblocks, total, nt = ts.nblocks, ts.total, NT[]
+    sum, lkey, lokey = make(a, Int64, nblocks), make(a, Int64, nblocks), make(a, Int64, nblocks)
+    @inbounds ts.sum[tid + 1], ts.lkey[tid + 1], ts.lokey[tid + 1] = sum, lkey, lokey
+    for b in 0:nblocks-1
+        put!(sum, b, 0)
+        put!(lokey, b, -1)
+    end
+    while true
+        k = take()
+        k < 0 && break
+        n = parts_count(PARTS, k)
+        n == 0 && continue
+        tu = make(a, TSTuple, n)
+        i = 0
+        for th in 1:nt
+            c = @inbounds PARTS[th].head[k + 1]
+            while c != C_NULL
+                v = Ptr{TSTuple}(c + 64)
+                for q in 0:(chunk_used(c) >> 4)-1
+                    put!(tu, i, at(v, q))
+                    i += 1
+                end
+                c = chunk_next(c)
+            end
+        end
+        quick_sort!(tu, n, ts_less)
+        r = @inbounds ts.base[k + 1]  # rang de la ligne qui précède la partition
+        for q in 0:n-1
+            r += 1
+            t = at(tu, q)
+            b = (r - 1) ÷ TS_RANKS
+            put!(sum, b, at(sum, b) + r * (t.okey % 1000))
+            if r % TS_RANKS == 0 || r == total
+                put!(lkey, b, t.key)
+                put!(lokey, b, t.okey)
+            end
+        end
+    end
+    return nothing
+end
+
+function ts_open()
+    ts.price = col_open("orders", "o_totalprice")
+    ts.date = col_open("orders", "o_orderdate")
+    ts.okey = col_open("orders", "o_orderkey")
+    pmin, pmax = typemax(Int), typemin(Int)
+    for b in 0:ts.price.nblocks-1  # bornes du prix : cartes de zones
+        e = entry(ts.price, b)
+        pmin, pmax = min(pmin, e.min), max(pmax, e.max)
+    end
+    ts.pmax = pmax
+    ts.total = ts.price.nrows
+    ts.nblocks = (ts.total + TS_RANKS - 1) ÷ TS_RANKS
+    ts.shift = 0
+    while (pmax - pmin) >> ts.shift >= NPART
+        ts.shift += 1
+    end
+    ts.base = zeros(Int, NPART)
+    ts.sum = fill(Ptr{Int64}(C_NULL), MAXT)
+    ts.lkey = fill(Ptr{Int64}(C_NULL), MAXT)
+    ts.lokey = fill(Ptr{Int64}(C_NULL), MAXT)
+end
+
+function ts_run()
+    counter_set(ts.price.nblocks)
+    run_phase(ts_scatter_task)
+    rank = 0
+    for k in 0:NPART-1
+        ts.base[k + 1] = rank
+        rank += parts_count(PARTS, k)
+    end
+    counter_set(NPART)
+    run_phase(ts_sort_task)
+    for b in 0:ts.nblocks-1
+        sum, key, okey = 0, 0, -1
+        for t in 1:NT[]
+            sum += at(ts.sum[t], b)
+            if at(ts.lokey[t], b) >= 0
+                key, okey = at(ts.lkey[t], b), at(ts.lokey[t], b)
+            end
+        end
+        print(RES, min((b + 1) * TS_RANKS, ts.total), '|', okey, '|', ts.pmax - (key >> 16), '|', key & 0xFFFF, '|', sum, '\n')
+    end
+end
+
 # ================================================================================================ C4
 mutable struct C4State
     uid::Col
@@ -1855,9 +2047,10 @@ function main(args)
         push!(SCRATCH, Scratch())
     end
     queries = Dict("t1" => (t1_open, t1_run), "t6" => (t6_open, t6_run), "t9" => (t9_open, t9_run),
-                   "t18" => (t18_open, t18_run), "c4" => (c4_open, c4_run), "c12" => (() -> cs_open(12), cs_run),
-                   "c16" => (() -> cs_open(16), cs_run), "c33" => (() -> cs_open(33), cs_run),
-                   "c36" => (() -> cs_open(36), cs_run), "c20" => (c20_open, c20_run))
+                   "t18" => (t18_open, t18_run), "ts" => (ts_open, ts_run), "c4" => (c4_open, c4_run),
+                   "c12" => (() -> cs_open(12), cs_run), "c16" => (() -> cs_open(16), cs_run),
+                   "c33" => (() -> cs_open(33), cs_run), "c36" => (() -> cs_open(36), cs_run),
+                   "c20" => (c20_open, c20_run))
     haskey(queries, q) || die("requête inconnue")
     open_query, run_query = queries[q]
     open_query()

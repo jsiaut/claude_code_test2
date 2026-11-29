@@ -2,7 +2,7 @@
   seulement : le langage n'a ni types vectoriels ni intrinsèques (CHECKLIST.md).
 
   Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-    requêtes : t1 t6 t9 t18 (TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+    requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
     sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
                le FNV-1a 64 bits du résultat canonique, que --print écrit aussi. }
 {$mode objfpc}{$H+}{$POINTERMATH ON}{$INLINE ON}{$Q-}{$R-}{$S-}{$B-}
@@ -1975,6 +1975,264 @@ begin
   end;
 end;
 
+{ ================================================================================================ TS (tri de orders) }
+{ Ordre : prix décroissant, date, clé de commande. Tuple de 16 octets : clé de tri (écart au prix maximal sur les
+  bits hauts, date sur les 16 bits bas), puis clé de commande. }
+const
+  TS_RANKS = 10000;  { rangs par ligne du résultat }
+
+type
+  TTSTuple = record
+    key, okey: Int64;
+  end;
+  PTSTuple = ^TTSTuple;
+
+var
+  ts_price, ts_date, ts_okey: TCol;
+  ts_pmax, ts_total, ts_nblocks: Int64;
+  ts_shift: Int32;                                     { partition : écart au prix maximal shr ts_shift }
+  ts_base: array[0..NPART - 1] of QWord;               { rang de départ de chaque partition }
+  ts_sum, ts_lkey, ts_lokey: array[0..MAXT - 1] of P64;  { par fil et par bloc de rangs : somme, dernière ligne }
+
+procedure TSScatterTask(tid: Int32);  { tuples répartis par plages de prix }
+var
+  s: PScratch;
+  b: Int64;
+  count, st, n: UInt32;
+  i: PtrInt;
+  t: PTSTuple;
+begin
+  s := scratch[tid];
+  PartsInit(parts[tid], arena[tid], SizeOf(TTSTuple));
+  while true do
+  begin
+    b := Take;
+    if b < 0 then
+      Break;
+    count := ts_price.dir[b].count;
+    st := 0;
+    while st < count do
+    begin
+      n := count - st;
+      if n > VEC then
+        n := VEC;
+      Unpack(ts_price, b, st, n, @s^.a[0]);
+      Unpack(ts_date, b, st, n, @s^.b[0]);
+      Unpack(ts_okey, b, st, n, @s^.c[0]);
+      for i := 0 to PtrInt(n) - 1 do
+        s^.x[i] := ts_pmax - s^.a[i];
+      for i := 0 to PtrInt(n) - 1 do
+      begin
+        t := PartsPush(parts[tid], UInt32(s^.x[i] shr ts_shift));
+        t^.key := (s^.x[i] shl 16) or s^.b[i];
+        t^.okey := s^.c[i];
+      end;
+      st := st + VEC;
+    end;
+  end;
+  PartsClose(parts[tid]);
+end;
+
+{ Ordre de deux tuples donnés par leurs champs : en scalaires, le compilateur les garde dans des registres. }
+function TSLess(ka, oa, kb, ob: Int64): Boolean; inline;
+begin
+  Result := (ka < kb) or ((ka = kb) and (oa < ob));
+end;
+
+procedure TSSwap(a, b: PTSTuple); inline;
+var
+  k, o: Int64;
+begin
+  k := a^.key; o := a^.okey;
+  a^.key := b^.key; a^.okey := b^.okey;
+  b^.key := k; b^.okey := o;
+end;
+
+{ Tri d'une partition (SPEC 4.8), écrit pour le tuple de TS. }
+procedure TSSort(a: PTSTuple; n: PtrInt);
+var
+  m, l, pi, pj, last: PTSTuple;
+  pk, po: Int64;
+  left: PtrInt;
+begin
+  while n > 24 do
+  begin
+    m := a + n div 2;
+    l := a + n - 1;
+    if TSLess(m^.key, m^.okey, a^.key, a^.okey) then
+      TSSwap(a, m);
+    if TSLess(l^.key, l^.okey, a^.key, a^.okey) then
+      TSSwap(a, l);
+    if TSLess(l^.key, l^.okey, m^.key, m^.okey) then
+      TSSwap(m, l);
+    pk := m^.key;
+    po := m^.okey;
+    pi := a;
+    pj := l;
+    while true do
+    begin
+      repeat
+        Inc(pi);
+      until not TSLess(pi^.key, pi^.okey, pk, po);
+      repeat
+        Dec(pj);
+      until not TSLess(pk, po, pj^.key, pj^.okey);
+      if pi >= pj then
+        Break;
+      TSSwap(pi, pj);
+    end;
+    left := pj - a + 1;  { a[0..left-1] <= pivot <= a[left..n-1] }
+    if left < n - left then
+    begin
+      TSSort(a, left);
+      a := a + left;
+      n := n - left;
+    end
+    else
+    begin
+      TSSort(a + left, n - left);
+      n := left;
+    end;
+  end;
+  last := a + n;
+  pi := a + 1;
+  while pi < last do
+  begin
+    pk := pi^.key;
+    po := pi^.okey;
+    pj := pi;
+    while (pj > a) and TSLess(pk, po, pj[-1].key, pj[-1].okey) do
+    begin
+      pj^ := pj[-1];
+      Dec(pj);
+    end;
+    pj^.key := pk;
+    pj^.okey := po;
+    Inc(pi);
+  end;
+end;
+
+procedure TSSortTask(tid: Int32);  { une partition : recopiée, triée, puis parcourue avec le rang de chaque ligne }
+var
+  sum, lkey, lokey: P64;
+  tu, src: PTSTuple;
+  ch: PPChunk;
+  k, b, r: Int64;
+  n, i, q, cnt: PtrInt;
+  t: Int32;
+begin
+  sum := ArenaAlloc(arena[tid], ts_nblocks * 8);
+  lkey := ArenaAlloc(arena[tid], ts_nblocks * 8);
+  lokey := ArenaAlloc(arena[tid], ts_nblocks * 8);
+  ts_sum[tid] := sum;
+  ts_lkey[tid] := lkey;
+  ts_lokey[tid] := lokey;
+  for b := 0 to ts_nblocks - 1 do
+  begin
+    sum[b] := 0;
+    lokey[b] := -1;
+  end;
+  while true do
+  begin
+    k := Take;
+    if k < 0 then
+      Break;
+    n := PartsCount(k);
+    if n = 0 then
+      Continue;
+    tu := ArenaAlloc(arena[tid], n * SizeOf(TTSTuple));
+    i := 0;
+    for t := 0 to NT - 1 do
+    begin
+      ch := parts[t].head[k];
+      while ch <> nil do
+      begin
+        src := PTSTuple(ch + 1);
+        cnt := ch^.used div SizeOf(TTSTuple);
+        for q := 0 to cnt - 1 do
+          tu[i + q] := src[q];
+        i := i + cnt;
+        ch := ch^.next;
+      end;
+    end;
+    TSSort(tu, n);
+    r := ts_base[k];  { rang de la ligne qui précède la partition }
+    for i := 0 to n - 1 do
+    begin
+      Inc(r);
+      b := (r - 1) div TS_RANKS;
+      sum[b] := sum[b] + r * (tu[i].okey mod 1000);
+      if (r mod TS_RANKS = 0) or (r = ts_total) then
+      begin
+        lkey[b] := tu[i].key;
+        lokey[b] := tu[i].okey;
+      end;
+    end;
+  end;
+end;
+
+procedure TSOpen;
+var
+  b, pmin: Int64;
+begin
+  ts_price := ColOpen('orders', 'o_totalprice');
+  ts_date := ColOpen('orders', 'o_orderdate');
+  ts_okey := ColOpen('orders', 'o_orderkey');
+  pmin := High(Int64);
+  ts_pmax := Low(Int64);
+  for b := 0 to Int64(ts_price.nblocks) - 1 do  { bornes du prix : cartes de zones }
+  begin
+    if ts_price.dir[b].min < pmin then
+      pmin := ts_price.dir[b].min;
+    if ts_price.dir[b].max > ts_pmax then
+      ts_pmax := ts_price.dir[b].max;
+  end;
+  ts_total := ts_price.nrows;
+  ts_nblocks := (ts_total + TS_RANKS - 1) div TS_RANKS;
+  ts_shift := 0;
+  while (ts_pmax - pmin) shr ts_shift >= NPART do
+    Inc(ts_shift);
+end;
+
+procedure TSRun;
+var
+  rank: QWord;
+  b, sum, key, okey, last: Int64;
+  k: UInt32;
+  t: Int32;
+begin
+  CounterSet(ts_price.nblocks);
+  Run(@TSScatterTask);
+  rank := 0;
+  for k := 0 to NPART - 1 do
+  begin
+    ts_base[k] := rank;
+    rank := rank + PartsCount(k);
+  end;
+  CounterSet(NPART);
+  Run(@TSSortTask);
+  for b := 0 to ts_nblocks - 1 do
+  begin
+    sum := 0;
+    key := 0;
+    okey := -1;
+    for t := 0 to NT - 1 do
+    begin
+      sum := sum + ts_sum[t][b];
+      if ts_lokey[t][b] >= 0 then
+      begin
+        key := ts_lkey[t][b];
+        okey := ts_lokey[t][b];
+      end;
+    end;
+    last := (b + 1) * TS_RANKS;
+    if last > ts_total then
+      last := ts_total;
+    OutStr(IntToStr(last) + '|' + IntToStr(okey) + '|' + IntToStr(ts_pmax - (key shr 16)) + '|' + IntToStr(key and $FFFF)
+      + '|' + IntToStr(sum) + #10);
+  end;
+end;
+
 { ================================================================================================ C4 }
 var
   c4_uid: TCol;
@@ -2374,6 +2632,7 @@ begin
   else if q = 't6' then begin T6Open; runq := @T6Run; end
   else if q = 't9' then begin T9Open; runq := @T9Run; end
   else if q = 't18' then begin T18Open; runq := @T18Run; end
+  else if q = 'ts' then begin TSOpen; runq := @TSRun; end
   else if q = 'c4' then begin C4Open; runq := @C4Run; end
   else if q = 'c12' then begin CsOpen(12); runq := @CsRun; end
   else if q = 'c16' then begin CsOpen(16); runq := @CsRun; end

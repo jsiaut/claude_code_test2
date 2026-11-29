@@ -2,7 +2,7 @@
    Niveau portable : aucune vectorisation explicite, aucune construction propre à une famille de processeurs.
 
    Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-     requêtes : t1 t6 t9 t18 (TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+     requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
      sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
                 le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 
@@ -1362,6 +1362,190 @@ let t18_run () =
     out "|%d|%d|%d|%d|%d\n" r.cust r.okey r.date r.price r.sum
   done
 
+(* ================================================================================================ TS (tri de orders) *)
+(* Ordre : prix décroissant, date, clé de commande. Tuple de 16 octets hors tas : clé de tri (écart au prix maximal sur
+   les bits hauts, date sur les 16 bits bas), puis clé de commande. Le tri compare les deux champs en int64_u ; hors du
+   tri, champs et sommes tiennent sur 62 bits et sont lus comme des int. *)
+let ts_ranks = 10_000  (* rangs par ligne du résultat *)
+type ts_state = { mutable ts_price : col; mutable ts_date : col; mutable ts_okey : col; mutable ts_pmax : int;
+                  mutable ts_total : int; mutable ts_nb : int;
+                  mutable ts_shift : int;  (* partition : écart au prix maximal lsr ts_shift *)
+                  ts_base : int array;     (* rang de départ de chaque partition *)
+                  (* par fil, l'adresse d'un tableau par bloc de rangs : somme, dernière ligne *)
+                  ts_sum : int array; ts_lkey : int array; ts_lokey : int array }
+let ts = { ts_price = no_col; ts_date = no_col; ts_okey = no_col; ts_pmax = 0; ts_total = 0; ts_nb = 0; ts_shift = 0;
+           ts_base = Array.make npart 0; ts_sum = Array.make maxt 0; ts_lkey = Array.make maxt 0;
+           ts_lokey = Array.make maxt 0 }
+
+let ts_scatter_task tid =  (* tuples répartis par plages de prix *)
+  let s = scratch.(tid) in
+  let price = ts.ts_price and date = ts.ts_date and okey = ts.ts_okey in
+  let pmax = ts.ts_pmax and shift = ts.ts_shift in
+  let p = parts.(tid) in
+  parts_init p 16;
+  let cur = p.pcur and lim = p.plim in
+  let va = s.a and vb = s.b and vc = s.c in
+  let mutable fin = false in
+  while not fin do
+    let b = take () in
+    if b < 0 then fin <- true
+    else begin
+      let count = e_count price b in
+      let mutable st = 0 in
+      while st < count do
+        let n = vec_n count st in
+        unpack price b st n va;
+        unpack date b st n vb;
+        unpack okey b st n vc;
+        for i = 0 to n - 1 do
+          let gap = pmax - geta va i in
+          let t = parts_push p cur lim 16 (gap lsr shift) in
+          seti t ((gap lsl 16) lor geta vb i);
+          seti (t + 8) (geta vc i)
+        done;
+        st <- st + vec
+      done
+    end
+  done;
+  parts_close p
+
+let[@inline always] ts_less ka oa kb ob = I64.compare ka kb < 0 || (I64.equal ka kb && I64.compare oa ob < 0)
+let[@inline always] ts_before a b = ts_less (get64 a) (get64 (a + 8)) (get64 b) (get64 (b + 8))
+let[@inline always] ts_swap a b =
+  let k = get64 a and o = get64 (a + 8) in
+  set64 a (get64 b);
+  set64 (a + 8) (get64 (b + 8));
+  set64 b k;
+  set64 (b + 8) o
+
+(* Tri d'une partition (SPEC 4.8) : n tuples à l'adresse a. La plus petite part est triée par un appel, la plus grande
+   par l'appel terminal, qui est un saut. *)
+let rec ts_sort a n =
+  if n > 24 then begin
+    let m = a + 16 * (n / 2) and l = a + 16 * (n - 1) in
+    if ts_before m a then ts_swap a m;
+    if ts_before l a then ts_swap a l;
+    if ts_before l m then ts_swap m l;
+    let pk = get64 m and po = get64 (m + 8) in
+    let mutable i = a in
+    let mutable j = l in
+    let mutable fin = false in
+    while not fin do
+      i <- i + 16;
+      while ts_less (get64 i) (get64 (i + 8)) pk po do i <- i + 16 done;
+      j <- j - 16;
+      while ts_less pk po (get64 j) (get64 (j + 8)) do j <- j - 16 done;
+      if i >= j then fin <- true else ts_swap i j
+    done;
+    let left = (j - a) / 16 + 1 in  (* les left premiers tuples sont avant le pivot ou égaux, les autres après ou égaux *)
+    if left < n - left then begin ts_sort a left; ts_sort (a + 16 * left) (n - left) end
+    else begin ts_sort (a + 16 * left) (n - left); ts_sort a left end
+  end
+  else begin
+    let last = a + 16 * n in
+    let mutable p = a + 16 in
+    while p < last do
+      let xk = get64 p and xo = get64 (p + 8) in
+      let mutable q = p in
+      while q > a && ts_less xk xo (get64 (q - 16)) (get64 (q - 8)) do
+        set64 q (get64 (q - 16));
+        set64 (q + 8) (get64 (q - 8));
+        q <- q - 16
+      done;
+      set64 q xk;
+      set64 (q + 8) xo;
+      p <- p + 16
+    done
+  end
+
+let ts_sort_task tid =  (* une partition : recopiée, triée, puis parcourue avec le rang de chaque ligne *)
+  let nt = !nt in
+  let a = arenas.(tid) in
+  let nb = ts.ts_nb and total = ts.ts_total in
+  let sum = arena_alloc a (8 * nb) in
+  let lkey = arena_alloc a (8 * nb) in
+  let lokey = arena_alloc a (8 * nb) in
+  ts.ts_sum.(tid) <- sum;
+  ts.ts_lkey.(tid) <- lkey;
+  ts.ts_lokey.(tid) <- lokey;
+  for b = 0 to nb - 1 do
+    seti (sum + 8 * b) 0;
+    seti (lokey + 8 * b) (-1)
+  done;
+  let mutable fin = false in
+  while not fin do
+    let k = take () in
+    if k < 0 then fin <- true
+    else begin
+      let n = parts_count parts nt k in
+      if n > 0 then begin
+        let tu = arena_alloc a (16 * n) in
+        let mutable w = tu in
+        for t = 0 to nt - 1 do
+          let mutable c = Array.unsafe_get parts.(t).phead k in
+          while c <> 0 do
+            let used = geti32 (c + 8) in
+            ignore (c_memcpy w (c + 64) used);
+            w <- w + used;
+            c <- geti c
+          done
+        done;
+        ts_sort tu n;
+        let mutable r = Array.unsafe_get ts.ts_base k in  (* rang de la ligne qui précède la partition *)
+        let mutable p = tu in
+        while p < w do
+          r <- r + 1;
+          let b = (r - 1) / ts_ranks in
+          let okey = geti (p + 8) in
+          seti (sum + 8 * b) (geti (sum + 8 * b) + r * (okey mod 1000));
+          if r mod ts_ranks = 0 || r = total then begin
+            set64 (lkey + 8 * b) (get64 p);
+            seti (lokey + 8 * b) okey
+          end;
+          p <- p + 16
+        done
+      end
+    end
+  done
+
+let ts_open () =
+  ts.ts_price <- col_open "orders" "o_totalprice";
+  ts.ts_date <- col_open "orders" "o_orderdate";
+  ts.ts_okey <- col_open "orders" "o_orderkey";
+  let pmin = ref max_int and pmax = ref min_int in
+  for b = 0 to ts.ts_price.nblocks - 1 do  (* bornes du prix : cartes de zones *)
+    pmin := Int.min !pmin (e_min ts.ts_price b);
+    pmax := Int.max !pmax (e_max ts.ts_price b)
+  done;
+  ts.ts_pmax <- !pmax;
+  ts.ts_total <- ts.ts_price.nrows;
+  ts.ts_nb <- (ts.ts_total + ts_ranks - 1) / ts_ranks;
+  ts.ts_shift <- 0;
+  while (!pmax - !pmin) lsr ts.ts_shift >= npart do ts.ts_shift <- ts.ts_shift + 1 done
+
+let ts_run () =
+  counter_set ts.ts_price.nblocks;
+  run ts_scatter_task;
+  let rank = ref 0 in
+  for k = 0 to npart - 1 do
+    ts.ts_base.(k) <- !rank;
+    rank := !rank + parts_count parts !nt k
+  done;
+  counter_set npart;
+  run ts_sort_task;
+  for b = 0 to ts.ts_nb - 1 do
+    let sum = ref 0 and key = ref 0 and okey = ref (-1) in
+    for t = 0 to !nt - 1 do
+      sum := !sum + geti (ts.ts_sum.(t) + 8 * b);
+      if geti (ts.ts_lokey.(t) + 8 * b) >= 0 then begin
+        key := geti (ts.ts_lkey.(t) + 8 * b);
+        okey := geti (ts.ts_lokey.(t) + 8 * b)
+      end
+    done;
+    out "%d|%d|%d|%d|%d\n" (Int.min ((b + 1) * ts_ranks) ts.ts_total) !okey (ts.ts_pmax - (!key lsr 16)) (!key land 0xFFFF)
+      !sum
+  done
+
 (* ================================================================================================ C4 *)
 type c4_state = { mutable uid : col; c4_count : int array; c4_minus1 : int array }
 let c4 = { uid = no_col; c4_count = Array.make (8 * maxt) 0; c4_minus1 = Array.make (8 * maxt) 0 }
@@ -1626,6 +1810,7 @@ let () =
     | "t6" -> t6_open (); t6_run
     | "t9" -> t9_open (); t9_run
     | "t18" -> t18_open (); t18_run
+    | "ts" -> ts_open (); ts_run
     | "c4" -> c4_open (); c4_run
     | "c12" -> cs_open 12; cs_run
     | "c16" -> cs_open 16; cs_run

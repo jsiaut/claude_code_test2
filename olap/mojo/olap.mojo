@@ -3,7 +3,7 @@
 # Bibliothèque standard seulement (std).
 #
 # Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-#   requêtes : t1 t6 t9 t18 (TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+#   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
 #   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 #              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 #
@@ -1663,6 +1663,208 @@ def t18_run(c: Ctx, mut res: List[UInt8]):
         out_int(res, ri(r, 32))
         out_text(res, "\n")
 
+# ================================================================================================ TS (tri de orders)
+# Ordre : prix décroissant, date, clé de commande. Tuple de 16 octets : clé de tri (écart au prix maximal sur les
+# bits hauts, date sur les 16 bits bas), puis clé de commande. Colonnes : 0 o_totalprice, 1 o_orderdate, 2 o_orderkey.
+# Mots communs (c.shared) : 0 prix maximal, 8 décalage de partition, 16 lignes, 24 blocs de rangs, 32 adresse des
+# rangs de départ des partitions. Par fil (c.res), les adresses de trois tableaux par bloc de rangs : 0 sommes,
+# 8 clé de tri de la dernière ligne, 16 sa commande.
+comptime TS_RANKS = 10000  # rangs par ligne du résultat
+
+@inline(.always)
+def ts_less(ka: Int, oa: Int, kb: Int, ob: Int) -> Bool:  # ordre de deux tuples donnés par leurs champs
+    return ka < kb or (ka == kb and oa < ob)
+
+@inline(.always)
+def ts_before(a: P, i: Int, j: Int) -> Bool:  # tuples aux positions i et j, en octets
+    return ts_less(ri(a, i), ri(a, i + 8), ri(a, j), ri(a, j + 8))
+
+@inline(.always)
+def ts_swap(a: P, i: Int, j: Int):
+    var k = ri(a, i)
+    var o = ri(a, i + 8)
+    wi(a, i, ri(a, j))
+    wi(a, i + 8, ri(a, j + 8))
+    wi(a, j, k)
+    wi(a, j + 8, o)
+
+# Tri d'une partition (SPEC 4.8) : count tuples à l'adresse first ; les positions sont en octets.
+def ts_sort(first: P, count: Int):
+    var a = first
+    var n = count
+    while n > 24:
+        var m = 16 * (n >> 1)
+        var l = 16 * (n - 1)
+        if ts_before(a, m, 0):
+            ts_swap(a, 0, m)
+        if ts_before(a, l, 0):
+            ts_swap(a, 0, l)
+        if ts_before(a, l, m):
+            ts_swap(a, m, l)
+        var pk = ri(a, m)
+        var po = ri(a, m + 8)
+        var i = 0
+        var j = l
+        while True:
+            i += 16
+            while ts_less(ri(a, i), ri(a, i + 8), pk, po):
+                i += 16
+            j -= 16
+            while ts_less(pk, po, ri(a, j), ri(a, j + 8)):
+                j -= 16
+            if i >= j:
+                break
+            ts_swap(a, i, j)
+        var left = (j >> 4) + 1  # les left premiers tuples sont avant le pivot ou égaux, les autres après ou égaux
+        if left < n - left:
+            ts_sort(a, left)
+            a = at(a, 16 * left)
+            n -= left
+        else:
+            ts_sort(at(a, 16 * left), n - left)
+            n = left
+    var q = 16
+    var end = 16 * n
+    while q < end:
+        var xk = ri(a, q)
+        var xo = ri(a, q + 8)
+        var r = q
+        while r > 0 and ts_less(xk, xo, ri(a, r - 16), ri(a, r - 8)):
+            wi(a, r, ri(a, r - 16))
+            wi(a, r + 8, ri(a, r - 8))
+            r -= 16
+        wi(a, r, xk)
+        wi(a, r + 8, xo)
+        q += 16
+
+def ts_scatter_task(c: Ctx, tid: Int):  # tuples répartis par plages de prix
+    var s = scratch_of(c, tid)
+    var price = c.cols[unsafe_offset=0]
+    var date = c.cols[unsafe_offset=1]
+    var okey = c.cols[unsafe_offset=2]
+    var pmax = ri(c.shared, 0)
+    var shift = ri(c.shared, 8)
+    var p = parts_of(c.parts, tid)
+    parts_init(p, arena_of(c, tid), 16)
+    while True:
+        var b = take(c)
+        if b < 0:
+            break
+        var count = e_count(price, b)
+        var st = 0
+        while st < count:
+            var n = min(count - st, VEC)
+            unpack(price, b, st, n, s.a)
+            unpack(date, b, st, n, s.b)
+            unpack(okey, b, st, n, s.c)
+            for i in range(n):
+                var gap = pmax - Int(s.a[unsafe_offset=i])
+                var t = parts_push(p, 16, gap >> shift)
+                wi(t, 0, gap << 16 | Int(s.b[unsafe_offset=i]))
+                wi(t, 8, Int(s.c[unsafe_offset=i]))
+            st += VEC
+    parts_close(p)
+
+def ts_sort_task(c: Ctx, tid: Int):  # une partition : recopiée, triée, puis parcourue avec le rang de chaque ligne
+    var a = arena_of(c, tid)
+    var nt = c.nt
+    var total = ri(c.shared, 16)
+    var nblocks = ri(c.shared, 24)
+    var base = rp(c.shared, 32)
+    var sums = arena_alloc(a, 8 * nblocks)
+    var lkey = arena_alloc(a, 8 * nblocks)
+    var lokey = arena_alloc(a, 8 * nblocks)
+    var mine = per_thread(c.res, tid)
+    wp(mine, 0, sums)
+    wp(mine, 8, lkey)
+    wp(mine, 16, lokey)
+    for b in range(nblocks):
+        wi(sums, 8 * b, 0)
+        wi(lokey, 8 * b, -1)
+    while True:
+        var k = take(c)
+        if k < 0:
+            break
+        var n = parts_count(c.parts, nt, k)
+        if n == 0:
+            continue
+        var tu = arena_alloc(a, 16 * n)
+        var w = 0
+        for t in range(nt):
+            var ch = ri(parts_of(c.parts, t), P_HEAD + 8 * k)
+            while ch != 0:
+                var chunk = to_ptr(ch)
+                var used = r32(chunk, 8)
+                unsafe_memcpy(dest=at(tu, w), src=at(chunk, 64), count=used)
+                w += used
+                ch = ri(chunk, 0)
+        ts_sort(tu, n)
+        var r = ri(base, 8 * k)  # rang de la ligne qui précède la partition
+        var o = 0
+        while o < w:
+            r += 1
+            var b = (r - 1) // TS_RANKS
+            var ok = ri(tu, o + 8)
+            wi(sums, 8 * b, ri(sums, 8 * b) + r * (ok % 1000))
+            if r % TS_RANKS == 0 or r == total:
+                wi(lkey, 8 * b, ri(tu, o))
+                wi(lokey, 8 * b, ok)
+            o += 16
+
+def ts_open(mut c: Ctx, data: String) raises:
+    c.cols[unsafe_offset=0] = col_open(data, "orders", "o_totalprice")
+    c.cols[unsafe_offset=1] = col_open(data, "orders", "o_orderdate")
+    c.cols[unsafe_offset=2] = col_open(data, "orders", "o_orderkey")
+    var price = c.cols[unsafe_offset=0]
+    var pmin = e_min(price, 0)
+    var pmax = e_max(price, 0)
+    for b in range(price.nblocks):  # bornes du prix : cartes de zones
+        pmin = min(pmin, e_min(price, b))
+        pmax = max(pmax, e_max(price, b))
+    var shift = 0
+    while (pmax - pmin) >> shift >= NPART:
+        shift += 1
+    wi(c.shared, 0, pmax)
+    wi(c.shared, 8, shift)
+    wi(c.shared, 16, price.nrows)
+    wi(c.shared, 24, (price.nrows + TS_RANKS - 1) // TS_RANKS)
+    wp(c.shared, 32, structs(8 * NPART))
+
+def ts_run(c: Ctx, mut res: List[UInt8]):
+    var nt = c.nt
+    var pmax = ri(c.shared, 0)
+    var total = ri(c.shared, 16)
+    var nblocks = ri(c.shared, 24)
+    var base = rp(c.shared, 32)
+    counter_set(c, c.cols[unsafe_offset=0].nblocks)
+    run(c, 18)
+    var rank = 0
+    for k in range(NPART):
+        wi(base, 8 * k, rank)
+        rank += parts_count(c.parts, nt, k)
+    counter_set(c, NPART)
+    run(c, 19)
+    for b in range(nblocks):
+        var sum = 0
+        var key = 0
+        var okey = -1
+        for t in range(nt):
+            var mine = per_thread(c.res, t)
+            sum += ri(rp(mine, 0), 8 * b)
+            if ri(rp(mine, 16), 8 * b) >= 0:
+                key = ri(rp(mine, 8), 8 * b)
+                okey = ri(rp(mine, 16), 8 * b)
+        out_int(res, min((b + 1) * TS_RANKS, total))
+        out_text(res, "|")
+        out_int(res, okey)
+        out_text(res, "|")
+        out_int(res, pmax - (key >> 16))
+        out_text(res, "|")
+        out_int(res, key & 0xFFFF)
+        out_text(res, "|")
+        out_int(res, sum)
+        out_text(res, "\n")
+
 # ================================================================================================ C4
 # Colonne : 0 UserID. Résultat d'un fil : clés distinctes, puis présence de la valeur -1.
 def c4_scatter_task(c: Ctx, tid: Int):
@@ -1938,8 +2140,12 @@ def run_task(c: Ctx, phase: Int, tid: Int):
         cs_scatter_task(c, tid)
     elif phase == 16:
         cs_agg_task(c, tid)
-    else:
+    elif phase == 17:
         c20_task(c, tid)
+    elif phase == 18:
+        ts_scatter_task(c, tid)
+    else:
+        ts_sort_task(c, tid)
 
 __async def worker(c: Ctx, phase: Int, tid: Int) -> Int:
     run_task(c, phase, tid)
@@ -1986,6 +2192,8 @@ def main() raises:
         t9_open(c, data)
     elif query == "t18":
         t18_open(c, data)
+    elif query == "ts":
+        ts_open(c, data)
     elif query == "c4":
         c4_open(c, data)
     elif query == "c12":
@@ -2014,6 +2222,8 @@ def main() raises:
             t9_run(c, res)
         elif query == "t18":
             t18_run(c, res)
+        elif query == "ts":
+            ts_run(c, res)
         elif query == "c4":
             c4_run(c, res)
         elif query == "c20":

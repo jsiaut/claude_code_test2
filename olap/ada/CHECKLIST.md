@@ -21,6 +21,8 @@
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence (enregistrements `Convention => C`) |
 | Jointure | filtre de Bloom devant la sonde | comme la référence |
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
+| Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence |
+| Ordre | tri par comparaison d'une partition qui tient dans le cache | comme la référence : procédure générique `Quick_Sort` (type des éléments, type du tableau, comparaison), instanciée pour le tuple ; les parts sont passées en tranches du tableau |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | tâches du langage, créées une fois, bloquées entre deux phases sur une famille d'entrées d'un objet protégé ; compteur par `System.Atomic_Operations.Integer_Arithmetic` (Ada 2022) |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 

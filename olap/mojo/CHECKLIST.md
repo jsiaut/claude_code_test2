@@ -24,6 +24,8 @@
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
 | Jointure | filtre de Bloom devant la sonde | comme la référence |
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
+| Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence ; les tuples sont écrits champ par champ à une adresse |
+| Ordre | tri par comparaison d'une partition qui tient dans le cache | tri écrit pour le tuple de TS, sur la mémoire brute : positions en octets, champs lus par adresse ; la comparaison prend les quatre champs |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | tâches de l'exécutif asynchrone (`create_task`), dont les fils sont gardés d'une phase à l'autre ; le fil principal exécute la tâche 0 ; `Atomic[UInt64].fetch_add` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 

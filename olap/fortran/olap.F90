@@ -2,7 +2,7 @@
 ! Niveau portable seulement : le langage n'a ni types vectoriels, ni intrinsèques, ni préchargement (CHECKLIST.md).
 !
 ! Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-!   requêtes : t1 t6 t9 t18 (TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+!   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
 !   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 !              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 !
@@ -141,6 +141,9 @@ module olap_m
   type, bind(C) :: pair_t  ! (commande, date) de T9 ; (commande, quantité) de T18
     integer(c_int32_t) :: key, val
   end type
+  type, bind(C) :: tstuple_t  ! TS : clé de tri, clé de commande
+    integer(c_int64_t) :: key, okey
+  end type
   type, bind(C) :: stuple_t
     integer(c_int64_t) :: hash, ikey, ref
     integer(c_int32_t) :: len, pad
@@ -185,6 +188,16 @@ module olap_m
                  t18_c_custkey, t18_c_name
   type(map_t) :: t18_big, t18_cust, t18_sums(0:MAXT - 1)
   type(bloom_t) :: t18_fbig, t18_fcust
+
+  integer(int64), parameter :: TS_RANKS = 10000  ! rangs par ligne du résultat
+  type ts_out_t  ! par fil et par bloc de rangs : somme, dernière ligne
+    integer(int64), pointer, contiguous :: sum(:) => null(), lkey(:) => null(), lokey(:) => null()
+  end type
+  type(col_t) :: ts_price, ts_date, ts_okey
+  integer(int64) :: ts_pmax, ts_total, ts_nblocks
+  integer(int64) :: ts_base(0:NPART - 1)  ! rang de départ de chaque partition
+  integer :: ts_shift                     ! partition : écart au prix maximal décalé de ts_shift bits
+  type(ts_out_t) :: ts_out(0:MAXT - 1)
 
   type(col_t) :: c4_uid
   integer(int64) :: c4_count(0:7, 0:MAXT - 1)
@@ -2022,6 +2035,213 @@ contains
     end do
   end subroutine
 
+  ! ============================================================================================== TS (tri de orders)
+  ! Ordre : prix décroissant, date, clé de commande. Tuple de 16 octets : clé de tri (écart au prix maximal sur les
+  ! bits hauts, date sur les 16 bits bas), puis clé de commande.
+  subroutine ts_scatter_task(tid)  ! tuples répartis par plages de prix
+    integer, intent(in) :: tid
+    integer(int64) :: addr
+    integer(int32) :: kp
+    type(scratch_t), pointer :: s
+    type(tstuple_t), pointer :: t
+    integer(int64) :: b
+    integer(int32) :: cnt, st, n, i
+    s => scratch(tid)%p
+    call parts_init(parts(tid), tid, 16_int64)
+    do
+      b = take()
+      if (b < 0) exit
+      cnt = ts_price%dir(b)%count
+      do st = 0, cnt - 1, VEC
+        n = min(cnt - st, VEC)
+        call unpack(ts_price, b, st, n, s%a)
+        call unpack(ts_date, b, st, n, s%b)
+        call unpack(ts_okey, b, st, n, s%c)
+        do i = 0, n - 1
+          s%x(i) = ts_pmax - s%a(i)
+        end do
+        do i = 0, n - 1
+          kp = int(shiftr(s%x(i), ts_shift), int32)
+          PARTS_PUSH(parts(tid), kp, addr)
+          call c_f_pointer(ptr(addr), t)
+          t%key = ior(shiftl(s%x(i), 16), int(s%b(i), int64))
+          t%okey = s%c(i)
+        end do
+      end do
+    end do
+    call parts_close(parts(tid))
+  end subroutine
+
+  pure logical function ts_less(a, b)
+    type(tstuple_t), intent(in) :: a, b
+    ts_less = a%key < b%key .or. (a%key == b%key .and. a%okey < b%okey)
+  end function
+
+  ! Tri d'une partition (SPEC 4.8), écrit pour le tuple de TS : le langage n'a pas de généricité.
+  recursive subroutine ts_sort(a, count)
+    type(tstuple_t), intent(inout) :: a(0:*)
+    integer(int64), intent(in) :: count
+    type(tstuple_t) :: x, pivot
+    integer(int64) :: lo, n, m, l, i, j, left
+    lo = 0
+    n = count
+    do while (n > 24)
+      m = lo + n / 2
+      l = lo + n - 1
+      if (ts_less(a(m), a(lo))) then
+        x = a(lo); a(lo) = a(m); a(m) = x
+      end if
+      if (ts_less(a(l), a(lo))) then
+        x = a(lo); a(lo) = a(l); a(l) = x
+      end if
+      if (ts_less(a(l), a(m))) then
+        x = a(m); a(m) = a(l); a(l) = x
+      end if
+      pivot = a(m)
+      i = lo
+      j = l
+      do
+        do
+          i = i + 1
+          if (.not. ts_less(a(i), pivot)) exit
+        end do
+        do
+          j = j - 1
+          if (.not. ts_less(pivot, a(j))) exit
+        end do
+        if (i >= j) exit
+        x = a(i); a(i) = a(j); a(j) = x
+      end do
+      left = j + 1 - lo  ! les left premiers tuples sont avant le pivot ou égaux, les autres après ou égaux
+      if (left < n - left) then
+        call ts_sort(a(lo), left)
+        lo = lo + left
+        n = n - left
+      else
+        call ts_sort(a(lo + left), n - left)
+        n = left
+      end if
+    end do
+    do i = lo + 1, lo + n - 1
+      x = a(i)
+      j = i
+      do while (j > lo)
+        if (.not. ts_less(x, a(j - 1))) exit
+        a(j) = a(j - 1)
+        j = j - 1
+      end do
+      a(j) = x
+    end do
+  end subroutine
+
+  subroutine ts_sort_task(tid)  ! une partition : recopiée, triée, puis parcourue avec le rang de chaque ligne
+    integer, intent(in) :: tid
+    type(pchunk_t), pointer :: hdr
+    type(tstuple_t), pointer, contiguous :: src(:), tu(:)
+    integer(int64), pointer, contiguous :: v(:), sum(:), lkey(:), lokey(:)
+    integer(int64) :: k, n, ch, i, r, b
+    integer(int32) :: q
+    integer :: t
+    call c_f_pointer(ptr(arena_alloc(arena(tid), ts_nblocks * 8)), v, [ts_nblocks])
+    sum(0:) => v
+    call c_f_pointer(ptr(arena_alloc(arena(tid), ts_nblocks * 8)), v, [ts_nblocks])
+    lkey(0:) => v
+    call c_f_pointer(ptr(arena_alloc(arena(tid), ts_nblocks * 8)), v, [ts_nblocks])
+    lokey(0:) => v
+    ts_out(tid)%sum => sum
+    ts_out(tid)%lkey => lkey
+    ts_out(tid)%lokey => lokey
+    sum = 0
+    lokey = -1
+    do
+      k = take()
+      if (k < 0) exit
+      n = parts_count(int(k, int32))
+      if (n == 0) cycle
+      call c_f_pointer(ptr(arena_alloc(arena(tid), n * 16)), tu, [n])
+      i = 0
+      do t = 0, NT - 1
+        ch = parts(t)%head(k)
+        do while (ch /= 0)
+          call c_f_pointer(ptr(ch), hdr)
+          call c_f_pointer(ptr(ch + 64), src, [hdr%used / 16])
+          do q = 1, hdr%used / 16
+            i = i + 1
+            tu(i) = src(q)
+          end do
+          ch = hdr%next
+        end do
+      end do
+      call ts_sort(tu, n)
+      r = ts_base(k)  ! rang de la ligne qui précède la partition
+      do i = 1, n
+        r = r + 1
+        b = (r - 1) / TS_RANKS
+        sum(b) = sum(b) + r * mod(tu(i)%okey, 1000_int64)
+        if (mod(r, TS_RANKS) == 0 .or. r == ts_total) then
+          lkey(b) = tu(i)%key
+          lokey(b) = tu(i)%okey
+        end if
+      end do
+    end do
+  end subroutine
+
+  subroutine ts_open()
+    integer(int64) :: b, pmin
+    ts_price = col_open('orders', 'o_totalprice')
+    ts_date = col_open('orders', 'o_orderdate')
+    ts_okey = col_open('orders', 'o_orderkey')
+    pmin = huge(pmin)
+    ts_pmax = -huge(pmin)
+    do b = 0, ts_price%nblocks - 1  ! bornes du prix : cartes de zones
+      pmin = min(pmin, ts_price%dir(b)%lo)
+      ts_pmax = max(ts_pmax, ts_price%dir(b)%hi)
+    end do
+    ts_total = ts_price%nrows
+    ts_nblocks = (ts_total + TS_RANKS - 1) / TS_RANKS
+    ts_shift = 0
+    do while (shiftr(ts_pmax - pmin, ts_shift) >= NPART)
+      ts_shift = ts_shift + 1
+    end do
+  end subroutine
+
+  subroutine ts_run()
+    integer(int64) :: rank, b, total, key, okey
+    integer(int32) :: k
+    integer :: t
+    call counter_set(ts_price%nblocks)
+    call run(ts_scatter_task)
+    rank = 0
+    do k = 0, NPART - 1
+      ts_base(k) = rank
+      rank = rank + parts_count(k)
+    end do
+    call counter_set(int(NPART, int64))
+    call run(ts_sort_task)
+    do b = 0, ts_nblocks - 1
+      total = 0
+      key = 0
+      okey = -1
+      do t = 0, NT - 1
+        total = total + ts_out(t)%sum(b)
+        if (ts_out(t)%lokey(b) >= 0) then
+          key = ts_out(t)%lkey(b)
+          okey = ts_out(t)%lokey(b)
+        end if
+      end do
+      call out_int(min((b + 1) * TS_RANKS, ts_total))
+      call out_str('|')
+      call out_int(okey)
+      call out_str('|')
+      call out_int(ts_pmax - shiftr(key, 16))
+      call out_str('|')
+      call out_int(iand(key, 65535_int64))
+      call out_str('|')
+      call out_int(total)
+      call out_str(new_line('a'))
+    end do
+  end subroutine
+
   ! ============================================================================================== C4
   subroutine c4_scatter_task(tid)
     integer, intent(in) :: tid
@@ -2372,6 +2592,7 @@ contains
     case ('t6'); call t6_open(); runq => t6_run
     case ('t9'); call t9_open(); runq => t9_run
     case ('t18'); call t18_open(); runq => t18_run
+    case ('ts'); call ts_open(); runq => ts_run
     case ('c4'); call c4_open(); runq => c4_run
     case ('c12'); call c12_open(); runq => cs_run
     case ('c16'); call c16_open(); runq => cs_run

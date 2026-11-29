@@ -23,6 +23,8 @@
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
 | Jointure | filtre de Bloom devant la sonde | comme la référence |
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
+| Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence ; le tuple est une structure immuable écrite d'un coup à l'adresse du tampon |
+| Ordre | tri par comparaison d'une partition qui tient dans le cache | comme la référence : `quick_sort!(a::Ptr{T}, n, less::F)`, que le compilateur spécialise par type d'élément et par comparaison ; pointeurs, sans vérification |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | les fils de l'exécutif (`julia -t`), créés au démarrage ; chaque phase est une boucle `Threads.@threads :static`, une tâche par fil ; `Threads.Atomic{Int}` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 

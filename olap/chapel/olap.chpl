@@ -2,7 +2,7 @@
 // Niveau portable : aucune vectorisation explicite, aucune construction propre à une famille de processeurs.
 //
 // Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-//   requêtes : t1 t6 t9 t18 (TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+//   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
 //   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 //              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 //
@@ -1314,6 +1314,160 @@ proc t18Run() {
   }
 }
 
+// ================================================================================================ TS (tri de orders)
+// Ordre : prix décroissant, date, clé de commande. Tuple de 16 octets : clé de tri (écart au prix maximal sur les
+// bits hauts, date sur les 16 bits bas), puis clé de commande.
+param TS_RANKS = 10000;  // rangs par ligne du résultat
+record TSTuple {
+  var key, okey: int;
+}
+inline proc less(const ref a: TSTuple, const ref b: TSTuple): bool {
+  return a.key < b.key || (a.key == b.key && a.okey < b.okey);
+}
+var tsPrice, tsDate, tsOkey: Col;
+var tsPmax, tsTotal, tsNblocks: int;
+var tsShift: int;                                 // partition : écart au prix maximal >> tsShift
+const tsBase = allocate(int, NPART, clear=true);  // rang de départ de chaque partition
+// par fil et par bloc de rangs : somme, dernière ligne
+const tsSum = allocate(c_ptr(int), MAXT, clear=true), tsLkey = allocate(c_ptr(int), MAXT, clear=true),
+      tsLokey = allocate(c_ptr(int), MAXT, clear=true);
+
+proc tsScatterTask(tid: int) {  // tuples répartis par plages de prix
+  const ref s = scratch[tid];
+  ref p = parts[tid];
+  partsInit(p, arena + tid, c_sizeof(TSTuple): int);
+  const pmax = tsPmax, shift = tsShift;
+  var b = take();
+  while b >= 0 {
+    const count = tsPrice.dir[b].count: int;
+    for st in 0..<count by VEC {
+      const n = min(count - st, VEC);
+      unpack(tsPrice, b, st, n, s.a);
+      unpack(tsDate, b, st, n, s.b);
+      unpack(tsOkey, b, st, n, s.c);
+      for i in 0..#n do s.x[i] = pmax - s.a[i];
+      for i in 0..#n {
+        ref t = partsPush(p, s.x[i] >> shift, TSTuple).deref();
+        t.key = s.x[i] << 16 | s.b[i];
+        t.okey = s.c[i];
+      }
+    }
+    b = take();
+  }
+  partsClose(p);
+}
+// Tri d'une partition (SPEC 4.8), générique : la comparaison `less` du type des éléments est résolue à
+// l'instanciation.
+proc quickSort(first: c_ptr(?T), count: int): void {
+  var a = first, n = count;
+  while n > 24 {
+    const m = n / 2, l = n - 1;
+    if less(a[m], a[0]) then a[0] <=> a[m];
+    if less(a[l], a[0]) then a[0] <=> a[l];
+    if less(a[l], a[m]) then a[m] <=> a[l];
+    const pivot = a[m];
+    var i = 0, j = n - 1;
+    while true {
+      do { i += 1; } while less(a[i], pivot);
+      do { j -= 1; } while less(pivot, a[j]);
+      if i >= j then break;
+      a[i] <=> a[j];
+    }
+    const left = j + 1;  // a[0..<left] <= pivot <= a[left..<n]
+    if left < n - left {
+      quickSort(a, left);
+      a += left;
+      n -= left;
+    } else {
+      quickSort(a + left, n - left);
+      n = left;
+    }
+  }
+  for i in 1..<n {
+    const x = a[i];
+    var j = i;
+    while j > 0 && less(x, a[j - 1]) {
+      a[j] = a[j - 1];
+      j -= 1;
+    }
+    a[j] = x;
+  }
+}
+proc tsSortTask(tid: int) {  // une partition : recopiée, triée, puis parcourue avec le rang de chaque ligne
+  const nblocks = tsNblocks, total = tsTotal;
+  const sum = arenaAlloc(arena[tid], nblocks * 8): c_ptr(int), lkey = arenaAlloc(arena[tid], nblocks * 8): c_ptr(int),
+        lokey = arenaAlloc(arena[tid], nblocks * 8): c_ptr(int);
+  tsSum[tid] = sum;
+  tsLkey[tid] = lkey;
+  tsLokey[tid] = lokey;
+  for b in 0..#nblocks {
+    sum[b] = 0;
+    lokey[b] = -1;
+  }
+  var k = take();
+  while k >= 0 {
+    const n = partsCount(parts, NT, k);
+    if n > 0 {
+      const tu = arenaAlloc(arena[tid], n * 16): c_ptr(TSTuple);
+      var i = 0;
+      for t in partsEach(TSTuple, parts, NT, k) {
+        tu[i] = t.deref();
+        i += 1;
+      }
+      quickSort(tu, n);
+      var r = tsBase[k];  // rang de la ligne qui précède la partition
+      for q in 0..#n {
+        r += 1;
+        const b = (r - 1) / TS_RANKS;
+        sum[b] += r * (tu[q].okey % 1000);
+        if r % TS_RANKS == 0 || r == total {
+          lkey[b] = tu[q].key;
+          lokey[b] = tu[q].okey;
+        }
+      }
+    }
+    k = take();
+  }
+}
+proc tsOpen() {
+  tsPrice = colOpen("orders", "o_totalprice");
+  tsDate = colOpen("orders", "o_orderdate");
+  tsOkey = colOpen("orders", "o_orderkey");
+  var pmin = max(int);
+  tsPmax = min(int);
+  for b in 0..#tsPrice.nblocks {  // bornes du prix : cartes de zones
+    pmin = min(pmin, tsPrice.dir[b].min);
+    tsPmax = max(tsPmax, tsPrice.dir[b].max);
+  }
+  tsTotal = tsPrice.nrows;
+  tsNblocks = (tsTotal + TS_RANKS - 1) / TS_RANKS;
+  tsShift = 0;
+  while (tsPmax - pmin) >> tsShift >= NPART do tsShift += 1;
+}
+proc tsRun() {
+  counterSet(tsPrice.nblocks);
+  coforall tid in 0..#NT do tsScatterTask(tid);
+  var rank = 0;
+  for k in 0..#NPART {
+    tsBase[k] = rank;
+    rank += partsCount(parts, NT, k);
+  }
+  counterSet(NPART);
+  coforall tid in 0..#NT do tsSortTask(tid);
+  for b in 0..#tsNblocks {
+    var sum = 0, key = 0, okey = -1;
+    for t in 0..#NT {
+      sum += tsSum[t][b];
+      if tsLokey[t][b] >= 0 {
+        key = tsLkey[t][b];
+        okey = tsLokey[t][b];
+      }
+    }
+    outText(min((b + 1) * TS_RANKS, tsTotal): string + "|" + okey: string + "|" + (tsPmax - (key >> 16)): string + "|" +
+            (key & 0xFFFF): string + "|" + sum: string + "\n");
+  }
+}
+
 // ================================================================================================ C4
 var c4Uid: Col;
 const c4Count = allocate(int, MAXT * 8, clear=true), c4Minus1 = allocate(int, MAXT * 8, clear=true);
@@ -1531,6 +1685,7 @@ proc runQuery(q: string) {
     when "t6" do t6Run();
     when "t9" do t9Run();
     when "t18" do t18Run();
+    when "ts" do tsRun();
     when "c4" do c4Run();
     when "c20" do c20Run();
     otherwise do csRun();
@@ -1551,6 +1706,7 @@ proc main(args: [] string) {
     when "t6" do t6Open();
     when "t9" do t9Open();
     when "t18" do t18Open();
+    when "ts" do tsOpen();
     when "c4" do c4Open();
     when "c12" do csOpen(12);
     when "c16" do csOpen(16);

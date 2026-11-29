@@ -22,6 +22,8 @@
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
 | Jointure | filtre de Bloom devant la sonde | comme la référence |
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
+| Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence |
+| Ordre | tri par comparaison d'une partition qui tient dans le cache | tri écrit pour le tuple de TS (`TSSort`) ; la comparaison prend les quatre champs en scalaires et le partage avance par pointeurs : le compilateur garde des scalaires dans des registres, pas des enregistrements (mesuré : de 1,47 à 1,30 fois le temps de C) |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | fils créés une fois par `BeginThread`, bloqués entre deux phases sur un événement (`RTLEvent`) ; compteur par `InterLockedExchangeAdd64` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 

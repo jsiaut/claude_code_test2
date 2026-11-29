@@ -4,7 +4,7 @@
 -- Paquets livrés avec GHC seulement (base, bytestring).
 --
 -- Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
---   requêtes : t1 t6 t9 t18 (TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+--   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
 --   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 --              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 --
@@ -22,7 +22,7 @@ import qualified Data.ByteString.Char8 as BC
 import Data.IORef
 import Data.Int
 import GHC.Int (Int32 (I32#))
-import Data.List (sortBy)
+import Data.List (intercalate, sortBy)
 import Data.Word
 import Foreign.C.Types
 import Foreign.Marshal.Alloc (alloca)
@@ -1438,6 +1438,167 @@ t18Open env = do
       outBytes env (rName r) (rLen r)
       out env (concatMap (\v -> '|' : show v) [rCust r, rOkey r, rDate r, rPrice r, rSum r] ++ "\n")
 
+-- ================================================================================================ TS (tri de orders)
+-- Ordre : prix décroissant, date, clé de commande. Tuple de 16 octets : clé de tri (écart au prix maximal sur les
+-- bits hauts, date sur les 16 bits bas), puis clé de commande.
+tsRanks :: Int
+tsRanks = 10000  -- rangs par ligne du résultat
+
+tsLess :: Int -> Int -> Int -> Int -> Bool  -- ordre de deux tuples donnés par leurs champs
+tsLess ka oa kb ob = ka < kb || (ka == kb && oa < ob)
+{-# INLINE tsLess #-}
+
+tsSwapIf :: P -> P -> IO ()  -- échange les deux tuples si le premier est avant le second
+tsSwapIf x y = do
+  kx <- ri x 0
+  ox <- ri x 8
+  ky <- ri y 0
+  oy <- ri y 8
+  when (tsLess kx ox ky oy) $ wi x 0 ky >> wi x 8 oy >> wi y 0 kx >> wi y 8 ox
+{-# INLINE tsSwapIf #-}
+
+-- Tri d'une partition (SPEC 4.8) : n tuples à l'adresse a. La plus petite part est triée par un appel, la plus
+-- grande par l'appel terminal.
+tsSort :: P -> Int -> IO ()
+tsSort !a !n
+  | n > 24 = do
+      let m = a `plusPtr` (16 * (n `quot` 2))
+          l = a `plusPtr` (16 * (n - 1))
+      tsSwapIf m a
+      tsSwapIf l a
+      tsSwapIf l m
+      pk <- ri m 0
+      po <- ri m 8
+      let up !i = do  -- avance tant que le tuple est avant le pivot
+            k <- ri i 0
+            o <- ri i 8
+            if tsLess k o pk po then up (i `plusPtr` 16) else return i
+          down !j = do  -- recule tant que le pivot est avant le tuple
+            k <- ri j 0
+            o <- ri j 8
+            if tsLess pk po k o then down (j `plusPtr` (-16)) else return j
+          split !i0 !j0 = do
+            i <- up (i0 `plusPtr` 16)
+            j <- down (j0 `plusPtr` (-16))
+            if i >= j
+              then return j
+              else do
+                ki <- ri i 0
+                oi <- ri i 8
+                ri j 0 >>= wi i 0
+                ri j 8 >>= wi i 8
+                wi j 0 ki
+                wi j 8 oi
+                split i j
+      j <- split a l
+      let left = (j `minusPtr` a) `quot` 16 + 1
+      if left < n - left
+        then tsSort a left >> tsSort (a `plusPtr` (16 * left)) (n - left)
+        else tsSort (a `plusPtr` (16 * left)) (n - left) >> tsSort a left
+  | otherwise = insert (a `plusPtr` 16)
+  where
+    end = a `plusPtr` (16 * n)
+    insert !p
+      | p >= end = return ()
+      | otherwise = do
+          xk <- ri p 0
+          xo <- ri p 8
+          let shift !q
+                | q > a = do
+                    k <- ri q (-16)
+                    o <- ri q (-8)
+                    if tsLess xk xo k o then wi q 0 k >> wi q 8 o >> shift (q `plusPtr` (-16)) else return q
+                | otherwise = return q
+          q <- shift p
+          wi q 0 xk
+          wi q 8 xo
+          insert (p `plusPtr` 16)
+
+tsOpen :: Env -> IO (IO ())
+tsOpen env = do
+  price <- colOpen env "orders" "o_totalprice"
+  date <- colOpen env "orders" "o_orderdate"
+  okey <- colOpen env "orders" "o_orderkey"
+  pmin <- minimum <$> forM [0 .. cNblocks price - 1] (eMin price)  -- bornes du prix : cartes de zones
+  pmax <- maximum <$> forM [0 .. cNblocks price - 1] (eMax price)
+  bases <- structs (8 * nPart)  -- rang de départ de chaque partition
+  outs <- structs (64 * maxT)   -- par fil, les adresses de trois tableaux par bloc de rangs : somme, dernière ligne
+  let total = cNrows price
+      nblocks = (total + tsRanks - 1) `quot` tsRanks
+      -- partition : écart au prix maximal >> shift
+      shift = length (takeWhile (\d -> (pmax - pmin) `shiftR` d >= nPart) [0 ..])
+      nt = eNt env
+      ctr = eCounter env
+      scatterTask tid = do  -- tuples répartis par plages de prix
+        let s = scratchOf env tid
+            p = partsOf (eParts env) tid
+        partsInit p (arenaOf env tid) 16
+        forMorsels env $ \b -> do
+          count <- eCount price b
+          forVectors count $ \st n -> do
+            unpack price b st n (sA s)
+            unpack date b st n (sB s)
+            unpack okey b st n (sC s)
+            forN n $ \i -> do
+              pr <- peekElemOff (sA s) i
+              d <- peekElemOff (sB s) i
+              o <- peekElemOff (sC s) i
+              let gap = pmax - fromIntegral pr
+              t <- partsPush p 16 (gap `unsafeShiftR` shift)
+              wi t 0 (gap `unsafeShiftL` 16 .|. fromIntegral d)
+              wi t 8 (fromIntegral o)
+        partsClose p
+      sortTask tid = do  -- une partition : recopiée, triée, puis parcourue avec le rang de chaque ligne
+        let a = arenaOf env tid
+            res = perThread outs tid
+        sums <- arenaAlloc a (8 * nblocks)
+        lkey <- arenaAlloc a (8 * nblocks)
+        lokey <- arenaAlloc a (8 * nblocks)
+        wp res 0 sums
+        wp res 8 lkey
+        wp res 16 lokey
+        forN nblocks $ \b -> wi sums (8 * b) 0 >> wi lokey (8 * b) (-1)
+        forMorsels env $ \k -> do
+          n <- partsCount (eParts env) nt k
+          when (n > 0) $ do
+            tu <- arenaAlloc a (16 * n)
+            _ <- partsFold (eParts env) nt k 16 0 $ \w t -> do
+              ri t 0 >>= wi tu w
+              ri t 8 >>= wi tu (w + 8)
+              return (w + 16)
+            tsSort tu n
+            base <- ri bases (8 * k)  -- rang de la ligne qui précède la partition
+            let walk !i !r
+                  | i >= n = return ()
+                  | otherwise = do
+                      let r1 = r + 1
+                          b = (r1 - 1) `quot` tsRanks
+                      o <- ri tu (16 * i + 8)
+                      x <- ri sums (8 * b)
+                      wi sums (8 * b) (x + r1 * (o `rem` 1000))
+                      when (r1 `rem` tsRanks == 0 || r1 == total) $ do
+                        ri tu (16 * i) >>= wi lkey (8 * b)
+                        wi lokey (8 * b) o
+                      walk (i + 1) r1
+            walk 0 base
+  return $ do
+    counterSet ctr (cNblocks price)
+    run env scatterTask
+    counts <- forM [0 .. nPart - 1] (partsCount (eParts env) nt)
+    zipWithM_ (\k r -> wi bases (8 * k) r) [0 ..] (scanl (+) 0 counts)
+    counterSet ctr nPart
+    run env sortTask
+    forM_ [0 .. nblocks - 1] $ \b -> do
+      rows <- forM [0 .. nt - 1] $ \t -> do
+        let res = perThread outs t
+        sums <- rp res 0
+        lkey <- rp res 8
+        lokey <- rp res 16
+        (,,) <$> ri sums (8 * b) <*> ri lkey (8 * b) <*> ri lokey (8 * b)
+      let (key, ok) = last ((0, -1) : [(k, o) | (_, k, o) <- rows, o >= 0])
+          fields = [min ((b + 1) * tsRanks) total, ok, pmax - key `shiftR` 16, key .&. 0xFFFF, sum [x | (x, _, _) <- rows]]
+      out env (intercalate "|" (map show fields) ++ "\n")
+
 -- ================================================================================================ C4
 c4Open :: Env -> IO (IO ())
 c4Open env = do
@@ -1684,6 +1845,7 @@ main = do
       "t6" -> t6Open env
       "t9" -> t9Open env
       "t18" -> t18Open env
+      "ts" -> tsOpen env
       "c4" -> c4Open env
       "c12" -> csOpen 12 env
       "c16" -> csOpen 16 env
