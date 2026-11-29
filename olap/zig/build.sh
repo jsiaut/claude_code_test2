@@ -1,5 +1,5 @@
 #!/bin/sh
-# v7 : le banc OLAP en Zig (0.18.0-dev.1298, LLVM 23 : la version de développement, comme dans le banc actuel),
+# v7 : le banc OLAP en Zig (0.18.0-dev.1298, LLVM 23 : la version de développement, comme dans la v6.1),
 # niveau portable (olap_p) et niveau spécialisé (olap_s) ; -O fast, -mcpu native.
 set -e
 cd "$(dirname "$0")"

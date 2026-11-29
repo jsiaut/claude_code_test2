@@ -1,7 +1,7 @@
 # Zig : liste de contrôle ([`SPEC.md`](../SPEC.md), 8)
 
-* **Chaîne** : Zig 0.18.0-dev.1298 (LLVM 23), la version de développement, comme dans le banc actuel
-  ([`docs/V5_2.md`](../../docs/V5_2.md)) ; `-O fast -mcpu native`.
+* **Chaîne** : Zig 0.18.0-dev.1298 (LLVM 23), la version de développement, comme dans la v6.1 (`docs/V5_2.md`, dans
+  l'archive : [`docs/HISTORY.md`](../../docs/HISTORY.md)) ; `-O fast -mcpu native`.
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable et spécialisé ; le fichier racine (`olap_p.zig`, `olap_s.zig`) fixe une constante que le
   code teste à la compilation.
