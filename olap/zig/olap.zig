@@ -1580,6 +1580,180 @@ const T18 = struct {
     }
 };
 
+// ================================================================================================ TS (tri de orders)
+// Ordre : prix décroissant, date, clé de commande. 1. chaque ligne devient un tuple de 16 octets, clé de tri (écart
+// au prix maximal sur les bits hauts, date sur les 16 bits bas) et clé de commande, réparti par plages de prix : les
+// partitions sont ordonnées entre elles ; 2. rang de départ de chaque partition ; 3. par partition : tri par
+// comparaison, puis somme de contrôle et dernière ligne de chaque bloc de TS_RANKS rangs ; 4. fusion.
+const TS_RANKS = 10000; // rangs d'un bloc du résultat
+const TSTuple = extern struct { key: i64, okey: i64 };
+
+// Tri rapide d'une tranche, paramétré par le type et par la comparaison : pivot médian de trois, partition de Hoare,
+// insertion à 24 éléments ou moins ; la plus petite part est triée par appel, la plus grande par le tour suivant.
+fn quickSort(comptime T: type, comptime less: fn (T, T) callconv(.@"inline") bool, first: [*]T, count: usize) void {
+    var a = first;
+    var n = count;
+    while (n > 24) {
+        const m = n / 2;
+        const l = n - 1;
+        if (less(a[m], a[0])) std.mem.swap(T, &a[0], &a[m]);
+        if (less(a[l], a[0])) std.mem.swap(T, &a[0], &a[l]);
+        if (less(a[l], a[m])) std.mem.swap(T, &a[m], &a[l]);
+        const pivot = a[m];
+        var i: usize = 0;
+        var j: usize = n - 1;
+        while (true) {
+            i += 1;
+            while (less(a[i], pivot)) i += 1;
+            j -= 1;
+            while (less(pivot, a[j])) j -= 1;
+            if (i >= j) break;
+            std.mem.swap(T, &a[i], &a[j]);
+        }
+        const left = j + 1; // a[0..j] <= pivot <= a[j+1..n-1]
+        if (left < n - left) {
+            quickSort(T, less, a, left);
+            a += left;
+            n -= left;
+        } else {
+            quickSort(T, less, a + left, n - left);
+            n = left;
+        }
+    }
+    for (1..n) |i| {
+        const x = a[i];
+        var j = i;
+        while (j > 0 and less(x, a[j - 1])) : (j -= 1) a[j] = a[j - 1];
+        a[j] = x;
+    }
+}
+
+const TS = struct {
+    price: Col,
+    date: Col,
+    okey: Col,
+    ctr: Counter = .{},
+    pmax: i64,
+    total: i64,
+    nblocks: usize,
+    shift: u6, // partition : écart au prix maximal >> shift
+    base: [NPART]u64 = undefined, // rang de départ de chaque partition
+    sum: [MAXT][*]i64 = undefined, // par fil et par bloc de rangs : somme, dernière ligne
+    lkey: [MAXT][*]i64 = undefined,
+    lokey: [MAXT][*]i64 = undefined,
+
+    fn open() TS {
+        const price = colOpen("orders", "o_totalprice");
+        var pmin: i64 = std.math.maxInt(i64);
+        var pmax: i64 = std.math.minInt(i64);
+        for (price.dir[0..price.nblocks]) |e| { // bornes du prix : cartes de zones
+            pmin = @min(pmin, e.min);
+            pmax = @max(pmax, e.max);
+        }
+        const total: i64 = @intCast(price.nrows);
+        var shift: u6 = 0;
+        while ((pmax - pmin) >> shift >= NPART) shift += 1;
+        return .{
+            .price = price,
+            .date = colOpen("orders", "o_orderdate"),
+            .okey = colOpen("orders", "o_orderkey"),
+            .pmax = pmax,
+            .total = total,
+            .nblocks = @intCast(@divTrunc(total + TS_RANKS - 1, TS_RANKS)),
+            .shift = shift,
+        };
+    }
+    fn scatterTask(q: *TS, tid: usize) void {
+        const s = scratch[tid];
+        const p = &parts[tid];
+        p.init(&arena[tid], @sizeOf(TSTuple));
+        while (q.ctr.take()) |b| {
+            var vs: Vectors = .{ .count = q.price.dir[b].count };
+            while (vs.next()) |v| {
+                const st, const n = v;
+                unpack(&q.price, b, st, n, &s.a);
+                unpack(&q.date, b, st, n, &s.b);
+                unpack(&q.okey, b, st, n, &s.c);
+                for (s.x[0..n], s.a[0..n]) |*x, price| x.* = q.pmax - price;
+                for (0..n) |i| {
+                    p.push(TSTuple, @intCast(s.x[i] >> q.shift)).* = .{ .key = (s.x[i] << 16) | s.b[i], .okey = s.c[i] };
+                }
+            }
+        }
+        p.close();
+    }
+    inline fn before(a: TSTuple, b: TSTuple) bool {
+        return a.key < b.key or (a.key == b.key and a.okey < b.okey);
+    }
+    fn sortTask(q: *TS, tid: usize) void {
+        const a = &arena[tid];
+        const sum = a.array(i64, q.nblocks);
+        const lkey = a.array(i64, q.nblocks);
+        const lokey = a.array(i64, q.nblocks);
+        @memset(sum[0..q.nblocks], 0);
+        @memset(lokey[0..q.nblocks], -1);
+        while (q.ctr.take()) |k| {
+            const n: usize = @intCast(partsCount(parts, k));
+            if (n == 0) continue;
+            const tu = a.array(TSTuple, n);
+            var i: usize = 0;
+            for (parts) |*p| {
+                var c = p.head[k];
+                while (c) |x| : (c = x.next) {
+                    for (tuples(TSTuple, x)) |t| {
+                        tu[i] = t;
+                        i += 1;
+                    }
+                }
+            }
+            quickSort(TSTuple, before, tu, n);
+            var r: i64 = @intCast(q.base[k]); // rang de la ligne qui précède la partition
+            for (tu[0..n]) |t| {
+                r += 1;
+                const b: usize = @intCast(@divTrunc(r - 1, TS_RANKS));
+                sum[b] += r * @rem(t.okey, 1000);
+                if (@rem(r, TS_RANKS) == 0 or r == q.total) {
+                    lkey[b] = t.key;
+                    lokey[b] = t.okey;
+                }
+            }
+        }
+        q.sum[tid] = sum;
+        q.lkey[tid] = lkey;
+        q.lokey[tid] = lokey;
+    }
+    fn run(q: *TS) void {
+        q.ctr.set(q.price.nblocks);
+        pool.run(q, scatterTask);
+        var rank: u64 = 0;
+        for (&q.base, 0..) |*first, k| {
+            first.* = rank;
+            rank += partsCount(parts, k);
+        }
+        q.ctr.set(NPART);
+        pool.run(q, sortTask);
+        for (0..q.nblocks) |b| {
+            var sum: i64 = 0;
+            var key: i64 = 0;
+            var okey: i64 = -1;
+            for (0..NT) |t| {
+                sum += q.sum[t][b];
+                if (q.lokey[t][b] >= 0) {
+                    key = q.lkey[t][b];
+                    okey = q.lokey[t][b];
+                }
+            }
+            const last: i64 = @min(@as(i64, @intCast(b + 1)) * TS_RANKS, q.total);
+            inline for (.{ last, okey, q.pmax - (key >> 16), key & 0xFFFF }) |v| {
+                emitInt(v);
+                emit("|");
+            }
+            emitInt(sum);
+            emit("\n");
+        }
+    }
+};
+
 // ================================================================================================ C4
 const C4 = struct {
     uid: Col,
@@ -1875,6 +2049,10 @@ pub fn main(init: std.process.Init) !void {
         const q = alloc(T18);
         q.* = T18.open();
         perform(T18, q, name, reps, print, out);
+    } else if (eq(u8, name, "ts")) {
+        const q = alloc(TS);
+        q.* = TS.open();
+        perform(TS, q, name, reps, print, out);
     } else if (eq(u8, name, "c4")) {
         const q = alloc(C4);
         q.* = C4.open();

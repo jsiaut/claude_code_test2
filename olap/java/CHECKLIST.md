@@ -1,12 +1,14 @@
 # Java : liste de contrôle ([`SPEC.md`](../SPEC.md), 8)
 
-* **Chaîne** : OpenJDK 27.0.1 ; options `-XX:+UseTransparentHugePages --enable-native-access=ALL-UNNAMED`. Niveau
-  spécialisé : `--add-modules jdk.incubator.vector` (API vectorielle, en incubation).
+* **Chaîne** : OpenJDK 27.0.1 ; options `-XX:+UseTransparentHugePages --enable-native-access=ALL-UNNAMED
+  --sun-misc-unsafe-memory-access=allow`. Niveau spécialisé : `--add-modules jdk.incubator.vector` (API vectorielle,
+  en incubation).
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable et spécialisé, ce dernier incomplet (voir les manques).
-* **Échappatoires** : mémoire hors tas par l'API FFM (`java.lang.foreign`) ; un segment qui couvre tout l'espace
-  d'adressage (`MemorySegment.NULL.reinterpret`) donne l'accès par adresse brute ; trois fonctions de la bibliothèque
-  C appelées par `Linker` (`aligned_alloc`, `madvise`, `memcmp`).
+* **Échappatoires** : mémoire hors tas, lue et écrite champ par champ par `sun.misc.Unsafe`, par adresse brute (accès
+  en voie de retrait du JDK, gardé par l'option ci-dessus) ; opérations par blocs et vecteurs par l'API FFM
+  (`java.lang.foreign`), sur un segment qui couvre tout l'espace d'adressage (`MemorySegment.NULL.reinterpret`) ;
+  trois fonctions de la bibliothèque C appelées par `Linker` (`aligned_alloc`, `madvise`, `memcmp`).
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -22,6 +24,8 @@
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | même disposition en mémoire, lue champ par champ : le langage n'a pas de types valeur pour la décrire ; les chaînes de 32 octets et plus sont comparées par `memcmp`, comme la référence, les autres par `MemorySegment.mismatch` |
 | Jointure | filtre de Bloom devant la sonde | comme la référence |
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
+| Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence ; les tuples sont écrits champ par champ à une adresse |
+| Ordre | tri par comparaison d'une partition qui tient dans le cache | comme la référence, sur la mémoire hors tas, par adresses ; les tableaux par fil (sommes, dernières lignes) sont dans le tas |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | `Thread`, moniteur (`wait`, `notifyAll`), `AtomicLong` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence ; les listes des fils sont des tableaux du tas, gardés d'une exécution à l'autre |
 
@@ -33,9 +37,23 @@
   sous-chaîne, et les expressions et hachages par vecteur ; elle n'a ni écriture non temporelle ni préchargement : la répartition et les sondes restent celles
   du niveau portable.
 
-**Ce que la reprise a appris** (29 novembre 2026).
+**Ce que la reprise a appris** (29 novembre 2026, avant la campagne de la v7).
 
 * Comparer toutes les chaînes par `MemorySegment.mismatch` coûtait cher sur les longues : C33 à 1,7 fois le temps de
   C. Avec `memcmp` de la bibliothèque C à partir de 32 octets (appel déclaré `critical`, sans changement d'état du
   fil), C33 est à 1,5. En dessous de 32 octets, l'appel coûte plus que la comparaison : C16 passe de 1,2 à 1,3 si
   toutes les chaînes y vont.
+
+**Ce que la requête de tri a appris** (29 novembre 2026, v7.1).
+
+* Jusqu'à la v7, chaque champ était lu par l'API FFM (`MemorySegment.get` sur le segment qui couvre tout). Un tel
+  accès déroule une trentaine de méthodes avant d'atteindre la lecture ; le compilateur à la volée les intègre, mais
+  il cesse d'intégrer quoi que ce soit dès que la méthode compilée dépasse une taille qu'aucune option ne règle
+  (`NodeCountInliningCutoff`), et les accès suivants deviennent des appels. Le tri de TS, écrit ainsi, prenait
+  2,5 fois le temps de C ; T9 était touchée aussi (`joinTask`, `lineTask`).
+* Avec `sun.misc.Unsafe` pour ces cinq accès (`getLong`, `getInt`, `getByte`, `putLong`, `putInt`), mesuré à quatre
+  fils, hors campagne, temps rapportés à C : TS de 2,48 à 1,27 ; T9 de 1,48 à 1,32 ; C4 de 1,37 à 1,25 ; C12 de 1,32
+  à 1,23 ; C16 de 1,18 à 1,10 ; C33 de 1,43 à 1,27 ; T1, T6, T18, C20 et C36 inchangées ; moyenne géométrique des
+  onze requêtes de 1,54 à 1,40. C'est l'outil des moteurs écrits en Java ; le JDK annonce son retrait.
+* Les deux autres formes essayées pour le tri, à un fil (2,7 s avec l'API FFM, 1,5 s avec `Unsafe`, 1,2 s en C) :
+  tuples recopiés dans un tableau du tas (`long[]`), 1,5 s ; tri découpé en petites méthodes avec l'API FFM, 2,2 s.

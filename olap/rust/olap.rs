@@ -1637,6 +1637,172 @@ impl T18 {
     }
 }
 
+// ================================================================================================ TS (tri de orders)
+// Ordre : prix décroissant, date, clé de commande. 1. chaque ligne devient un tuple de 16 octets, clé de tri (écart
+// au prix maximal sur les bits hauts, date sur les 16 bits bas) et clé de commande, réparti par plages de prix : les
+// partitions sont ordonnées entre elles ; 2. rang de départ de chaque partition ; 3. par partition : tri par
+// comparaison, puis somme de contrôle et dernière ligne de chaque bloc de TS_RANKS rangs ; 4. fusion.
+const TS_RANKS: i64 = 10000; // rangs d'un bloc du résultat
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct TSTuple {
+    key: i64,
+    okey: i64,
+}
+/// Tri rapide d'une tranche, paramétré par le type et par la comparaison : pivot médian de trois, partition de Hoare,
+/// insertion à 24 éléments ou moins ; la plus petite part est triée par appel, la plus grande par le tour suivant.
+unsafe fn quick_sort<T: Copy>(mut a: *mut T, mut n: usize, less: &impl Fn(&T, &T) -> bool) {
+    unsafe {
+        while n > 24 {
+            let (m, l) = (a.add(n / 2), a.add(n - 1));
+            if less(&*m, &*a) {
+                std::ptr::swap(a, m);
+            }
+            if less(&*l, &*a) {
+                std::ptr::swap(a, l);
+            }
+            if less(&*l, &*m) {
+                std::ptr::swap(m, l);
+            }
+            let pivot = *m;
+            let (mut i, mut j) = (0, n - 1);
+            loop {
+                i += 1;
+                while less(&*a.add(i), &pivot) {
+                    i += 1;
+                }
+                j -= 1;
+                while less(&pivot, &*a.add(j)) {
+                    j -= 1;
+                }
+                if i >= j {
+                    break;
+                }
+                std::ptr::swap(a.add(i), a.add(j));
+            }
+            let left = j + 1; // a[0..=j] <= pivot <= a[j+1..]
+            if left < n - left {
+                quick_sort(a, left, less);
+                a = a.add(left);
+                n -= left;
+            } else {
+                quick_sort(a.add(left), n - left, less);
+                n = left;
+            }
+        }
+        for i in 1..n {
+            let x = *a.add(i);
+            let mut j = i;
+            while j > 0 && less(&x, &*a.add(j - 1)) {
+                *a.add(j) = *a.add(j - 1);
+                j -= 1;
+            }
+            *a.add(j) = x;
+        }
+    }
+}
+struct TS {
+    price: Col,
+    date: Col,
+    okey: Col,
+    pmax: i64,
+    total: i64,
+    nblocks: usize,
+    shift: u32, // partition : écart au prix maximal >> shift
+}
+impl TS {
+    fn open(d: &str) -> TS {
+        let col = |name| Col::open(d, "orders", name);
+        let (price, date, okey) = (col("o_totalprice"), col("o_orderdate"), col("o_orderkey"));
+        let (mut pmin, mut pmax) = (i64::MAX, i64::MIN);
+        for b in 0..price.nblocks as usize {
+            // bornes du prix : cartes de zones
+            pmin = pmin.min(price.entry(b).min);
+            pmax = pmax.max(price.entry(b).max);
+        }
+        let total = price.nrows as i64;
+        let mut shift = 0;
+        while (pmax - pmin) >> shift >= NPART as i64 {
+            shift += 1;
+        }
+        TS { price, date, okey, pmax, total, nblocks: ((total + TS_RANKS - 1) / TS_RANKS) as usize, shift }
+    }
+    fn run(&self, eng: &Engine, out: &mut Vec<u8>) {
+        // 1. répartition par plages de prix
+        let ctr = Counter::new(self.price.nblocks);
+        eng.pool.run(|tid| {
+            let Scratch { a, b, c, x, .. } = unsafe { eng.scratch(tid) };
+            let p = unsafe { eng.parts(tid) };
+            p.init(unsafe { eng.arena(tid) }, size_of::<TSTuple>());
+            while let Some(blk) = ctr.take() {
+                for (st, n) in vectors(self.price.entry(blk).count) {
+                    unpack(&self.price, blk, st, n, a);
+                    unpack(&self.date, blk, st, n, b);
+                    unpack(&self.okey, blk, st, n, c);
+                    for (x, &price) in x[..n].iter_mut().zip(&a[..n]) {
+                        *x = self.pmax - price as i64;
+                    }
+                    for i in 0..n {
+                        p.push((x[i] >> self.shift) as usize, TSTuple { key: x[i] << 16 | b[i] as i64, okey: c[i] as i64 });
+                    }
+                }
+            }
+            p.close();
+        });
+        // 2. rang de départ de chaque partition
+        let lines = unsafe { eng.all_parts() };
+        let mut base = [0u64; NPART];
+        let mut rank = 0;
+        for (k, first) in base.iter_mut().enumerate() {
+            *first = rank;
+            rank += parts_count(lines, k);
+        }
+        // 3. par partition : tri, puis somme et dernière ligne de chaque bloc de rangs
+        let ctr = Counter::new(NPART as u64);
+        let blocks = eng.pool.run(|tid| {
+            let arena = unsafe { eng.arena(tid) };
+            let (mut sum, mut lkey, mut lokey) = (vec![0i64; self.nblocks], vec![0i64; self.nblocks], vec![-1i64; self.nblocks]);
+            while let Some(k) = ctr.take() {
+                let n = parts_count(lines, k) as usize;
+                if n == 0 {
+                    continue;
+                }
+                let tu = arena.array::<TSTuple>(n);
+                let mut i = 0;
+                parts_each::<TSTuple>(lines, k, |t, _| unsafe {
+                    *tu.add(i) = *t;
+                    i += 1;
+                });
+                unsafe { quick_sort(tu, n, &|a: &TSTuple, b: &TSTuple| a.key < b.key || (a.key == b.key && a.okey < b.okey)) };
+                let mut r = base[k] as i64; // rang de la ligne qui précède la partition
+                for i in 0..n {
+                    let t = unsafe { *tu.add(i) };
+                    r += 1;
+                    let b = ((r - 1) / TS_RANKS) as usize;
+                    sum[b] += r * (t.okey % 1000);
+                    if r % TS_RANKS == 0 || r == self.total {
+                        lkey[b] = t.key;
+                        lokey[b] = t.okey;
+                    }
+                }
+            }
+            (sum, lkey, lokey)
+        });
+        // 4. fusion
+        for b in 0..self.nblocks {
+            let (mut sum, mut key, mut okey) = (0, 0, -1);
+            for (s, lk, lo) in &blocks {
+                sum += s[b];
+                if lo[b] >= 0 {
+                    (key, okey) = (lk[b], lo[b]);
+                }
+            }
+            let last = ((b as i64 + 1) * TS_RANKS).min(self.total);
+            emit!(out, last, "|", okey, "|", self.pmax - (key >> 16), "|", key & 0xFFFF, "|", sum, "\n");
+        }
+    }
+}
+
 // ================================================================================================ C4
 struct C4 {
     uid: Col,
@@ -1877,6 +2043,7 @@ fn main() {
         "t6" => { let x = T6::open(d); Box::new(move |e: &Engine, o: &mut Vec<u8>| x.run(e, o)) }
         "t9" => { let x = T9::open(d); Box::new(move |e: &Engine, o: &mut Vec<u8>| x.run(e, o)) }
         "t18" => { let x = T18::open(d); Box::new(move |e: &Engine, o: &mut Vec<u8>| x.run(e, o)) }
+        "ts" => { let x = TS::open(d); Box::new(move |e: &Engine, o: &mut Vec<u8>| x.run(e, o)) }
         "c4" => { let x = C4::open(d); Box::new(move |e: &Engine, o: &mut Vec<u8>| x.run(e, o)) }
         "c12" | "c16" | "c33" | "c36" => { let x = CS::open(d, q[1..].parse().unwrap()); Box::new(move |e: &Engine, o: &mut Vec<u8>| x.run(e, o)) }
         "c20" => { let x = C20::open(d); Box::new(move |e: &Engine, o: &mut Vec<u8>| x.run(e, o)) }

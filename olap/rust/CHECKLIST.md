@@ -23,6 +23,8 @@
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence (`#[repr(C)]`) |
 | Jointure | filtre de Bloom devant la sonde | comme la référence |
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
+| Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence |
+| Ordre | tri par comparaison d'une partition qui tient dans le cache | comme la référence : `quick_sort<T: Copy>` sur des pointeurs bruts, la comparaison est une fermeture (`impl Fn`), intégrée en ligne |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | comme la référence : `std::thread`, `Mutex`, `Condvar`, `AtomicU64` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | les tâches rendent leur résultat au fil principal (`Pool::run` rend un `Vec`) au lieu d'écrire dans un tableau partagé ; arènes, vecteurs de travail et tampons restent par fil |
 

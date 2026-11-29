@@ -22,6 +22,8 @@
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
 | Jointure | filtre de Bloom devant la sonde | comme la référence |
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
+| Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence |
+| Ordre | tri par comparaison d'une partition qui tient dans le cache | tri écrit pour le type du tuple (`tsSort`) : une comparaison passée à une fonction générique ne serait pas intégrée en ligne ; il passe par une tranche, bornes vérifiées (par pointeurs `unsafe`, le gain n'est pas mesurable) |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | goroutines persistantes, bloquées sur un canal entre deux phases ; `sync.WaitGroup` ; `atomic.Uint64` ; `GOMAXPROCS` vaut le nombre de fils |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 

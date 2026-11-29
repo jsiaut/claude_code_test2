@@ -1,6 +1,6 @@
 // v7 (docs/V7.md ; olap/SPEC.md) : le banc OLAP en Java. Même architecture que la référence (olap/c/olap.c), écrite
-// avec les moyens du langage : mémoire hors tas (API FFM de java.lang.foreign) pour les colonnes, les arènes, les
-// tables et les tampons de partition, lue par adresses brutes ; vecteurs de travail en tableaux du tas ; fils
+// avec les moyens du langage : mémoire hors tas pour les colonnes, les arènes, les tables et les tampons de
+// partition, lue par adresses brutes (sun.misc.Unsafe et API FFM) ; vecteurs de travail en tableaux du tas ; fils
 // persistants (moniteur, wait et notifyAll). Les primitives qui ont deux niveaux sont dans la classe Level, compilée
 // depuis Portable.java ou depuis Special.java.
 //
@@ -8,9 +8,7 @@
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
-import static java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
-import static java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED;
 
 import java.io.IOException;
 import java.lang.foreign.FunctionDescriptor;
@@ -39,14 +37,28 @@ public final class Olap {
     }
 
     // ------------------------------------------------------------------------------------------------ mémoire brute
-    // Un segment qui couvre tout l'espace d'adressage : les adresses sont des long, lus et écrits sans autre borne.
+    // Les adresses sont des long. Lecture et écriture d'un champ : sun.misc.Unsafe, l'outil des moteurs écrits en Java
+    // (son accès à la mémoire est en voie de retrait ; l'option --sun-misc-unsafe-memory-access=allow le garde sans
+    // avertissement). L'API FFM qui le remplace sert aux opérations par blocs et aux vecteurs, par un segment qui
+    // couvre tout l'espace d'adressage ; pour un champ, chacun de ses accès déroule une trentaine de méthodes, et le
+    // compilateur à la volée cesse de les intégrer dans les grandes boucles (CHECKLIST.md).
     static final MemorySegment MEM = MemorySegment.NULL.reinterpret(Long.MAX_VALUE);
+    static final sun.misc.Unsafe U;
+    static {
+        try {
+            final java.lang.reflect.Field f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+            f.setAccessible(true);
+            U = (sun.misc.Unsafe) f.get(null);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
-    static long getLong(long a) { return MEM.get(JAVA_LONG_UNALIGNED, a); }
-    static int getInt(long a) { return MEM.get(JAVA_INT_UNALIGNED, a); }
-    static byte getByte(long a) { return MEM.get(JAVA_BYTE, a); }
-    static void putLong(long a, long v) { MEM.set(JAVA_LONG_UNALIGNED, a, v); }
-    static void putInt(long a, int v) { MEM.set(JAVA_INT_UNALIGNED, a, v); }
+    @SuppressWarnings("removal") static long getLong(long a) { return U.getLong(a); }
+    @SuppressWarnings("removal") static int getInt(long a) { return U.getInt(a); }
+    @SuppressWarnings("removal") static byte getByte(long a) { return U.getByte(a); }
+    @SuppressWarnings("removal") static void putLong(long a, long v) { U.putLong(a, v); }
+    @SuppressWarnings("removal") static void putInt(long a, int v) { U.putInt(a, v); }
     static void fill(long a, long n, byte v) { MEM.asSlice(a, n).fill(v); }
     /** Octets égaux. À partir de 32 octets : la fonction de la bibliothèque C, comme la référence (appel sans changement
      *  d'état du fil) ; en dessous, où l'appel coûterait plus que la comparaison, celle de MemorySegment. */
@@ -1118,6 +1130,159 @@ public final class Olap {
         }
     }
 
+    // ================================================================================================ TS (tri de orders)
+    // Ordre : prix décroissant, date, clé de commande. Tuples de 16 octets hors tas : clé de tri (écart au prix maximal
+    // sur les bits hauts, date sur les 16 bits bas), puis clé de commande.
+    static final class TS implements Query {
+        static final long RANKS = 10000;  // rangs par ligne du résultat
+        final Col price = open("orders", "o_totalprice"), date = open("orders", "o_orderdate"), okey = open("orders", "o_orderkey");
+        final Counter ctr = new Counter();
+        final long pmax, total;
+        final int nblocks, shift;           // partition : écart au prix maximal >> shift
+        final long[] base = new long[NPART];  // rang de départ de chaque partition
+        final long[][] sum, lkey, lokey;    // par fil et par bloc de rangs : somme, dernière ligne
+
+        TS() {
+            long lo = Long.MAX_VALUE, hi = Long.MIN_VALUE;
+            for (int b = 0; b < price.nblocks; b++) {  // bornes du prix : cartes de zones
+                lo = Math.min(lo, price.min(b));
+                hi = Math.max(hi, price.max(b));
+            }
+            pmax = hi;
+            total = price.nrows;
+            nblocks = (int) ((total + RANKS - 1) / RANKS);
+            int d = 0;
+            while ((hi - lo) >> d >= NPART) d++;
+            shift = d;
+            sum = new long[NT][nblocks];
+            lkey = new long[NT][nblocks];
+            lokey = new long[NT][nblocks];
+        }
+        void scatterTask(int tid) {  // tuples répartis par plages de prix
+            final Scratch s = scratch[tid];
+            final Parts p = parts[tid];
+            p.init(16);
+            for (int b; (b = ctr.take()) >= 0;) {
+                final int count = price.count(b);
+                for (int st = 0; st < count; st += VEC) {
+                    final int n = Math.min(count - st, VEC);
+                    unpack(price, b, st, n, s.a);
+                    unpack(date, b, st, n, s.b);
+                    unpack(okey, b, st, n, s.c);
+                    final int[] pr = s.a, dt = s.b, ok = s.c;
+                    final long[] gap = s.x;
+                    for (int i = 0; i < n; i++) gap[i] = pmax - pr[i];
+                    for (int i = 0; i < n; i++) {
+                        final long t = p.push((int) (gap[i] >> shift));
+                        putLong(t, gap[i] << 16 | dt[i]);
+                        putLong(t + 8, ok[i]);
+                    }
+                }
+            }
+            p.close();
+        }
+        static boolean less(long ka, long oa, long kb, long ob) { return ka < kb || (ka == kb && oa < ob); }
+        static boolean less(long a, long b) { return less(getLong(a), getLong(a + 8), getLong(b), getLong(b + 8)); }
+        static void swap(long a, long b) {
+            final long k = getLong(a), o = getLong(a + 8);
+            putLong(a, getLong(b));
+            putLong(a + 8, getLong(b + 8));
+            putLong(b, k);
+            putLong(b + 8, o);
+        }
+        /** Tri d'une partition (SPEC 4.8) : n tuples à l'adresse a. */
+        static void sort(long a, long n) {
+            while (n > 24) {
+                final long m = a + (n / 2 << 4), l = a + (n - 1 << 4);
+                if (less(m, a)) swap(a, m);
+                if (less(l, a)) swap(a, l);
+                if (less(l, m)) swap(m, l);
+                final long pk = getLong(m), po = getLong(m + 8);
+                long i = a, j = l;
+                for (;;) {
+                    do i += 16; while (less(getLong(i), getLong(i + 8), pk, po));
+                    do j -= 16; while (less(pk, po, getLong(j), getLong(j + 8)));
+                    if (i >= j) break;
+                    swap(i, j);
+                }
+                final long left = (j - a >> 4) + 1;  // les tuples jusqu'à j sont avant le pivot ou égaux, les autres après ou égaux
+                if (left < n - left) {
+                    sort(a, left);
+                    a += left << 4;
+                    n -= left;
+                } else {
+                    sort(a + (left << 4), n - left);
+                    n = left;
+                }
+            }
+            for (long i = a + 16, end = a + (n << 4); i < end; i += 16) {
+                final long xk = getLong(i), xo = getLong(i + 8);
+                long j = i;
+                for (; j > a && less(xk, xo, getLong(j - 16), getLong(j - 8)); j -= 16) {
+                    putLong(j, getLong(j - 16));
+                    putLong(j + 8, getLong(j - 8));
+                }
+                putLong(j, xk);
+                putLong(j + 8, xo);
+            }
+        }
+        void sortTask(int tid) {  // une partition : recopiée, triée, puis parcourue avec le rang de chaque ligne
+            final long[] sum = this.sum[tid], lkey = this.lkey[tid], lokey = this.lokey[tid];
+            Arrays.fill(sum, 0);
+            Arrays.fill(lokey, -1);
+            for (int k; (k = ctr.take()) >= 0;) {
+                final long n = partsCount(parts, k);
+                if (n == 0) continue;
+                final long tu = alloc(tid, n << 4);
+                long end = tu;
+                for (Parts p : parts)
+                    for (long c = p.head(k); c != 0; c = getLong(c)) {
+                        final long used = getInt(c + 8);
+                        MemorySegment.copy(MEM, c + 64, MEM, end, used);
+                        end += used;
+                    }
+                sort(tu, n);
+                long r = base[k];  // rang de la ligne qui précède la partition
+                for (long t = tu; t < end; t += 16) {
+                    r++;
+                    final int b = (int) ((r - 1) / RANKS);
+                    sum[b] += r * (getLong(t + 8) % 1000);
+                    if (r % RANKS == 0 || r == total) {
+                        lkey[b] = getLong(t);
+                        lokey[b] = getLong(t + 8);
+                    }
+                }
+            }
+        }
+        public void run() {
+            ctr.set(price.nblocks);
+            pool.run(this::scatterTask);
+            long rank = 0;
+            for (int k = 0; k < NPART; k++) {
+                base[k] = rank;
+                rank += partsCount(parts, k);
+            }
+            ctr.set(NPART);
+            pool.run(this::sortTask);
+            for (int b = 0; b < nblocks; b++) {
+                long s = 0, key = 0, ok = -1;
+                for (int t = 0; t < NT; t++) {
+                    s += sum[t][b];
+                    if (lokey[t][b] >= 0) {
+                        key = lkey[t][b];
+                        ok = lokey[t][b];
+                    }
+                }
+                for (long v : new long[] {Math.min((b + 1) * RANKS, total), ok, pmax - (key >> 16), key & 0xFFFF}) {
+                    emit(v);
+                    emit("|");
+                }
+                emit(s);
+                emit("\n");
+            }
+        }
+    }
+
     // ================================================================================================ C4
     static final class C4 implements Query {
         final Col uid = open("hits", "UserID");
@@ -1333,6 +1498,7 @@ public final class Olap {
             case "t6" -> new T6();
             case "t9" -> new T9();
             case "t18" -> new T18();
+            case "ts" -> new TS();
             case "c4" -> new C4();
             case "c12", "c16", "c33", "c36" -> new CS(Integer.parseInt(q.substring(1)));
             case "c20" -> new C20();

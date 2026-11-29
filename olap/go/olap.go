@@ -1273,6 +1273,155 @@ func (q *T18) run() {
 	}
 }
 
+// ================================================================================================ TS (tri de orders)
+
+const tsRanks = 10000 // rangs par ligne du résultat
+
+type TSTuple struct{ key, okey int64 }
+type TS struct {
+	price, date, okey Col
+	ctr               Counter
+	pmax, total       int64
+	nblocks           uint64
+	shift             uint
+	base              [NPART]uint64 // rang de départ de chaque partition
+	sum, lkey, lokey  [MAXT][]int64 // par fil et par bloc de rangs : somme, dernière ligne
+}
+
+func (q *TS) open() {
+	q.price, q.date = colOpen("orders", "o_totalprice"), colOpen("orders", "o_orderdate")
+	q.okey = colOpen("orders", "o_orderkey")
+	pmin := int64(math.MaxInt64)
+	q.pmax = math.MinInt64
+	for _, e := range q.price.dir[:q.price.nblocks] { // bornes du prix : cartes de zones
+		pmin, q.pmax = min(pmin, e.min), max(q.pmax, e.max)
+	}
+	q.total = int64(q.price.nrows)
+	q.nblocks = uint64(q.total+tsRanks-1) / tsRanks
+	for q.shift = 0; (q.pmax-pmin)>>q.shift >= NPART; q.shift++ {
+	}
+}
+func (q *TS) scatterTask(tid int) { // tuples (clé de tri, commande) répartis par plages de prix
+	s := scratch[tid]
+	p := parts[tid]
+	p.init(&arena[tid], unsafe.Sizeof(TSTuple{}))
+	for b := q.ctr.take(); b >= 0; b = q.ctr.take() {
+		for st, count := 0, int(q.price.dir[b].count); st < count; st += VEC {
+			n := min(count-st, VEC)
+			unpack(&q.price, b, st, n, s.a[:])
+			unpack(&q.date, b, st, n, s.b[:])
+			unpack(&q.okey, b, st, n, s.c[:])
+			price, date, okey, gap := s.a[:n], s.b[:n], s.c[:n], s.x[:n]
+			for i := range gap {
+				gap[i] = q.pmax - int64(price[i])
+			}
+			for i := range gap {
+				*push[TSTuple](p, uint32(gap[i]>>q.shift)) = TSTuple{gap[i]<<16 | int64(date[i]), int64(okey[i])}
+			}
+		}
+	}
+	p.close()
+}
+
+func tsLess(a, b *TSTuple) bool { return a.key < b.key || (a.key == b.key && a.okey < b.okey) }
+
+// Tri d'une partition (SPEC 4.8). Écrit pour ce tuple : une comparaison passée en paramètre à une fonction
+// générique ne serait pas intégrée en ligne.
+func tsSort(a []TSTuple) {
+	for len(a) > 24 {
+		n := len(a)
+		m, l := n/2, n-1
+		if tsLess(&a[m], &a[0]) {
+			a[0], a[m] = a[m], a[0]
+		}
+		if tsLess(&a[l], &a[0]) {
+			a[0], a[l] = a[l], a[0]
+		}
+		if tsLess(&a[l], &a[m]) {
+			a[m], a[l] = a[l], a[m]
+		}
+		pivot := a[m]
+		i, j := 0, n-1
+		for {
+			for i++; tsLess(&a[i], &pivot); i++ {
+			}
+			for j--; tsLess(&pivot, &a[j]); j-- {
+			}
+			if i >= j {
+				break
+			}
+			a[i], a[j] = a[j], a[i]
+		}
+		left := j + 1 // a[:left] <= pivot <= a[left:]
+		if left < n-left {
+			tsSort(a[:left])
+			a = a[left:]
+		} else {
+			tsSort(a[left:])
+			a = a[:left]
+		}
+	}
+	for i := 1; i < len(a); i++ {
+		x := a[i]
+		j := i
+		for ; j > 0 && tsLess(&x, &a[j-1]); j-- {
+			a[j] = a[j-1]
+		}
+		a[j] = x
+	}
+}
+func (q *TS) sortTask(tid int) { // une partition : recopiée, triée, puis parcourue avec le rang de chaque ligne
+	a := &arena[tid]
+	sum, lkey, lokey := array[int64](a, q.nblocks), array[int64](a, q.nblocks), array[int64](a, q.nblocks)
+	for b := range sum {
+		sum[b], lokey[b] = 0, -1
+	}
+	for k := q.ctr.take(); k >= 0; k = q.ctr.take() {
+		n := partsCount(parts, k)
+		if n == 0 {
+			continue
+		}
+		tu := array[TSTuple](a, n)[:0]
+		for _, p := range parts {
+			for c := p.head[k]; c != nil; c = c.next {
+				tu = append(tu, tuples[TSTuple](c)...)
+			}
+		}
+		tsSort(tu)
+		r := int64(q.base[k]) // rang de la ligne qui précède la partition
+		for i := range tu {
+			r++
+			b := (r - 1) / tsRanks
+			sum[b] += r * (tu[i].okey % 1000)
+			if r%tsRanks == 0 || r == q.total {
+				lkey[b], lokey[b] = tu[i].key, tu[i].okey
+			}
+		}
+	}
+	q.sum[tid], q.lkey[tid], q.lokey[tid] = sum, lkey, lokey
+}
+func (q *TS) run() {
+	q.ctr.set(q.price.nblocks)
+	pool.run(q.scatterTask)
+	rank := uint64(0)
+	for k := range NPART {
+		q.base[k] = rank
+		rank += partsCount(parts, k)
+	}
+	q.ctr.set(NPART)
+	pool.run(q.sortTask)
+	for b := range int64(q.nblocks) {
+		sum, key, okey := int64(0), int64(0), int64(-1)
+		for t := range NT {
+			sum += q.sum[t][b]
+			if q.lokey[t][b] >= 0 {
+				key, okey = q.lkey[t][b], q.lokey[t][b]
+			}
+		}
+		emit(min((b+1)*tsRanks, q.total), "|", okey, "|", q.pmax-key>>16, "|", key&0xFFFF, "|", sum, "\n")
+	}
+}
+
 // ================================================================================================ C4
 
 type C4 struct {
@@ -1556,6 +1705,10 @@ func main() {
 		run = x.run
 	case "t18":
 		x := new(T18)
+		x.open()
+		run = x.run
+	case "ts":
+		x := new(TS)
 		x.open()
 		run = x.run
 	case "c4":

@@ -42,7 +42,7 @@ ESCAPES = {
     "cpp": [("reinterpret_cast", r"\breinterpret_cast\b")],
     "rust": [("unsafe", r"\bunsafe\b"), ("accès sans borne", r"get_unchecked"), ("fonctions du système", r'extern "C"')],
     "go": [("unsafe", r"\bunsafe\.\w+"), ("mémoire hors tas, système", r"\bsyscall\.\w+\(")],
-    "java": [("accès par adresse", r"\b(getLong|getInt|getByte|putLong|putInt)\(|\bMEM\b"),
+    "java": [("accès par adresse (Unsafe, segment FFM)", r"\b(getLong|getInt|getByte|putLong|putInt)\(|\bMEM\b"),
              ("fonctions natives", r"downcallHandle|\.reinterpret\(")],
     "csharp": [("unsafe", r"\bunsafe\b"), ("stackalloc, fixed", r"\bstackalloc\b|\bfixed\b"),
                ("mémoire native, système", r"NativeMemory\.|DllImport")],

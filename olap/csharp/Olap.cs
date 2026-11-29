@@ -989,6 +989,130 @@ static unsafe partial class Olap {
         }
     }
 
+    // ================================================================================================ TS (tri de orders)
+    // Ordre : prix décroissant, date, clé de commande. Tuple de 16 octets : clé de tri (écart au prix maximal sur les
+    // bits hauts, date sur les 16 bits bas), puis clé de commande.
+    struct TSTuple { public long key, okey; }
+    interface ILess<T> { static abstract bool Less(in T a, in T b); }
+    struct TSLess : ILess<TSTuple> {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool Less(in TSTuple a, in TSTuple b) => a.key < b.key || (a.key == b.key && a.okey < b.okey);
+    }
+    /// Tri d'une partition (SPEC 4.8), paramétré par le type et par la comparaison : celle-ci est un membre statique
+    /// d'un type valeur, que le compilateur à la volée spécialise et intègre en ligne.
+    static void QuickSort<T, C>(T* a, long n) where T : unmanaged where C : struct, ILess<T> {
+        while (n > 24) {
+            T* m = a + n / 2, l = a + n - 1;
+            T x;
+            if (C.Less(*m, *a)) { x = *a; *a = *m; *m = x; }
+            if (C.Less(*l, *a)) { x = *a; *a = *l; *l = x; }
+            if (C.Less(*l, *m)) { x = *m; *m = *l; *l = x; }
+            T pivot = *m;
+            long i = 0, j = n - 1;
+            for (;;) {
+                do i++; while (C.Less(a[i], pivot));
+                do j--; while (C.Less(pivot, a[j]));
+                if (i >= j) break;
+                x = a[i]; a[i] = a[j]; a[j] = x;
+            }
+            long left = j + 1;  // a[0..j] <= pivot <= a[j+1..n-1]
+            if (left < n - left) { QuickSort<T, C>(a, left); a += left; n -= left; }
+            else { QuickSort<T, C>(a + left, n - left); n = left; }
+        }
+        for (long i = 1; i < n; i++) {
+            T x = a[i];
+            long j = i;
+            for (; j > 0 && C.Less(x, a[j - 1]); j--) a[j] = a[j - 1];
+            a[j] = x;
+        }
+    }
+
+    static class TS {
+        const long RANKS = 10000;  // rangs par ligne du résultat
+        static Col price, date, okey;
+        static readonly Counter ctr = new();
+        static long pmax, total, nblocks;
+        static int shift;       // partition : écart au prix maximal >> shift
+        static ulong* @base;    // rang de départ de chaque partition
+        static long** sum, lkey, lokey;  // par fil et par bloc de rangs : somme, dernière ligne
+
+        public static void Open() {
+            price = Olap.Open("orders", "o_totalprice"); date = Olap.Open("orders", "o_orderdate");
+            okey = Olap.Open("orders", "o_orderkey");
+            long pmin = long.MaxValue;
+            pmax = long.MinValue;
+            for (ulong b = 0; b < price.nblocks; b++) {  // bornes du prix : cartes de zones
+                pmin = Math.Min(pmin, price.dir[b].min);
+                pmax = Math.Max(pmax, price.dir[b].max);
+            }
+            total = (long)price.nrows;
+            nblocks = (total + RANKS - 1) / RANKS;
+            for (shift = 0; (pmax - pmin) >> shift >= NPART; shift++) { }
+            @base = (ulong*)HugeAlloc((nuint)(NPART * sizeof(ulong)));
+            sum = (long**)HugeAlloc((nuint)(3 * MAXT * sizeof(long*)));
+            lkey = sum + MAXT; lokey = sum + 2 * MAXT;
+        }
+        static void ScatterTask(int tid) {  // tuples répartis par plages de prix
+            Scratch* s = scratch[tid];
+            Parts* p = parts + tid;
+            p->Init(arena + tid, (uint)sizeof(TSTuple));
+            for (long b; (b = ctr.Take()) >= 0;)
+                for (int st = 0, count = (int)price.dir[b].count; st < count; st += VEC) {
+                    int n = Math.Min(count - st, VEC);
+                    Unpack(price, b, st, n, s->a);
+                    Unpack(date, b, st, n, s->b);
+                    Unpack(okey, b, st, n, s->c);
+                    for (int i = 0; i < n; i++) s->x[i] = pmax - s->a[i];
+                    for (int i = 0; i < n; i++) {
+                        TSTuple* t = (TSTuple*)p->Push((uint)(s->x[i] >> shift));
+                        t->key = s->x[i] << 16 | (long)s->b[i]; t->okey = s->c[i];
+                    }
+                }
+            p->Close();
+        }
+        static void SortTask(int tid) {  // une partition : recopiée, triée, puis parcourue avec le rang de chaque ligne
+            Arena* a = arena + tid;
+            long* sm = sum[tid] = a->Array<long>((ulong)nblocks);
+            long* lk = lkey[tid] = a->Array<long>((ulong)nblocks);
+            long* lo = lokey[tid] = a->Array<long>((ulong)nblocks);
+            for (long b = 0; b < nblocks; b++) { sm[b] = 0; lo[b] = -1; }
+            for (long k; (k = ctr.Take()) >= 0;) {
+                ulong n = PartsCount(parts, NT, k);
+                if (n == 0) continue;
+                TSTuple* tu = a->Array<TSTuple>(n);
+                ulong i = 0;
+                for (int th = 0; th < NT; th++)
+                    for (PChunk* c = parts[th].head[k]; c != null; c = c->next)
+                        for (TSTuple* t = (TSTuple*)(c + 1), end = (TSTuple*)((byte*)(c + 1) + c->used); t < end; t++) tu[i++] = *t;
+                QuickSort<TSTuple, TSLess>(tu, (long)n);
+                long r = (long)@base[k];  // rang de la ligne qui précède la partition
+                for (i = 0; i < n; i++) {
+                    r++;
+                    long b = (r - 1) / RANKS;
+                    sm[b] += r * (tu[i].okey % 1000);
+                    if (r % RANKS == 0 || r == total) { lk[b] = tu[i].key; lo[b] = tu[i].okey; }
+                }
+            }
+        }
+        public static void Run() {
+            ctr.Set(price.nblocks);
+            pool.Run(ScatterTask);
+            ulong rank = 0;
+            for (long k = 0; k < NPART; k++) { @base[k] = rank; rank += PartsCount(parts, NT, k); }
+            ctr.Set(NPART);
+            pool.Run(SortTask);
+            for (long b = 0; b < nblocks; b++) {
+                long s = 0, key = 0, ok = -1;
+                for (int t = 0; t < NT; t++) {
+                    s += sum[t][b];
+                    if (lokey[t][b] >= 0) { key = lkey[t][b]; ok = lokey[t][b]; }
+                }
+                Emit(Math.Min((b + 1) * RANKS, total)); Emit("|"u8); Emit(ok); Emit("|"u8); Emit(pmax - (key >> 16)); Emit("|"u8);
+                Emit(key & 0xFFFF); Emit("|"u8); Emit(s); Emit("\n"u8);
+            }
+        }
+    }
+
     // ================================================================================================ C4
     static class C4 {
         static Col uid;
@@ -1211,6 +1335,7 @@ static unsafe partial class Olap {
             case "t6": T6.Open(); run = T6.Run; break;
             case "t9": T9.Open(); run = T9.Run; break;
             case "t18": T18.Open(); run = T18.Run; break;
+            case "ts": TS.Open(); run = TS.Run; break;
             case "c4": C4.Open(); run = C4.Run; break;
             case "c12": case "c16": case "c33": case "c36": CS.Open(int.Parse(q.AsSpan(1), CultureInfo.InvariantCulture)); run = CS.Run; break;
             case "c20": C20.Open(); run = C20.Run; break;

@@ -1077,6 +1077,121 @@ struct T18 {
   }
 };
 
+// ================================================================================================ TS (tri de orders)
+// Ordre : prix décroissant, date, clé de commande. 1. chaque ligne devient un tuple de 16 octets, clé de tri (écart
+// au prix maximal sur les bits hauts, date sur les 16 bits bas) et clé de commande, réparti par plages de prix : les
+// partitions sont ordonnées entre elles ; 2. rang de départ de chaque partition ; 3. par partition : tri par
+// comparaison, puis somme de contrôle et dernière ligne de chaque bloc de RANKS rangs ; 4. fusion.
+
+// Tri rapide d'une tranche, paramétré par le type et par la comparaison : pivot médian de trois, partition de Hoare,
+// insertion à 24 éléments ou moins ; la plus petite part est triée par appel, la plus grande par le tour suivant.
+template <class T, class Less> static void quick_sort(T *a, int64_t n, Less less) {
+  while (n > 24) {
+    T *m = a + n / 2, *l = a + n - 1;
+    if (less(*m, *a)) std::swap(*a, *m);
+    if (less(*l, *a)) std::swap(*a, *l);
+    if (less(*l, *m)) std::swap(*m, *l);
+    const T pivot = *m;
+    int64_t i = 0, j = n - 1;
+    for (;;) {
+      do i++; while (less(a[i], pivot));
+      do j--; while (less(pivot, a[j]));
+      if (i >= j) break;
+      std::swap(a[i], a[j]);
+    }
+    const int64_t left = j + 1;  // a[0..j] <= pivot <= a[j+1..n-1]
+    if (left < n - left) { quick_sort(a, left, less); a += left; n -= left; }
+    else { quick_sort(a + left, n - left, less); n = left; }
+  }
+  for (int64_t i = 1; i < n; i++) {
+    const T x = a[i];
+    int64_t j = i;
+    for (; j > 0 && less(x, a[j - 1]); j--) a[j] = a[j - 1];
+    a[j] = x;
+  }
+}
+
+struct TS {
+  static constexpr int64_t RANKS = 10000;  // rangs d'un bloc du résultat
+  struct Tuple { int64_t key, okey; };
+  Col price, date, okey;
+  Counter ctr;
+  int64_t pmax, total, nblocks;
+  int shift;                                      // partition : écart au prix maximal >> shift
+  uint64_t base[NPART];                           // rang de départ de chaque partition
+  int64_t *sum[MAXT], *lkey[MAXT], *lokey[MAXT];  // par fil et par bloc de rangs : somme, dernière ligne
+
+  void open() {
+    price = col_open("orders", "o_totalprice"); date = col_open("orders", "o_orderdate");
+    okey = col_open("orders", "o_orderkey");
+    int64_t pmin = INT64_MAX;
+    pmax = INT64_MIN;
+    for (uint64_t b = 0; b < price.nblocks; b++) {  // bornes du prix : cartes de zones
+      pmin = std::min(pmin, price.dir[b].min);
+      pmax = std::max(pmax, price.dir[b].max);
+    }
+    total = static_cast<int64_t>(price.nrows);
+    nblocks = (total + RANKS - 1) / RANKS;
+    for (shift = 0; (pmax - pmin) >> shift >= NPART; shift++) {}
+  }
+  void scatter_task(int tid) {
+    Scratch &s = *scratch[tid];
+    Parts &p = parts[tid];
+    p.init(arena[tid], sizeof(Tuple));
+    for (int64_t b; (b = ctr.take()) >= 0;)
+      each_vector(price.dir[b].count, [&](uint32_t st, uint32_t n) {
+        unpack(price, b, st, n, s.a);
+        unpack(date, b, st, n, s.b);
+        unpack(okey, b, st, n, s.c);
+        for (uint32_t i = 0; i < n; i++) s.x[i] = pmax - s.a[i];
+        for (uint32_t i = 0; i < n; i++) {
+          Tuple *t = p.push<Tuple>(static_cast<uint32_t>(s.x[i] >> shift));
+          t->key = s.x[i] << 16 | s.b[i]; t->okey = s.c[i];
+        }
+      });
+    p.close();
+  }
+  void sort_task(int tid) {
+    int64_t *sm = sum[tid] = arena[tid].array<int64_t>(static_cast<size_t>(nblocks));
+    int64_t *lk = lkey[tid] = arena[tid].array<int64_t>(static_cast<size_t>(nblocks));
+    int64_t *lo = lokey[tid] = arena[tid].array<int64_t>(static_cast<size_t>(nblocks));
+    for (int64_t b = 0; b < nblocks; b++) { sm[b] = 0; lo[b] = -1; }
+    for (int64_t k; (k = ctr.take()) >= 0;) {
+      const uint64_t n = parts_count(parts, NT, static_cast<uint32_t>(k));
+      if (!n) continue;
+      Tuple *tu = arena[tid].array<Tuple>(n);
+      uint64_t i = 0;
+      parts_each<Tuple>(parts, NT, static_cast<uint32_t>(k), [&](const Tuple *t, const Tuple *) { tu[i++] = *t; });
+      quick_sort(tu, static_cast<int64_t>(n), [](const Tuple &a, const Tuple &b) {
+        return a.key < b.key || (a.key == b.key && a.okey < b.okey);
+      });
+      int64_t r = static_cast<int64_t>(base[k]);  // rang de la ligne qui précède la partition
+      for (i = 0; i < n; i++) {
+        r++;
+        const int64_t b = (r - 1) / RANKS;
+        sm[b] += r * (tu[i].okey % 1000);
+        if (r % RANKS == 0 || r == total) { lk[b] = tu[i].key; lo[b] = tu[i].okey; }
+      }
+    }
+  }
+  void run() {
+    ctr.set(price.nblocks);
+    pool.run([this](int tid) { scatter_task(tid); });
+    uint64_t rank = 0;
+    for (uint32_t k = 0; k < NPART; k++) { base[k] = rank; rank += parts_count(parts, NT, k); }
+    ctr.set(NPART);
+    pool.run([this](int tid) { sort_task(tid); });
+    for (int64_t b = 0; b < nblocks; b++) {
+      int64_t s = 0, key = 0, ok = -1;
+      for (int t = 0; t < NT; t++) {
+        s += sum[t][b];
+        if (lokey[t][b] >= 0) { key = lkey[t][b]; ok = lokey[t][b]; }
+      }
+      emit(std::min((b + 1) * RANKS, total), "|", ok, "|", pmax - (key >> 16), "|", key & 0xFFFF, "|", s, "\n");
+    }
+  }
+};
+
 // ================================================================================================ C4
 struct C4 {
   Col uid;
@@ -1269,6 +1384,7 @@ static T1 t1;
 static T6 t6;
 static T9 t9;
 static T18 t18;
+static TS ts;
 static C4 c4;
 static CS cs;
 static C20 c20;
@@ -1287,6 +1403,7 @@ int main(int argc, char **argv) {
   else if (q == "t6") { t6.open(); runq = [] { t6.run(); }; }
   else if (q == "t9") { t9.open(); runq = [] { t9.run(); }; }
   else if (q == "t18") { t18.open(); runq = [] { t18.run(); }; }
+  else if (q == "ts") { ts.open(); runq = [] { ts.run(); }; }
   else if (q == "c4") { c4.open(); runq = [] { c4.run(); }; }
   else if (q == "c12" || q == "c16" || q == "c33" || q == "c36") { cs.open(std::atoi(argv[1] + 1)); runq = [] { cs.run(); }; }
   else if (q == "c20") { c20.open(); runq = [] { c20.run(); }; }
