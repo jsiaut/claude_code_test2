@@ -271,7 +271,8 @@ passe d'échappatoire. La mesure est grossière ; elle ne départage que des éc
 * **Deux niveaux.** Portable : la source n'emploie ni types vectoriels, ni intrinsèques, ni préchargement ; le
   compilateur vectorise ce qu'il sait vectoriser ; c'est le niveau de la note. Spécialisé : les mêmes plans, avec le
   SIMD explicite (jusqu'à AVX-512), le préchargement et les écritures non temporelles que le langage offre.
-* **Chaque exécution rend le résultat de référence**, à l'octet près : celui de DuckDB, recoupé par ClickHouse.
+* **Chaque exécution rend le résultat de référence** : celui de DuckDB, recoupé par ClickHouse. La campagne en
+  vérifie l'empreinte à chaque répétition.
 
 ## Comment c'est mesuré
 
