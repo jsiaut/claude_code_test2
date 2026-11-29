@@ -17,8 +17,8 @@ import os, re, subprocess, sys, zlib
 
 OLAP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP = re.compile(r"(CHECKLIST\.md|build\.sh|go\.mod|\.csproj)$")
-SPECIAL = re.compile(r"(olap_special\.h(pp)?|special\.(rs|go|d|nim|odin|c3)|Special\.(java|cs)|olap_s\.zig|engine-level_s\.adb)$")
-# Commentaires. Par défaut (C, C++, Rust, Go, Java, C#, Zig, D, Odin, C3) : « // » jusqu'à la fin de la ligne et
+SPECIAL = re.compile(r"(olap_special\.h(pp)?|special\.(rs|go|d|nim|odin|c3|swift|jl)|Special\.(java|cs)|olap_s\.zig|engine-level_s\.adb)$")
+# Commentaires. Par défaut (C, C++, Rust, Go, Java, C#, Zig, D, Odin, C3, Swift) : « // » jusqu'à la fin de la ligne et
 # « /* ... */ ».
 # Sinon, par langage : une liste d'expressions dont le texte reconnu est retiré ; quand l'expression a un groupe, il
 # est gardé (une chaîne littérale, que l'expression reconnaît pour ne pas y voir un commentaire).
@@ -31,6 +31,7 @@ COMMENTS = {
     # « { ... } » et « // » ; « {$...} » est une directive, donc du code
     "pascal": [re.compile(r"('[^'\n]*')|\{(?!\$)[^}]*\}|//.*", re.S)],
     "nim": [re.compile(r'("[^"\n]*")|#.*')],
+    "julia": [re.compile(r'("[^"\n]*")|#.*')],
 }
 ESCAPES = {
     "c": [],  # le langage entier est sans vérification : rien à compter
@@ -53,6 +54,10 @@ ESCAPES = {
     "odin": [("conversions de pointeurs", r"\(\[?\^\]?\w+\)\(|\brawptr\(|\buintptr\("),
              ("fonctions du système déclarées", r" ---")],
     "c3": [("conversions de pointeurs", r"\(\w+\*+\)"), ("fonctions du système déclarées", r"\bextern fn\b")],
+    "swift": [("pointeurs non vérifiés", r"\bUnsafe\w*Pointer\b"), ("mémoire réinterprétée", r"assumingMemoryBound|loadUnaligned"),
+              ("état partagé hors contrôle", r"nonisolated\(unsafe\)")],
+    "julia": [("pointeurs bruts", r"\bPtr\{|\bunsafe_(load|store!)"), ("fonctions natives", r"\bccall\("),
+              ("bornes non vérifiées", r"@inbounds")],
 }
 SIMD = {
     "c": r"_mm\d*_\w+", "cpp": r"_mm\d*_\w+", "rust": r"_mm\d*_\w+", "go": r"\barchsimd\.\w+",
