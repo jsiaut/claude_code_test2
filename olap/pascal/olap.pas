@@ -2,7 +2,7 @@
   seulement : le langage n'a ni types vectoriels ni intrinsèques (CHECKLIST.md).
 
   Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-    requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+    requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench) vk (SIFT1M)
     sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
                le FNV-1a 64 bits du résultat canonique, que --print écrit aussi. }
 {$mode objfpc}{$H+}{$POINTERMATH ON}{$INLINE ON}{$Q-}{$R-}{$S-}{$B-}
@@ -16,6 +16,13 @@ const
   VEC = 2048;                 { lignes d'un vecteur }
   CHUNK = 16384;              { octets utiles d'un morceau de tampon de partition }
   BLOCK = 65536;              { lignes d'un bloc : un morceau }
+  STEP = 2048;                { lignes entre deux jalons du format ; VEC en est un multiple }
+  ENC_FOR = 0;                { encodages : autour du minimum, }
+  ENC_DICT = 1;               { dictionnaire, }
+  ENC_RLE = 2;                { plages ; 3 : deltas }
+  VK_DIM = 128;               { VK : composantes d'un vecteur }
+  VK_K = 10;                  { VK : voisins gardés }
+  VK_TILE = 64;               { VK : vecteurs d'une tranche }
   NPART = 1 shl PBITS;        { partitions des grandes tables }
   MAXT = 64;                  { fils au plus }
   ARENA_BLOCK = 32 shl 20;    { octets d'un bloc d'arène }
@@ -29,6 +36,7 @@ type
   PU32 = ^UInt32;
   P64 = ^Int64;
   PU64 = ^QWord;
+  PF32 = ^Single;
 
 procedure Die(const msg: AnsiString);
 begin
@@ -193,10 +201,10 @@ end;
 
 { ------------------------------------------------------------------------------------------------ colonnes }
 type
-  TEntry = record  { une entrée du répertoire des blocs : 40 octets }
+  TEntry = record  { une entrée du répertoire des blocs : 48 octets }
     min, max: Int64;
     data_off, aux_off: QWord;
-    width, count: UInt32;
+    width, count, enc, par: UInt32;
   end;
   PEntry = ^TEntry;
   TCol = record
@@ -239,7 +247,7 @@ begin
   end;
   Close(f);
   FillChar((Result.base + Result.size)^, 64, 0);
-  if PU32(Result.base)^ <> $3143534D then  { « MSC1 » }
+  if PU32(Result.base)^ <> $3243534D then  { « MSC2 » }
     Die('format');
   Result.kind := PU32(Result.base + 4)^;
   Result.vtype := PU32(Result.base + 8)^;
@@ -272,35 +280,27 @@ end;
 { Une routine par largeur, engendrée par gen_unpack.pas : un groupe de 64 valeurs occupe « largeur » mots. }
 {$I unpack_gen.inc}
 
-{ Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64. }
-procedure Unpack(const c: TCol; b: Int64; start, n: UInt32; outp: P32);
+{ Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute base ; écrit des groupes entiers de 64. }
+procedure UnpackBits(inp: PU64; w, n, base: UInt32; outp: P32);
 var
-  e: PEntry;
   i: UInt32;
 begin
-  e := @c.dir[b];
-  if e^.width = 0 then
+  if w = 0 then
   begin
     for i := 0 to n - 1 do
-      outp[i] := Int32(e^.min);
+      outp[i] := Int32(base);
     Exit;
   end;
-  UNPACK_FN[e^.width](BlockWords(c, b) + QWord(start div 64) * e^.width, outp, n, UInt32(e^.min));
+  UNPACK_FN[w](inp, outp, n, base);
 end;
 
-{ Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : outp[i] est celle de pos[i]. }
-procedure UnpackSel(const c: TCol; b: Int64; pos: P32; n: UInt32; outp: P32);
+{ Les mêmes valeurs aux positions pos (rangs à partir du mot inp), dans l'ordre : outp[i] est celle de pos[i]. }
+procedure SelBits(inp: PU64; w, base: UInt32; pos: P32; n: UInt32; outp: P32);
 var
-  e: PEntry;
-  inp: PU64;
-  w, base, sh: UInt32;
+  sh: UInt32;
   i: Int32;
   mask, bit, idx, v: QWord;
 begin
-  e := @c.dir[b];
-  inp := BlockWords(c, b);
-  w := e^.width;
-  base := UInt32(e^.min);
   if w = 0 then
   begin
     for i := 0 to Int32(n) - 1 do
@@ -315,6 +315,137 @@ begin
     sh := bit and 63;
     v := (inp[idx] shr sh) or ((inp[idx + 1] shl 1) shl (63 - sh));
     outp[i] := Int32(UInt32(v and mask) + base);
+  end;
+end;
+
+{ Dictionnaire : chaque code devient sa valeur. }
+procedure DictMap(dict: P32; outp: P32; n: UInt32);
+var
+  i: Int32;
+begin
+  for i := 0 to Int32(n) - 1 do
+    outp[i] := dict[UInt32(outp[i])];
+end;
+
+{ Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon. }
+procedure FillRuns(marks: PU32; val: P32; fin: PU32; start, n: UInt32; outp: P32);
+var
+  r, row, e, last: UInt32;
+  v: Int32;
+begin
+  last := start + n;
+  r := marks[start div STEP];
+  row := start;
+  while row < last do
+  begin
+    e := fin[r];
+    if e > last then
+      e := last;
+    v := val[r];
+    while row < e do
+    begin
+      outp[row - start] := v;
+      Inc(row);
+    end;
+    Inc(r);
+  end;
+end;
+
+{ Deltas : outp porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du jalon. }
+procedure PrefixSum(outp: P32; n: UInt32; first: Int32);
+var
+  i: Int32;
+  v: UInt32;
+begin
+  v := UInt32(first);
+  outp[0] := first;
+  for i := 1 to Int32(n) - 1 do
+  begin
+    v := v + UInt32(outp[i]);
+    outp[i] := Int32(v);
+  end;
+end;
+
+{ Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de STEP si le bloc est en plages ou en
+  deltas). Hors plages, écrit des groupes entiers de 64. }
+procedure Unpack(const c: TCol; b: Int64; start, n: UInt32; outp: P32);
+var
+  e: PEntry;
+  inp: PU64;
+  w, o, m, dmin: UInt32;
+  marks: PU32;
+  first: P32;
+begin
+  e := @c.dir[b];
+  inp := BlockWords(c, b);
+  w := e^.width;
+  case e^.enc of
+    ENC_FOR:
+      UnpackBits(inp + QWord(start div 64) * w, w, n, UInt32(e^.min), outp);
+    ENC_DICT:  { le dictionnaire, complété à un mot, puis les codes }
+      begin
+        UnpackBits(inp + (e^.par + 1) div 2 + QWord(start div 64) * w, w, n, 0, outp);
+        DictMap(P32(inp), outp, n);
+      end;
+    ENC_RLE:  { jalons, valeurs, fins }
+      begin
+        marks := PU32(inp);
+        FillRuns(marks, P32(marks + BLOCK div STEP), marks + BLOCK div STEP + e^.par, start, n, outp);
+      end;
+  else  { deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts }
+    begin
+      first := P32(inp);
+      dmin := UInt32(first[BLOCK div STEP]);
+      inp := inp + (BLOCK div STEP + 2) div 2;
+      o := 0;
+      while o < n do  { vecteur par vecteur : chacun repart de son jalon }
+      begin
+        m := n - o;
+        if m > STEP then
+          m := STEP;
+        UnpackBits(inp + QWord((start + o) div 64) * w, w, m, dmin, outp + o);
+        PrefixSum(outp + o, m, first[(start + o) div STEP]);
+        o := o + STEP;
+      end;
+    end;
+  end;
+end;
+
+{ Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : outp[i] est celle de pos[i].
+  Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp. }
+procedure UnpackSel(const c: TCol; b: Int64; pos: P32; n: UInt32; outp, tmp: P32);
+var
+  e: PEntry;
+  inp: PU64;
+  i: Int32;
+  p, v, cur, m: UInt32;
+begin
+  e := @c.dir[b];
+  inp := BlockWords(c, b);
+  if e^.enc = ENC_FOR then
+    SelBits(inp, e^.width, UInt32(e^.min), pos, n, outp)
+  else if e^.enc = ENC_DICT then
+  begin
+    SelBits(inp + (e^.par + 1) div 2, e^.width, 0, pos, n, outp);
+    DictMap(P32(inp), outp, n);
+  end
+  else
+  begin
+    cur := High(UInt32);
+    for i := 0 to Int32(n) - 1 do
+    begin
+      p := UInt32(pos[i]);
+      v := p div STEP;
+      if v <> cur then
+      begin
+        cur := v;
+        m := e^.count - v * STEP;
+        if m > STEP then
+          m := STEP;
+        Unpack(c, b, v * STEP, m, tmp);
+      end;
+      outp[i] := tmp[p mod STEP];
+    end;
   end;
 end;
 
@@ -749,6 +880,7 @@ end;
 type
   TScratch = record
     a, b, c, d, e, f, g, sel, sel2, sel3, pos: array[0..VEC - 1] of Int32;
+    tmp: array[0..STEP - 1] of Int32;
     x, y: array[0..VEC - 1] of Int64;
     h: array[0..VEC - 1] of QWord;
     len, rows: array[0..BLOCK - 1] of Int32;
@@ -1159,15 +1291,15 @@ begin
       st := st + VEC;
       if k = 0 then
         Continue;
-      UnpackSel(t6_disc, b, @s^.pos[0], k, @s^.b[0]);
+      UnpackSel(t6_disc, b, @s^.pos[0], k, @s^.b[0], @s^.tmp[0]);
       k2 := KeepBetween(@s^.b[0], @s^.pos[0], @s^.b[0], k, 5, 7, @s^.sel[0], @s^.c[0]);
       if k2 = 0 then
         Continue;
-      UnpackSel(t6_qty, b, @s^.sel[0], k2, @s^.d[0]);
+      UnpackSel(t6_qty, b, @s^.sel[0], k2, @s^.d[0], @s^.tmp[0]);
       k3 := KeepBetween(@s^.d[0], @s^.sel[0], @s^.c[0], k2, Low(Int32), 2399, @s^.sel2[0], @s^.e[0]);
       if k3 = 0 then
         Continue;
-      UnpackSel(t6_ext, b, @s^.sel2[0], k3, @s^.f[0]);
+      UnpackSel(t6_ext, b, @s^.sel2[0], k3, @s^.f[0], @s^.tmp[0]);
       for i := 0 to PtrInt(k3) - 1 do
         sum := sum + Int64(s^.f[i]) * s^.e[i];
     end;
@@ -1251,7 +1383,7 @@ begin
       n := k - i;
       if n > VEC then
         n := VEC;
-      UnpackSel(t9_p_partkey, b, @s^.rows[i], n, @s^.a[0]);
+      UnpackSel(t9_p_partkey, b, @s^.rows[i], n, @s^.a[0], @s^.tmp[0]);
       for j := 0 to PtrInt(n) - 1 do
         ListPush(l1[tid], s^.a[j]);
       i := i + VEC;
@@ -1306,8 +1438,8 @@ begin
       st := st + VEC;
       if k = 0 then
         Continue;
-      UnpackSel(t9_ps_suppkey, b, @s^.pos[0], k, @s^.c[0]);
-      UnpackSel(t9_ps_cost, b, @s^.pos[0], k, @s^.d[0]);
+      UnpackSel(t9_ps_suppkey, b, @s^.pos[0], k, @s^.c[0], @s^.tmp[0]);
+      UnpackSel(t9_ps_cost, b, @s^.pos[0], k, @s^.d[0], @s^.tmp[0]);
       for i := 0 to PtrInt(k) - 1 do
       begin
         ListPush(l1[tid], (Int64(s^.b[i]) shl 32) or s^.c[i]);
@@ -1344,11 +1476,11 @@ begin
       st := st + VEC;
       if k = 0 then
         Continue;
-      UnpackSel(t9_l_suppkey, b, @s^.pos[0], k, @s^.c[0]);
-      UnpackSel(t9_l_orderkey, b, @s^.pos[0], k, @s^.d[0]);
-      UnpackSel(t9_l_qty, b, @s^.pos[0], k, @s^.e[0]);
-      UnpackSel(t9_l_ext, b, @s^.pos[0], k, @s^.f[0]);
-      UnpackSel(t9_l_disc, b, @s^.pos[0], k, @s^.g[0]);
+      UnpackSel(t9_l_suppkey, b, @s^.pos[0], k, @s^.c[0], @s^.tmp[0]);
+      UnpackSel(t9_l_orderkey, b, @s^.pos[0], k, @s^.d[0], @s^.tmp[0]);
+      UnpackSel(t9_l_qty, b, @s^.pos[0], k, @s^.e[0], @s^.tmp[0]);
+      UnpackSel(t9_l_ext, b, @s^.pos[0], k, @s^.f[0], @s^.tmp[0]);
+      UnpackSel(t9_l_disc, b, @s^.pos[0], k, @s^.g[0], @s^.tmp[0]);
       for i := 0 to PtrInt(k) - 1 do
       begin
         cost := MapFind(t9_ps, (Int64(s^.b[i]) shl 32) or s^.c[i])^.val;
@@ -1754,9 +1886,9 @@ begin
       st := st + VEC;
       if k = 0 then
         Continue;
-      UnpackSel(t18_o_custkey, b, @s^.pos[0], k, @s^.c[0]);
-      UnpackSel(t18_o_orderdate, b, @s^.pos[0], k, @s^.d[0]);
-      UnpackSel(t18_o_totalprice, b, @s^.pos[0], k, @s^.e[0]);
+      UnpackSel(t18_o_custkey, b, @s^.pos[0], k, @s^.c[0], @s^.tmp[0]);
+      UnpackSel(t18_o_orderdate, b, @s^.pos[0], k, @s^.d[0], @s^.tmp[0]);
+      UnpackSel(t18_o_totalprice, b, @s^.pos[0], k, @s^.e[0], @s^.tmp[0]);
       for i := 0 to PtrInt(k) - 1 do
       begin
         ListPush(l1[tid], s^.b[i]);
@@ -1841,7 +1973,7 @@ begin
       st := st + VEC;
       if k = 0 then
         Continue;
-      UnpackSel(t18_l_qty, b, @s^.pos[0], k, @s^.c[0]);
+      UnpackSel(t18_l_qty, b, @s^.pos[0], k, @s^.c[0], @s^.tmp[0]);
       for i := 0 to PtrInt(k) - 1 do
       begin
         c := MapUpsert(m^, s^.b[i], fresh);
@@ -2408,9 +2540,9 @@ begin
         k := SelBetween(@s^.b[0], n, 62, 62, st, @s^.pos[0]);
         if k > 0 then
         begin
-          UnpackSel(cs_date, b, @s^.pos[0], k, @s^.c[0]);
-          UnpackSel(cs_dch, b, @s^.pos[0], k, @s^.d[0]);
-          UnpackSel(cs_refresh, b, @s^.pos[0], k, @s^.e[0]);
+          UnpackSel(cs_date, b, @s^.pos[0], k, @s^.c[0], @s^.tmp[0]);
+          UnpackSel(cs_dch, b, @s^.pos[0], k, @s^.d[0], @s^.tmp[0]);
+          UnpackSel(cs_refresh, b, @s^.pos[0], k, @s^.e[0], @s^.tmp[0]);
           k2 := 0;
           for i := 0 to PtrInt(k) - 1 do
           begin
@@ -2593,6 +2725,170 @@ begin
   OutStr(IntToStr(count) + #10);
 end;
 
+{ ================================================================================================ VK }
+{ Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
+  de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
+  requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
+  Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant). }
+type
+  TNear = record
+    d: Single;
+    id: Int32;
+  end;
+  PNear = ^TNear;
+
+var
+  vk_base, vk_query: TCol;
+  vk_bv, vk_qv, vk_qn: PF32;
+  vk_nq: Int32;
+  vk_best: PNear;
+
+{ Produit scalaire de deux vecteurs de VK, en simple précision. Huit voies : la composante k va à l'accumulateur
+  k mod 8. Le compilateur ne vectorise pas et ne fusionne pas la multiplication et l'addition : huit accumulateurs
+  scalaires. }
+function Dot(a, b: PF32): Single;
+var
+  s0, s1, s2, s3, s4, s5, s6, s7: Single;
+  k: Int32;
+begin
+  s0 := 0; s1 := 0; s2 := 0; s3 := 0; s4 := 0; s5 := 0; s6 := 0; s7 := 0;
+  k := 0;
+  while k < VK_DIM do
+  begin
+    s0 := s0 + a[k] * b[k];
+    s1 := s1 + a[k + 1] * b[k + 1];
+    s2 := s2 + a[k + 2] * b[k + 2];
+    s3 := s3 + a[k + 3] * b[k + 3];
+    s4 := s4 + a[k + 4] * b[k + 4];
+    s5 := s5 + a[k + 5] * b[k + 5];
+    s6 := s6 + a[k + 6] * b[k + 6];
+    s7 := s7 + a[k + 7] * b[k + 7];
+    k := k + 8;
+  end;
+  { réduction par moitiés : les voies j et j + 4, puis j et j + 2, puis 0 et 1 }
+  Result := ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7));
+end;
+
+function NearBefore(d: Single; id: Int32; const x: TNear): Boolean; inline;
+begin
+  Result := (d < x.d) or ((d = x.d) and (id < x.id));
+end;
+
+procedure NearInsert(b: PNear; d: Single; id: Int32);
+var
+  j: Int32;
+begin
+  j := VK_K - 1;
+  while (j > 0) and NearBefore(d, id, b[j - 1]) do
+  begin
+    b[j] := b[j - 1];
+    Dec(j);
+  end;
+  b[j].d := d;
+  b[j].id := id;
+end;
+
+procedure NearClear(b: PNear; n: Int32);
+var
+  i: Int32;
+begin
+  for i := 0 to n - 1 do
+  begin
+    b[i].d := 3.4e38;  { plus grand que toute distance }
+    b[i].id := High(Int32);
+  end;
+end;
+
+procedure VkTask(tid: Int32);
+var
+  mine, bq: PNear;
+  norm, v, x: PF32;
+  m, row: Int64;
+  n, t, te, q, i, id: Int32;
+  xn, d: Single;
+begin
+  mine := vk_best + Int64(tid) * vk_nq * VK_K;
+  NearClear(mine, vk_nq * VK_K);
+  norm := ArenaAlloc(arena[tid], VEC * SizeOf(Single));
+  while true do
+  begin
+    m := Take;
+    if m < 0 then
+      Break;
+    row := m * VEC;
+    if Int64(vk_base.nrows) - row < VEC then
+      n := Int64(vk_base.nrows) - row
+    else
+      n := VEC;
+    v := vk_bv + row * VK_DIM;
+    for i := 0 to n - 1 do
+      norm[i] := Dot(v + i * VK_DIM, v + i * VK_DIM);
+    t := 0;
+    while t < n do  { tranche de vecteurs qui tient dans le cache de premier niveau }
+    begin
+      te := t + VK_TILE;
+      if te > n then
+        te := n;
+      for q := 0 to vk_nq - 1 do
+      begin
+        x := vk_qv + q * VK_DIM;
+        xn := vk_qn[q];
+        bq := mine + q * VK_K;
+        for i := t to te - 1 do
+        begin
+          d := xn + norm[i] - 2.0 * Dot(x, v + i * VK_DIM);
+          id := row + i;
+          if NearBefore(d, id, bq[VK_K - 1]) then
+            NearInsert(bq, d, id);
+        end;
+      end;
+      t := t + VK_TILE;
+    end;
+  end;
+end;
+
+procedure VkOpen;
+begin
+  vk_base := ColOpen('base', 'vec');
+  vk_query := ColOpen('query', 'vec');
+  if (vk_base.kind <> 3) or (vk_query.kind <> 3) or (vk_base.aux_count <> VK_DIM) or (vk_query.aux_count <> VK_DIM) then
+    Die('vecteurs');
+  vk_bv := PF32(vk_base.data);
+  vk_qv := PF32(vk_query.data);
+  vk_nq := vk_query.nrows;
+  vk_qn := HugeAlloc(vk_nq * SizeOf(Single));
+  vk_best := HugeAlloc(Int64(NT) * vk_nq * VK_K * SizeOf(TNear));
+end;
+
+procedure VkRun;
+var
+  top: array[0..VK_K - 1] of TNear;
+  b: PNear;
+  q, t, j: Int32;
+begin
+  for q := 0 to vk_nq - 1 do
+    vk_qn[q] := Dot(vk_qv + q * VK_DIM, vk_qv + q * VK_DIM);
+  CounterSet((vk_base.nrows + VEC - 1) div VEC);
+  Run(@VkTask);
+  for q := 0 to vk_nq - 1 do  { fusion des dix meilleurs de chaque fil }
+  begin
+    NearClear(@top[0], VK_K);
+    for t := 0 to NT - 1 do
+    begin
+      b := vk_best + (Int64(t) * vk_nq + q) * VK_K;
+      for j := 0 to VK_K - 1 do
+        if NearBefore(b[j].d, b[j].id, top[VK_K - 1]) then
+          NearInsert(@top[0], b[j].d, b[j].id);
+    end;
+    for j := 0 to VK_K - 1 do
+    begin
+      if top[j].id = High(Int32) then
+        Break;
+      OutStr(IntToStr(q) + '|' + IntToStr(j + 1) + '|' + IntToStr(top[j].id) + '|' + IntToStr(Trunc(top[j].d)) + #10);
+    end;
+  end;
+end;
+
 { ================================================================================================ principal }
 procedure NothingTask(tid: Int32);
 begin
@@ -2639,6 +2935,7 @@ begin
   else if q = 'c33' then begin CsOpen(33); runq := @CsRun; end
   else if q = 'c36' then begin CsOpen(36); runq := @CsRun; end
   else if q = 'c20' then begin C20Open; runq := @C20Run; end
+  else if q = 'vk' then begin VkOpen; runq := @VkRun; end
   else Die('requête inconnue');
   PoolStart;
   Run(@NothingTask);
