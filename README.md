@@ -12,11 +12,12 @@ l'étude d'avant (v1 à v6.1 : sept noyaux, un code naturel, une grille jugée) 
 Chapel, C3, Fortran, Swift, Mojo, Rust, Nim, Ada, Zig et Julia donnent à peu près le même moteur, et la mesure ne
 sépare que les extrémités de ce groupe. Les six autres sont derrière pour une raison que la mesure nomme : leur
 compilateur ne vectorise pas les boucles, et le calcul d'expressions leur coûte de 1,8 à 2,5 fois le temps de C. Le
-ramasse-miettes, lui, n'entre pas en jeu : toute la mémoire des données est hors du tas. Dix-sept langages ont aussi
-un niveau spécialisé, en SIMD explicite, écrit avec leurs seuls moyens : onze s'y tiennent à 5 %.
+ramasse-miettes, lui, n'entre pas en jeu : toute la mémoire des données est hors du tas. Dix-huit langages ont aussi
+un niveau spécialisé, en SIMD explicite, écrit avec leurs seuls moyens : onze s'y tiennent à 5 % dans la campagne, et
+Chapel, mesuré à part, y est à hauteur de C.
 
 **Depuis la première publication** (29 novembre, dix requêtes : [`docs/V7.md`](docs/V7.md), 21). Une onzième
-requête, le tri ; le niveau spécialisé écrit dans dix langages de plus ; et deux corrections que ces travaux ont
+requête, le tri ; le niveau spécialisé écrit dans onze langages de plus ; et deux corrections que ces travaux ont
 fait trouver. Java lisait sa mémoire hors tas par l'API qui remplace `sun.misc.Unsafe` : avec `Unsafe`, il a quitté
 le dernier rang pour l'étage de Pascal. Le décodage aux positions retenues n'était vectorisé qu'en C et dans les
 langages qui partagent sa règle des types : D, Zig, Odin et Nim le disent maintenant autrement, et l'écart de T6 s'est
@@ -59,7 +60,8 @@ dure plus le même temps avec les mêmes binaires : voir « Ce qui est sûr, et 
 * **Étage** : deux étages ne sont séparés que si chaque langage du premier devance chaque langage du second dans
   95 % des variantes au moins. Seul l'ordre des étages est établi.
 * **Spécialisé** : mêmes plans, avec le SIMD explicite (AVX-512 ; AVX2 pour OxCaml), le préchargement et les
-  écritures non temporelles ; écrit pour dix-sept langages, chacun avec ce qu'il sait écrire.
+  écritures non temporelles ; écrit pour dix-huit langages, chacun avec ce qu'il sait écrire. Celui de Chapel, écrit
+  après la campagne, est mesuré à part : il n'est pas dans ce tableau.
 * *En italique* : les deux moteurs de référence, hors classement.
 
 ### Ce qui est sûr, et ce qui ne l'est pas
@@ -156,7 +158,7 @@ rapportés à C, quatre fils ; le détail est dans la liste de contrôle de chaq
 | C3 | ni compression des voies retenues, ni écriture non temporelle | sélection tassée par une table ; répartition du niveau portable | spécialisé : 1,07 fois le temps de C |
 | OxCaml | vecteurs de 256 bits au plus, sans masque ni compression ; aucune bibliothèque livrée ne nomme leurs instructions | niveau spécialisé en AVX2, primitives du compilateur déclarées une à une ; agrégation de T1 scalaire | spécialisé : 1,43 fois le temps de C ; T1 : 1,92 |
 | Haskell | des vecteurs sans comparaison, masque, décalage ni permutation | niveau spécialisé réduit à la recherche de sous-chaîne et au préchargement | spécialisé : 1,03 fois le portable, contre 1,3 environ pour un niveau complet |
-| Fortran, Pascal, Chapel | ni types vectoriels ni intrinsèques | pas de niveau spécialisé | ce niveau rend 1,26 fois le portable à C |
+| Fortran, Pascal | ni types vectoriels ni intrinsèques ; essai fait : gfortran n'atteint pas les primitives de GCC, et l'assembleur en ligne de FPC 3.2.2 ignore AVX-512 | pas de niveau spécialisé | ce niveau rend 1,26 fois le portable à C |
 | Fortran | ni entiers non signés, ni fils dans le langage | arithmétique signée qui déborde (`-fwrapv`) ; OpenMP | aucun |
 | Mojo | ni fils publics, ni variables globales, ni pointeur nul | module privé de l'exécutif ; état passé aux tâches ; adresses entières | aucun |
 
@@ -195,11 +197,17 @@ Ce que l'architecture met hors de cause : le ramasse-miettes de Julia, Haskell, 
   OxCaml à 1,43, Haskell à 1,46.
 * **Il rend 1,26 à 1,38 fois le portable** à quatorze langages : C, Odin, D, C++, Mojo, Nim, Rust, C#, Java, Swift,
   Ada, OxCaml, Zig et Julia. Il rend 1,22 à C3 et 1,18 à Go, à qui manquent des primitives ; 1,03 à Haskell.
-* **Il est écrit pour dix-sept langages, avec les moyens de chacun** : intrinsèques (C, C++, Rust, C#, Nim), types
-  vectoriels du langage ou de sa bibliothèque (Zig, Odin, C3, Go, Java, Mojo, Swift), primitives et fonctions
-  intégrées du compilateur (Ada, OxCaml, Haskell), représentation intermédiaire de LLVM écrite en ligne (D,
-  Julia). Jamais un noyau écrit dans un autre langage. Fortran, Pascal et Chapel n'ont ni types vectoriels ni
-  intrinsèques : ils n'ont pas ce niveau.
+* **Il est écrit pour dix-huit langages, avec les moyens de chacun** : intrinsèques (C, C++, Rust, C#, Nim, et
+  Chapel, qui déclare celles de clang), types vectoriels du langage ou de sa bibliothèque (Zig, Odin, C3, Go, Java,
+  Mojo, Swift), primitives et fonctions intégrées du compilateur (Ada, OxCaml, Haskell), représentation
+  intermédiaire de LLVM écrite en ligne (D, Julia). Jamais un noyau écrit dans un autre langage. Fortran et Pascal
+  n'ont pas ce niveau, et l'essai a montré qu'ils ne peuvent pas l'écrire : gfortran n'atteint pas les primitives
+  de GCC, et Pascal n'a que l'assembleur en ligne, qui ignore AVX-512 dans FPC 3.2.2.
+* **Chapel, mesuré à part.** Son niveau a été écrit après la campagne : la raison d'abord donnée pour s'en passer,
+  « ni types vectoriels ni intrinsèques », n'a pas résisté à l'essai. Mesuré le 30 novembre au soir à côté de C,
+  sur un autre démarrage de la machine ([`docs/V7.md`](docs/V7.md), 28), il est à 0,98 fois le temps du niveau
+  spécialisé de C à quatre fils et à 1,00 à un fil, de 0,91 (T1) à 1,05 (C12) selon la requête, et rend 1,33 fois
+  son niveau portable. Ces rapports ne sont pas dans les tableaux, qui restent ceux de la campagne.
 * **Les cinq niveaux écrits en dernier.** Julia, Swift et Ada écrivent tout, et sont à 2 % de C. OxCaml s'arrête à
   AVX2 et n'a pas l'agrégation de T1. Haskell n'a que l'arithmétique sur ses vecteurs : il y écrit la recherche de
   sous-chaîne, en obtenant la comparaison par un quotient, et le préchargement. Leurs niveaux portables n'ont pas
@@ -261,7 +269,7 @@ tampons hors du tas, pas au langage. Le langage se voit dans la mémoire de dép
 | zig | 1905 | 2 | 0 | 14323 | conversions de pointeurs : 42 ; appels du système : 9 ; assembleur : 3 | 35 |
 
 Lignes non vides hors commentaires ; octets du même texte compressé par zlib ; occurrences des constructions qui
-sortent de ce que le langage vérifie ou gère (`olap/tools/count.py`). Les vingt textes pèsent de 11,5 à 18 Ko
+sortent de ce que le langage vérifie ou gère (`olap/tools/count.py`). Les vingt textes pèsent de 13 à 18 Ko
 compressés : écrire ce moteur demande à peu près le même volume de code dans chaque langage, et aucun portage ne se
 passe d'échappatoire. Le niveau spécialisé de Mojo est dans le même fichier que son niveau portable, celui de Zig
 presque entièrement : la troisième colonne ne les compte pas. La mesure est grossière ; elle ne départage que des
@@ -318,7 +326,7 @@ presque entièrement : la troisième colonne ne les compte pas. La mesure est gr
 * **Deux niveaux.** Portable : la source n'emploie ni types vectoriels, ni intrinsèques, ni préchargement ; le
   compilateur vectorise ce qu'il sait vectoriser ; c'est le niveau de la note. Spécialisé : les mêmes plans, avec le
   SIMD explicite (jusqu'à AVX-512), le préchargement et les écritures non temporelles que le langage offre ; il est
-  écrit dans dix-sept langages, avec les seuls moyens de chacun.
+  écrit dans dix-huit langages, avec les seuls moyens de chacun.
 * **Chaque exécution rend le résultat de référence**, à l'octet près : celui de DuckDB, recoupé par ClickHouse.
 
 ## Comment c'est mesuré
@@ -355,9 +363,9 @@ presque entièrement : la troisième colonne ne les compte pas. La mesure est gr
   l'API qui le remplace, sa note était de 168 le 29 novembre ; elle est de 199 ici.
 * **Une machine partagée**, quatre cœurs, un seul constructeur, trois passes d'une traite, et un hôte qui change
   d'un démarrage à l'autre : voir « Ce qui est sûr ». Rien n'est dit du passage à des dizaines de cœurs ni de NUMA.
-* **Le niveau spécialisé n'est pas de la même étendue partout** : complet pour douze langages, partiel pour C3, Go,
-  Java, OxCaml et Haskell, absent pour Fortran, Pascal et Chapel. Il se compare donc mal d'un langage à l'autre, et
-  il n'entre pas dans la note.
+* **Le niveau spécialisé n'est pas de la même étendue partout** : complet pour treize langages (dont Chapel, mesuré
+  à part), partiel pour C3, Go, Java, OxCaml et Haskell, absent pour Fortran et Pascal, qui ne peuvent pas l'écrire
+  avec les compilateurs du banc. Il se compare donc mal d'un langage à l'autre, et il n'entre pas dans la note.
 * **Ce que les onze requêtes ne font pas travailler** : la virgule flottante (tout est en entiers exacts) ; la
   concurrence sous contention (la répartition l'évite, le seul atomique partagé est le compteur de morceaux) ;
   l'ordre au-delà d'un tri de clés numériques (ni fonction de fenêtre par partition, ni jointure par fusion, ni tri
@@ -413,6 +421,7 @@ Mesurer (étalonnage, puis trois passes ; la commande reprend une campagne inter
 | `olap/queries/`, `olap/expected/` | les onze requêtes en SQL ; leurs résultats de référence, aux deux échelles |
 | `olap/tools/` | données (`make_data.py`, `msc.py`), moteurs de référence (`engines.py`), validation (`check.py`), campagne (`campaign.py`), analyse (`analyze.py`), taille du code (`count.py`) |
 | `results/olap_e/` | la campagne publiée : mesures brutes, étalonnage, empreintes des binaires, rapport, analyse |
+| `results/chapel_s/` | mesure à part du niveau spécialisé de Chapel, avec C pour témoin ([`docs/V7.md`](docs/V7.md), 28) |
 | `results/olap_d/`, `results/olap_c/` | les campagnes d'avant : v7.1, douze niveaux spécialisés ([`docs/V7.md`](docs/V7.md), 24) ; v7, dix requêtes (21) |
 | `results/olap_a/`, `results/olap_b/` | mesures des étapes A (référence C et moteurs) et B (première vague) |
 | [`docs/V7.md`](docs/V7.md) | plan daté, puis procès-verbal de chaque étape |

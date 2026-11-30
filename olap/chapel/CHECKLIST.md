@@ -52,6 +52,9 @@
 
 **Niveau spécialisé** (30 novembre 2026, v7.3 ; [`docs/V7.md`](../../docs/V7.md), 27 et 28).
 
+Mesuré à part, à côté de C : 0,98 fois le temps de son niveau spécialisé à quatre fils, 1,00 à un fil, de 0,91 (T1) à
+1,05 (C12) selon la requête ; 1,33 fois le niveau portable de Chapel.
+
 | Point de la référence | Ici |
 |---|---|
 | 0. décodage, seize valeurs à la fois | comme la référence : chargement masqué, permutation d'octets, décalages variables ; les tables par largeur sont bâties à l'initialisation du module |

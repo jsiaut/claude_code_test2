@@ -1,0 +1,530 @@
+{
+"c/p/1/c12": {
+"base_rss_kb": 169920,
+"reps": 10,
+"seconds": 0.299528,
+"warmups": 1
+},
+"c/p/1/c16": {
+"base_rss_kb": 327620,
+"reps": 5,
+"seconds": 1.03423,
+"warmups": 1
+},
+"c/p/1/c20": {
+"base_rss_kb": 1660864,
+"reps": 5,
+"seconds": 0.664274,
+"warmups": 1
+},
+"c/p/1/c33": {
+"base_rss_kb": 1660864,
+"reps": 5,
+"seconds": 1.767899,
+"warmups": 1
+},
+"c/p/1/c36": {
+"base_rss_kb": 1685472,
+"reps": 88,
+"seconds": 0.034085,
+"warmups": 1
+},
+"c/p/1/c4": {
+"base_rss_kb": 159672,
+"reps": 10,
+"seconds": 0.296883,
+"warmups": 1
+},
+"c/p/1/t1": {
+"base_rss_kb": 448492,
+"reps": 10,
+"seconds": 0.294879,
+"warmups": 1
+},
+"c/p/1/t18": {
+"base_rss_kb": 397308,
+"reps": 5,
+"seconds": 1.447459,
+"warmups": 1
+},
+"c/p/1/t6": {
+"base_rss_kb": 393120,
+"reps": 29,
+"seconds": 0.104824,
+"warmups": 1
+},
+"c/p/1/t9": {
+"base_rss_kb": 895036,
+"reps": 5,
+"seconds": 1.101948,
+"warmups": 1
+},
+"c/p/1/ts": {
+"base_rss_kb": 108440,
+"reps": 5,
+"seconds": 1.434122,
+"warmups": 1
+},
+"c/p/4/c12": {
+"base_rss_kb": 169928,
+"reps": 41,
+"seconds": 0.0732,
+"warmups": 1
+},
+"c/p/4/c16": {
+"base_rss_kb": 327628,
+"reps": 12,
+"seconds": 0.244162,
+"warmups": 1
+},
+"c/p/4/c20": {
+"base_rss_kb": 1660864,
+"reps": 28,
+"seconds": 0.106239,
+"warmups": 1
+},
+"c/p/4/c33": {
+"base_rss_kb": 1660856,
+"reps": 5,
+"seconds": 0.56468,
+"warmups": 1
+},
+"c/p/4/c36": {
+"base_rss_kb": 1685476,
+"reps": 100,
+"seconds": 0.015703,
+"warmups": 1
+},
+"c/p/4/c4": {
+"base_rss_kb": 159680,
+"reps": 44,
+"seconds": 0.068339,
+"warmups": 1
+},
+"c/p/4/t1": {
+"base_rss_kb": 448500,
+"reps": 39,
+"seconds": 0.076174,
+"warmups": 1
+},
+"c/p/4/t18": {
+"base_rss_kb": 397308,
+"reps": 8,
+"seconds": 0.369345,
+"warmups": 1
+},
+"c/p/4/t6": {
+"base_rss_kb": 393180,
+"reps": 100,
+"seconds": 0.027462,
+"warmups": 1
+},
+"c/p/4/t9": {
+"base_rss_kb": 895048,
+"reps": 11,
+"seconds": 0.277156,
+"warmups": 1
+},
+"c/p/4/ts": {
+"base_rss_kb": 108508,
+"reps": 8,
+"seconds": 0.364259,
+"warmups": 1
+},
+"c/s/1/c12": {
+"base_rss_kb": 169748,
+"reps": 13,
+"seconds": 0.225446,
+"warmups": 1
+},
+"c/s/1/c16": {
+"base_rss_kb": 327592,
+"reps": 5,
+"seconds": 0.830579,
+"warmups": 1
+},
+"c/s/1/c20": {
+"base_rss_kb": 1660824,
+"reps": 16,
+"seconds": 0.191409,
+"warmups": 1
+},
+"c/s/1/c33": {
+"base_rss_kb": 1660828,
+"reps": 5,
+"seconds": 1.625015,
+"warmups": 1
+},
+"c/s/1/c36": {
+"base_rss_kb": 1685440,
+"reps": 99,
+"seconds": 0.030403,
+"warmups": 1
+},
+"c/s/1/c4": {
+"base_rss_kb": 159636,
+"reps": 13,
+"seconds": 0.226026,
+"warmups": 1
+},
+"c/s/1/t1": {
+"base_rss_kb": 448456,
+"reps": 15,
+"seconds": 0.199853,
+"warmups": 1
+},
+"c/s/1/t18": {
+"base_rss_kb": 397268,
+"reps": 5,
+"seconds": 1.373125,
+"warmups": 1
+},
+"c/s/1/t6": {
+"base_rss_kb": 393128,
+"reps": 54,
+"seconds": 0.055375,
+"warmups": 1
+},
+"c/s/1/t9": {
+"base_rss_kb": 895004,
+"reps": 5,
+"seconds": 0.932825,
+"warmups": 1
+},
+"c/s/1/ts": {
+"base_rss_kb": 108460,
+"reps": 5,
+"seconds": 1.360448,
+"warmups": 1
+},
+"c/s/4/c12": {
+"base_rss_kb": 169900,
+"reps": 37,
+"seconds": 0.081699,
+"warmups": 1
+},
+"c/s/4/c16": {
+"base_rss_kb": 327604,
+"reps": 15,
+"seconds": 0.202785,
+"warmups": 1
+},
+"c/s/4/c20": {
+"base_rss_kb": 1660836,
+"reps": 53,
+"seconds": 0.05649,
+"warmups": 1
+},
+"c/s/4/c33": {
+"base_rss_kb": 1660848,
+"reps": 8,
+"seconds": 0.375353,
+"warmups": 1
+},
+"c/s/4/c36": {
+"base_rss_kb": 1685452,
+"reps": 100,
+"seconds": 0.008833,
+"warmups": 1
+},
+"c/s/4/c4": {
+"base_rss_kb": 159656,
+"reps": 46,
+"seconds": 0.065734,
+"warmups": 1
+},
+"c/s/4/t1": {
+"base_rss_kb": 448472,
+"reps": 60,
+"seconds": 0.050209,
+"warmups": 1
+},
+"c/s/4/t18": {
+"base_rss_kb": 397284,
+"reps": 9,
+"seconds": 0.322337,
+"warmups": 1
+},
+"c/s/4/t6": {
+"base_rss_kb": 393152,
+"reps": 100,
+"seconds": 0.013985,
+"warmups": 1
+},
+"c/s/4/t9": {
+"base_rss_kb": 895020,
+"reps": 12,
+"seconds": 0.254891,
+"warmups": 1
+},
+"c/s/4/ts": {
+"base_rss_kb": 108480,
+"reps": 9,
+"seconds": 0.32692,
+"warmups": 1
+},
+"chapel/p/1/c12": {
+"base_rss_kb": 174500,
+"reps": 11,
+"seconds": 0.278491,
+"warmups": 1
+},
+"chapel/p/1/c16": {
+"base_rss_kb": 332088,
+"reps": 5,
+"seconds": 1.169414,
+"warmups": 1
+},
+"chapel/p/1/c20": {
+"base_rss_kb": 1665396,
+"reps": 7,
+"seconds": 0.42075,
+"warmups": 1
+},
+"chapel/p/1/c33": {
+"base_rss_kb": 1665360,
+"reps": 5,
+"seconds": 1.831202,
+"warmups": 1
+},
+"chapel/p/1/c36": {
+"base_rss_kb": 1689964,
+"reps": 61,
+"seconds": 0.049508,
+"warmups": 1
+},
+"chapel/p/1/c4": {
+"base_rss_kb": 164236,
+"reps": 13,
+"seconds": 0.236531,
+"warmups": 1
+},
+"chapel/p/1/t1": {
+"base_rss_kb": 452864,
+"reps": 8,
+"seconds": 0.382035,
+"warmups": 1
+},
+"chapel/p/1/t18": {
+"base_rss_kb": 401888,
+"reps": 5,
+"seconds": 1.445631,
+"warmups": 1
+},
+"chapel/p/1/t6": {
+"base_rss_kb": 397748,
+"reps": 26,
+"seconds": 0.117298,
+"warmups": 1
+},
+"chapel/p/1/t9": {
+"base_rss_kb": 899632,
+"reps": 5,
+"seconds": 1.051494,
+"warmups": 1
+},
+"chapel/p/1/ts": {
+"base_rss_kb": 113036,
+"reps": 5,
+"seconds": 1.382647,
+"warmups": 1
+},
+"chapel/p/4/c12": {
+"base_rss_kb": 174408,
+"reps": 44,
+"seconds": 0.068949,
+"warmups": 1
+},
+"chapel/p/4/c16": {
+"base_rss_kb": 332144,
+"reps": 9,
+"seconds": 0.328384,
+"warmups": 1
+},
+"chapel/p/4/c20": {
+"base_rss_kb": 1665228,
+"reps": 28,
+"seconds": 0.107881,
+"warmups": 1
+},
+"chapel/p/4/c33": {
+"base_rss_kb": 1665360,
+"reps": 6,
+"seconds": 0.482039,
+"warmups": 1
+},
+"chapel/p/4/c36": {
+"base_rss_kb": 1690092,
+"reps": 100,
+"seconds": 0.014499,
+"warmups": 1
+},
+"chapel/p/4/c4": {
+"base_rss_kb": 164236,
+"reps": 51,
+"seconds": 0.059328,
+"warmups": 1
+},
+"chapel/p/4/t1": {
+"base_rss_kb": 452972,
+"reps": 33,
+"seconds": 0.090733,
+"warmups": 1
+},
+"chapel/p/4/t18": {
+"base_rss_kb": 401716,
+"reps": 8,
+"seconds": 0.360029,
+"warmups": 1
+},
+"chapel/p/4/t6": {
+"base_rss_kb": 397600,
+"reps": 95,
+"seconds": 0.031648,
+"warmups": 1
+},
+"chapel/p/4/t9": {
+"base_rss_kb": 899580,
+"reps": 11,
+"seconds": 0.278113,
+"warmups": 1
+},
+"chapel/p/4/ts": {
+"base_rss_kb": 113172,
+"reps": 8,
+"seconds": 0.353503,
+"warmups": 1
+},
+"chapel/s/1/c12": {
+"base_rss_kb": 174388,
+"reps": 14,
+"seconds": 0.218504,
+"warmups": 1
+},
+"chapel/s/1/c16": {
+"base_rss_kb": 332040,
+"reps": 5,
+"seconds": 0.801811,
+"warmups": 1
+},
+"chapel/s/1/c20": {
+"base_rss_kb": 1665380,
+"reps": 16,
+"seconds": 0.193355,
+"warmups": 1
+},
+"chapel/s/1/c33": {
+"base_rss_kb": 1665204,
+"reps": 5,
+"seconds": 1.670884,
+"warmups": 1
+},
+"chapel/s/1/c36": {
+"base_rss_kb": 1689736,
+"reps": 99,
+"seconds": 0.030417,
+"warmups": 1
+},
+"chapel/s/1/c4": {
+"base_rss_kb": 164272,
+"reps": 13,
+"seconds": 0.224722,
+"warmups": 1
+},
+"chapel/s/1/t1": {
+"base_rss_kb": 453000,
+"reps": 16,
+"seconds": 0.183983,
+"warmups": 1
+},
+"chapel/s/1/t18": {
+"base_rss_kb": 401572,
+"reps": 5,
+"seconds": 1.26157,
+"warmups": 1
+},
+"chapel/s/1/t6": {
+"base_rss_kb": 397660,
+"reps": 57,
+"seconds": 0.052755,
+"warmups": 1
+},
+"chapel/s/1/t9": {
+"base_rss_kb": 899424,
+"reps": 5,
+"seconds": 0.914083,
+"warmups": 1
+},
+"chapel/s/1/ts": {
+"base_rss_kb": 112888,
+"reps": 5,
+"seconds": 1.258924,
+"warmups": 1
+},
+"chapel/s/4/c12": {
+"base_rss_kb": 174268,
+"reps": 54,
+"seconds": 0.055688,
+"warmups": 1
+},
+"chapel/s/4/c16": {
+"base_rss_kb": 332044,
+"reps": 15,
+"seconds": 0.20085,
+"warmups": 1
+},
+"chapel/s/4/c20": {
+"base_rss_kb": 1665476,
+"reps": 61,
+"seconds": 0.049193,
+"warmups": 1
+},
+"chapel/s/4/c33": {
+"base_rss_kb": 1665496,
+"reps": 8,
+"seconds": 0.390567,
+"warmups": 1
+},
+"chapel/s/4/c36": {
+"base_rss_kb": 1689848,
+"reps": 100,
+"seconds": 0.016083,
+"warmups": 1
+},
+"chapel/s/4/c4": {
+"base_rss_kb": 163956,
+"reps": 49,
+"seconds": 0.061854,
+"warmups": 1
+},
+"chapel/s/4/t1": {
+"base_rss_kb": 453048,
+"reps": 64,
+"seconds": 0.046598,
+"warmups": 1
+},
+"chapel/s/4/t18": {
+"base_rss_kb": 401672,
+"reps": 10,
+"seconds": 0.315704,
+"warmups": 1
+},
+"chapel/s/4/t6": {
+"base_rss_kb": 397524,
+"reps": 100,
+"seconds": 0.015958,
+"warmups": 1
+},
+"chapel/s/4/t9": {
+"base_rss_kb": 899520,
+"reps": 13,
+"seconds": 0.238494,
+"warmups": 1
+},
+"chapel/s/4/ts": {
+"base_rss_kb": 112984,
+"reps": 9,
+"seconds": 0.328565,
+"warmups": 1
+}
+}
