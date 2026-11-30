@@ -18,6 +18,11 @@ const PBITS: u32 = 10; // bits de partition
 const VEC: usize = 2048; // lignes d'un vecteur
 const CHUNK: usize = 16384; // octets utiles d'un morceau de tampon de partition
 const BLOCK: usize = 65536; // lignes d'un bloc : un morceau
+const STEP: usize = 2048; // lignes entre deux jalons du format (blocs en plages ou en deltas)
+const _: () = assert!(VEC % STEP == 0, "un vecteur commence sur un jalon du format");
+const VK_DIM: usize = 128; // VK : composantes d'un vecteur
+const VK_K: usize = 10; // VK : voisins gardés
+const VK_TILE: usize = 64; // VK : vecteurs d'une tranche
 const NPART: usize = 1 << PBITS; // partitions des grandes tables
 const MAXT: usize = 64; // fils au plus
 const ARENA_BLOCK: usize = 32 << 20; // octets d'un bloc d'arène
@@ -215,9 +220,15 @@ struct Entry {
     aux_off: u64,
     width: u32,
     count: u32,
-}
+    enc: u32,
+    par: u32,
+} // 48 octets
+const ENC_FOR: u32 = 0; // autour du minimum
+const ENC_DICT: u32 = 1; // dictionnaire
+const ENC_RLE: u32 = 2; // plages ; 3 : deltas
 #[derive(Clone, Copy)]
 struct Col {
+    kind: u32,
     nrows: u64,
     nblocks: u64,
     aux_count: u64,
@@ -237,7 +248,7 @@ impl Col {
             die("lecture");
         }
         let head = unsafe { std::slice::from_raw_parts(base, 64) };
-        if &head[..4] != b"MSC1" {
+        if &head[..4] != b"MSC2" {
             die("format");
         }
         let u32_at = |i: usize| u32::from_le_bytes(head[i..i + 4].try_into().unwrap());
@@ -247,6 +258,7 @@ impl Col {
         }
         unsafe {
             Col {
+                kind: u32_at(4),
                 nrows: u64_at(16),
                 nblocks: u64_at(24),
                 dir: base.add(u64_at(32) as usize) as *const Entry,
@@ -315,29 +327,25 @@ static UNPACK_FN: [UnpackFn; 33] = [
     unpack_two::<31>, unpack_word::<32>,
 ];
 
-/// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64.
+/// Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute base ; écrit des groupes entiers de 64.
 #[allow(dead_code)]
 #[inline]
-fn unpack_portable(c: &Col, b: usize, start: usize, n: usize, out: &mut [i32]) {
-    let e = c.entry(b);
-    if e.width == 0 {
-        out[..n].fill(e.min as i32);
+unsafe fn unpack_bits_portable(inp: *const u64, w: usize, n: usize, base: u32, out: &mut [i32]) {
+    if w == 0 {
+        out[..n].fill(base as i32);
         return;
     }
-    let groups = &mut out[..(n + 63) & !63];
-    unsafe { UNPACK_FN[e.width as usize](c.words(b).add(start / 64 * e.width as usize), groups, e.min as u32) }
+    unsafe { UNPACK_FN[w](inp, &mut out[..(n + 63) & !63], base) }
 }
-/// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
+/// Les mêmes valeurs aux positions pos (rangs à partir du mot inp), dans l'ordre : out[i] est celle de pos[i].
 #[inline]
-fn unpack_sel(c: &Col, b: usize, pos: &[i32], out: &mut [i32]) {
-    let e = c.entry(b);
-    let (w, base) = (e.width as u64, e.min as u32);
+unsafe fn sel_bits(inp: *const u64, w: u64, base: u32, pos: &[i32], out: &mut [i32]) {
     let out = &mut out[..pos.len()];
     if w == 0 {
         out.fill(base as i32);
         return;
     }
-    let (inp, mask) = (c.words(b), (1u64 << w) - 1);
+    let mask = (1u64 << w) - 1;
     for (o, &p) in out.iter_mut().zip(pos) {
         let bit = p as u64 * w;
         let (idx, sh) = ((bit >> 6) as usize, bit & 63);
@@ -636,8 +644,41 @@ mod level {
     }
 
     #[inline]
-    pub fn unpack(c: &Col, b: usize, start: usize, n: usize, out: &mut [i32]) {
-        unpack_portable(c, b, start, n, out)
+    pub unsafe fn unpack_bits(inp: *const u64, w: usize, n: usize, base: u32, out: &mut [i32]) {
+        unsafe { unpack_bits_portable(inp, w, n, base, out) }
+    }
+    /// Deltas : out porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du
+    /// jalon.
+    #[inline]
+    pub fn prefix_sum(out: &mut [i32], n: usize, first: i32) {
+        let mut v = first;
+        out[0] = first;
+        for x in &mut out[1..n] {
+            v = v.wrapping_add(*x);
+            *x = v;
+        }
+    }
+    /// Produit scalaire de deux vecteurs de VK, en simple précision. Huit voies : la composante k va à l'accumulateur
+    /// k mod 8. C'est la forme qu'un compilateur vectorise sans avoir le droit de réordonner des additions
+    /// flottantes ; à seize voies, rustc prend des registres de 512 bits, plus lents ici qu'un registre de 256.
+    /// `mul_add` demande la multiplication et l'addition fusionnées, que le langage ne fait pas de lui-même.
+    #[inline]
+    pub fn dot(a: &[f32; VK_DIM], b: &[f32; VK_DIM]) -> f32 {
+        let mut s = [0f32; 8];
+        for (x, y) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
+            for j in 0..8 {
+                s[j] = x[j].mul_add(y[j], s[j]);
+            }
+        }
+        let mut h = 4;
+        while h >= 1 {
+            // réduction par moitiés : les voies j et j + h s'additionnent
+            for j in 0..h {
+                s[j] += s[j + h];
+            }
+            h /= 2;
+        }
+        s[0]
     }
 
     /// Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.
@@ -780,6 +821,89 @@ fn parts_each<T>(p: &[Parts], k: usize, mut f: impl FnMut(*const T, *const T)) {
     }
 }
 
+// ------------------------------------------------------------------------------------------------ encodages
+/// Dictionnaire : chaque code devient sa valeur.
+#[inline]
+unsafe fn dict_map(dict: *const i32, out: &mut [i32]) {
+    for x in out {
+        *x = unsafe { *dict.add(*x as u32 as usize) };
+    }
+}
+/// Plages : les lignes du bloc à partir de start, autant que out en porte, remplies plage par plage à partir de
+/// celle du jalon.
+#[inline]
+unsafe fn fill_runs(marks: *const u32, val: *const i32, end: *const u32, start: usize, out: &mut [i32]) {
+    let stop = start + out.len();
+    let (mut r, mut row) = (unsafe { *marks.add(start / STEP) } as usize, start);
+    while row < stop {
+        let e = (unsafe { *end.add(r) } as usize).min(stop);
+        out[row - start..e - start].fill(unsafe { *val.add(r) });
+        row = e;
+        r += 1;
+    }
+}
+/// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de STEP si le bloc est en plages ou en
+/// deltas). Hors plages, écrit des groupes entiers de 64.
+#[inline]
+fn unpack(c: &Col, b: usize, start: usize, n: usize, out: &mut [i32]) {
+    let e = c.entry(b);
+    let (inp, w) = (c.words(b), e.width as usize);
+    unsafe {
+        match e.enc {
+            ENC_FOR => unpack_bits(inp.add(start / 64 * w), w, n, e.min as u32, out),
+            ENC_DICT => {
+                // le dictionnaire, complété à un mot, puis les codes
+                unpack_bits(inp.add((e.par as usize + 1) / 2 + start / 64 * w), w, n, 0, out);
+                dict_map(inp as *const i32, &mut out[..n]);
+            }
+            ENC_RLE => {
+                // jalons, valeurs, fins
+                let marks = inp as *const u32;
+                let val = marks.add(BLOCK / STEP);
+                fill_runs(marks, val as *const i32, val.add(e.par as usize), start, &mut out[..n]);
+            }
+            _ => {
+                // deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts
+                let first = inp as *const i32;
+                let dmin = *first.add(BLOCK / STEP) as u32;
+                let inp = inp.add((BLOCK / STEP + 2) / 2);
+                for o in (0..n).step_by(STEP) {
+                    // vecteur par vecteur : chacun repart de son jalon
+                    let m = (n - o).min(STEP);
+                    unpack_bits(inp.add((start + o) / 64 * w), w, m, dmin, &mut out[o..]);
+                    prefix_sum(&mut out[o..], m, *first.add((start + o) / STEP));
+                }
+            }
+        }
+    }
+}
+/// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
+/// Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp.
+#[inline]
+fn unpack_sel(c: &Col, b: usize, pos: &[i32], out: &mut [i32], tmp: &mut [i32; STEP]) {
+    let e = c.entry(b);
+    let inp = c.words(b);
+    unsafe {
+        if e.enc == ENC_FOR {
+            sel_bits(inp, e.width as u64, e.min as u32, pos, out);
+        } else if e.enc == ENC_DICT {
+            sel_bits(inp.add((e.par as usize + 1) / 2), e.width as u64, 0, pos, out);
+            dict_map(inp as *const i32, &mut out[..pos.len()]);
+        } else {
+            let mut cur = usize::MAX;
+            for (o, &p) in out.iter_mut().zip(pos) {
+                let p = p as u32 as usize;
+                let v = p / STEP;
+                if v != cur {
+                    cur = v;
+                    unpack(c, b, v * STEP, (e.count as usize - v * STEP).min(STEP), tmp);
+                }
+                *o = tmp[p % STEP];
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ état des fils
 struct Scratch {
     a: [i32; VEC],
@@ -792,6 +916,7 @@ struct Scratch {
     sel: [i32; VEC],
     sel2: [i32; VEC],
     pos: [i32; VEC],
+    tmp: [i32; STEP],
     x: [i64; VEC],
     y: [i64; VEC],
     h: [u64; VEC],
@@ -1168,7 +1293,7 @@ impl T6 {
     fn run(&self, eng: &Engine, out: &mut Vec<u8>) {
         let ctr = Counter::new(self.ship.nblocks);
         let sums = eng.pool.run(|tid| {
-            let Scratch { a, b, c, d, e, f, sel, sel2, pos, .. } = unsafe { eng.scratch(tid) };
+            let Scratch { a, b, c, d, e, f, sel, sel2, pos, tmp, .. } = unsafe { eng.scratch(tid) };
             let mut sum = 0i64;
             while let Some(blk) = ctr.take() {
                 let en = self.ship.entry(blk);
@@ -1181,17 +1306,17 @@ impl T6 {
                     if k == 0 {
                         continue;
                     }
-                    unpack_sel(&self.disc, blk, &pos[..k], b);
+                    unpack_sel(&self.disc, blk, &pos[..k], b, tmp);
                     let k2 = keep_between(&b[..k], pos, b, 5, 7, sel, c);
                     if k2 == 0 {
                         continue;
                     }
-                    unpack_sel(&self.qty, blk, &sel[..k2], d);
+                    unpack_sel(&self.qty, blk, &sel[..k2], d, tmp);
                     let k3 = keep_between(&d[..k2], sel, c, i32::MIN, 2399, sel2, e);
                     if k3 == 0 {
                         continue;
                     }
-                    unpack_sel(&self.ext, blk, &sel2[..k3], f);
+                    unpack_sel(&self.ext, blk, &sel2[..k3], f, tmp);
                     sum += f[..k3].iter().zip(&e[..k3]).map(|(&p, &d)| p as i64 * d as i64).sum::<i64>();
                 }
             }
@@ -1280,7 +1405,7 @@ impl T9 {
                 let k = search_block(buf, nbytes, &s.len, b"green", &mut s.rows);
                 for i in (0..k).step_by(VEC) {
                     let n = (k - i).min(VEC);
-                    unpack_sel(&self.p_partkey, b, &s.rows[i..i + n], &mut s.a);
+                    unpack_sel(&self.p_partkey, b, &s.rows[i..i + n], &mut s.a, &mut s.tmp);
                     s.a[..n].iter().for_each(|&key| l.push(key as i64));
                 }
             }
@@ -1296,7 +1421,7 @@ impl T9 {
         // 2. partsupp de ces pièces : (pièce, fournisseur) -> coût
         let ctr = Counter::new(self.ps_partkey.nblocks);
         let lists = eng.pool.run(|tid| {
-            let Scratch { a, b, c, d, pos, .. } = unsafe { eng.scratch(tid) };
+            let Scratch { a, b, c, d, pos, tmp, .. } = unsafe { eng.scratch(tid) };
             let mut l1 = List::new(unsafe { eng.arena(tid) });
             let mut l2 = List::new(unsafe { eng.arena(tid) });
             while let Some(blk) = ctr.take() {
@@ -1306,8 +1431,8 @@ impl T9 {
                     if k == 0 {
                         continue;
                     }
-                    unpack_sel(&self.ps_suppkey, blk, &pos[..k], c);
-                    unpack_sel(&self.ps_cost, blk, &pos[..k], d);
+                    unpack_sel(&self.ps_suppkey, blk, &pos[..k], c, tmp);
+                    unpack_sel(&self.ps_cost, blk, &pos[..k], d, tmp);
                     for i in 0..k {
                         l1.push((b[i] as i64) << 32 | c[i] as i64);
                         l2.push(d[i] as i64);
@@ -1340,7 +1465,7 @@ impl T9 {
         // 4. lineitem de ces pièces : (commande, nation, montant), réparti par commande
         let ctr = Counter::new(self.l_partkey.nblocks);
         eng.pool.run(|tid| {
-            let Scratch { a, b, c, d, e, f, g, pos, .. } = unsafe { eng.scratch(tid) };
+            let Scratch { a, b, c, d, e, f, g, pos, tmp, .. } = unsafe { eng.scratch(tid) };
             let p = unsafe { eng.parts(tid) };
             p.init(unsafe { eng.arena(tid) }, size_of::<T9Tuple>());
             while let Some(blk) = ctr.take() {
@@ -1350,11 +1475,11 @@ impl T9 {
                     if k == 0 {
                         continue;
                     }
-                    unpack_sel(&self.l_suppkey, blk, &pos[..k], c);
-                    unpack_sel(&self.l_orderkey, blk, &pos[..k], d);
-                    unpack_sel(&self.l_qty, blk, &pos[..k], e);
-                    unpack_sel(&self.l_ext, blk, &pos[..k], f);
-                    unpack_sel(&self.l_disc, blk, &pos[..k], g);
+                    unpack_sel(&self.l_suppkey, blk, &pos[..k], c, tmp);
+                    unpack_sel(&self.l_orderkey, blk, &pos[..k], d, tmp);
+                    unpack_sel(&self.l_qty, blk, &pos[..k], e, tmp);
+                    unpack_sel(&self.l_ext, blk, &pos[..k], f, tmp);
+                    unpack_sel(&self.l_disc, blk, &pos[..k], g, tmp);
                     if PREFETCH {
                         // les cases des deux tables sont préchargées pour tout le vecteur
                         for i in 0..k {
@@ -1541,7 +1666,7 @@ impl T18 {
         // 4. leurs lignes dans orders : client, date, prix
         let ctr = Counter::new(self.o_orderkey.nblocks);
         let lists = eng.pool.run(|tid| {
-            let Scratch { a, b, c, d, e, pos, .. } = unsafe { eng.scratch(tid) };
+            let Scratch { a, b, c, d, e, pos, tmp, .. } = unsafe { eng.scratch(tid) };
             let mut l: [List; 4] = std::array::from_fn(|_| List::new(unsafe { eng.arena(tid) }));
             while let Some(blk) = ctr.take() {
                 for (st, n) in vectors(self.o_orderkey.entry(blk).count) {
@@ -1550,9 +1675,9 @@ impl T18 {
                     if k == 0 {
                         continue;
                     }
-                    unpack_sel(&self.o_custkey, blk, &pos[..k], c);
-                    unpack_sel(&self.o_orderdate, blk, &pos[..k], d);
-                    unpack_sel(&self.o_totalprice, blk, &pos[..k], e);
+                    unpack_sel(&self.o_custkey, blk, &pos[..k], c, tmp);
+                    unpack_sel(&self.o_orderdate, blk, &pos[..k], d, tmp);
+                    unpack_sel(&self.o_totalprice, blk, &pos[..k], e, tmp);
                     for i in 0..k {
                         l[0].push(b[i] as i64);
                         l[1].push(c[i] as i64);
@@ -1608,7 +1733,7 @@ impl T18 {
         // 6. second parcours de lineitem : somme des quantités des commandes retenues
         let ctr = Counter::new(self.l_orderkey.nblocks);
         let sums = eng.pool.run(|tid| {
-            let Scratch { a, b, c, pos, .. } = unsafe { eng.scratch(tid) };
+            let Scratch { a, b, c, pos, tmp, .. } = unsafe { eng.scratch(tid) };
             let mut m = Map::new(unsafe { eng.arena(tid) }, 1024);
             while let Some(blk) = ctr.take() {
                 for (st, n) in vectors(self.l_orderkey.entry(blk).count) {
@@ -1617,7 +1742,7 @@ impl T18 {
                     if k == 0 {
                         continue;
                     }
-                    unpack_sel(&self.l_qty, blk, &pos[..k], c);
+                    unpack_sel(&self.l_qty, blk, &pos[..k], c, tmp);
                     for i in 0..k {
                         m.upsert(b[i] as i64).val += c[i] as i64;
                     }
@@ -1893,7 +2018,7 @@ impl CS {
     fn run(&self, eng: &Engine, out: &mut Vec<u8>) {
         let ctr = Counter::new(self.str.nblocks);
         eng.pool.run(|tid| {
-            let Scratch { a, b, c, d, e, sel, pos: vpos, x, h, .. } = unsafe { eng.scratch(tid) };
+            let Scratch { a, b, c, d, e, sel, pos: vpos, x, h, tmp, .. } = unsafe { eng.scratch(tid) };
             let p = unsafe { eng.parts(tid) };
             p.init(unsafe { eng.arena(tid) }, size_of::<STuple>());
             let bytes = self.str.aux;
@@ -1921,9 +2046,9 @@ impl CS {
                         if k1 == 0 {
                             continue;
                         }
-                        unpack_sel(date, blk, &vpos[..k1], c);
-                        unpack_sel(dch, blk, &vpos[..k1], d);
-                        unpack_sel(refresh, blk, &vpos[..k1], e);
+                        unpack_sel(date, blk, &vpos[..k1], c, tmp);
+                        unpack_sel(dch, blk, &vpos[..k1], d, tmp);
+                        unpack_sel(refresh, blk, &vpos[..k1], e, tmp);
                         let mut k2 = 0;
                         for i in 0..k1 {
                             let j = vpos[i] as usize - st;
@@ -2024,6 +2149,94 @@ impl C20 {
     }
 }
 
+// ================================================================================================ VK
+// Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
+// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
+// requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
+// Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+#[derive(Clone, Copy)]
+struct Near {
+    d: f32,
+    id: i32,
+}
+type Best = [Near; VK_K];
+const NO_BEST: Best = [Near { d: f32::INFINITY, id: i32::MAX }; VK_K];
+impl Near {
+    #[inline]
+    fn before(&self, x: &Near) -> bool {
+        self.d < x.d || (self.d == x.d && self.id < x.id)
+    }
+}
+#[inline]
+fn near_insert(b: &mut Best, x: Near) {
+    let mut j = VK_K - 1;
+    while j > 0 && x.before(&b[j - 1]) {
+        b[j] = b[j - 1];
+        j -= 1;
+    }
+    b[j] = x;
+}
+struct VK {
+    base: Col,
+    query: Col,
+}
+impl VK {
+    fn open(d: &str) -> VK {
+        let (base, query) = (Col::open(d, "base", "vec"), Col::open(d, "query", "vec"));
+        if base.kind != 3 || query.kind != 3 || base.aux_count != VK_DIM as u64 || query.aux_count != VK_DIM as u64 {
+            die("vecteurs");
+        }
+        VK { base, query }
+    }
+    fn run(&self, eng: &Engine, out: &mut Vec<u8>) {
+        // les vecteurs sont lus en place : la zone des valeurs commence à un multiple de 64 octets
+        let vectors = |c: &Col| unsafe { std::slice::from_raw_parts(c.data as *const [f32; VK_DIM], c.nrows as usize) };
+        let (bv, qv) = (vectors(&self.base), vectors(&self.query));
+        let qn: Vec<f32> = qv.iter().map(|q| dot(q, q)).collect();
+        let ctr = Counter::new((bv.len() as u64).div_ceil(VEC as u64));
+        let bests = eng.pool.run(|tid| {
+            let arena = unsafe { eng.arena(tid) };
+            let best = unsafe { std::slice::from_raw_parts_mut(arena.array::<Best>(qv.len()), qv.len()) };
+            let norm = unsafe { std::slice::from_raw_parts_mut(arena.array::<f32>(VEC), VEC) };
+            best.fill(NO_BEST);
+            while let Some(m) = ctr.take() {
+                let row = m * VEC;
+                let v = &bv[row..(row + VEC).min(bv.len())];
+                for (x, nx) in v.iter().zip(norm.iter_mut()) {
+                    *nx = dot(x, x);
+                }
+                // par tranche de vecteurs qui tient dans le cache de premier niveau
+                for (t, (tile, tnorm)) in v.chunks(VK_TILE).zip(norm.chunks(VK_TILE)).enumerate() {
+                    let id0 = (row + t * VK_TILE) as i32;
+                    for ((q, &qn), b) in qv.iter().zip(&qn).zip(best.iter_mut()) {
+                        for (i, (x, &xn)) in tile.iter().zip(tnorm).enumerate() {
+                            let c = Near { d: qn + xn - 2.0 * dot(q, x), id: id0 + i as i32 };
+                            if c.before(&b[VK_K - 1]) {
+                                near_insert(b, c);
+                            }
+                        }
+                    }
+                }
+            }
+            &*best
+        });
+        for q in 0..qv.len() {
+            // fusion des dix meilleurs de chaque fil
+            let mut top = NO_BEST;
+            for b in &bests {
+                for c in &b[q] {
+                    if c.before(&top[VK_K - 1]) {
+                        near_insert(&mut top, *c);
+                    }
+                }
+            }
+            for (j, c) in top.iter().enumerate().filter(|(_, c)| c.id != i32::MAX) {
+                emit!(out, q as u64, "|", j as u64 + 1, "|", c.id as i64, "|", c.d as i64, "\n");
+            }
+        }
+    }
+}
+
 // ================================================================================================ principal
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -2047,6 +2260,7 @@ fn main() {
         "c4" => { let x = C4::open(d); Box::new(move |e: &Engine, o: &mut Vec<u8>| x.run(e, o)) }
         "c12" | "c16" | "c33" | "c36" => { let x = CS::open(d, q[1..].parse().unwrap()); Box::new(move |e: &Engine, o: &mut Vec<u8>| x.run(e, o)) }
         "c20" => { let x = C20::open(d); Box::new(move |e: &Engine, o: &mut Vec<u8>| x.run(e, o)) }
+        "vk" => { let x = VK::open(d); Box::new(move |e: &Engine, o: &mut Vec<u8>| x.run(e, o)) }
         _ => die("requête inconnue"),
     };
     let mut out = Vec::new();
