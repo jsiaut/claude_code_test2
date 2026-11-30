@@ -1,13 +1,20 @@
 # Julia : liste de contrôle ([`SPEC.md`](../SPEC.md), 8)
 
 * **Chaîne** : Julia 1.13.3 (LLVM 20), `julia -O3 --check-bounds=no -t <fils>`. Rien n'est compilé d'avance : le
-  code de chaque requête est compilé à sa première exécution, que la mesure écarte (échauffement).
+  code de chaque requête est compilé à sa première exécution, que la mesure écarte (échauffement). Le code est
+  compilé pour le processeur de la machine.
 * **Bibliothèques tierces** : aucune (`Base` et `Printf`, livrés avec le langage).
-* **Niveaux** : portable. Le niveau spécialisé n'est pas écrit.
+* **Niveaux** : portable (`portable.jl`) et spécialisé (`special.jl`, inclus à sa place quand le lanceur `olap_s`
+  le demande par la variable `OLAP_LEVEL`). Tout ce que spécialise la référence l'est : décodage, sélection,
+  agrégation de T1, recherche de sous-chaîne, répartition par tampons et écriture non temporelle, préchargement ;
+  s'y ajoute le décodage aux positions retenues, que le compilateur de la référence vectorise seul et pas celui de
+  Julia.
 * **Échappatoires** : toute la mémoire des données est hors du tas du ramasse-miettes, lue et écrite par des
   pointeurs bruts (`Ptr`, `unsafe_load`, `unsafe_store!`) ; fonctions de la bibliothèque C par `ccall`
   (`posix_memalign`, `madvise`, `memcmp`, `memset`, `memcpy`) ; `--check-bounds=no` et `@inbounds` ; `@simd ivdep`,
-  qui affirme que les tableaux d'une boucle ne se recouvrent pas.
+  qui affirme que les tableaux d'une boucle ne se recouvrent pas. Au niveau spécialisé : le type vectoriel du langage
+  (n-uplet de `VecElement`), et toutes ses opérations écrites dans la représentation intermédiaire de LLVM
+  (`Base.llvmcall`) : vingt et une, dont dix ne sont qu'une instruction.
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -49,3 +56,25 @@
 * Les noms de champ et de fonction ne distinguent pas les indices comptés à partir de zéro de ceux du langage,
   comptés à partir de un : toute la mémoire brute passe par deux fonctions, `at(p, i)` et `put!(p, i, v)`, comptées
   à partir de zéro comme la référence.
+
+**Ce que le niveau spécialisé a appris** (30 novembre 2026, v7.2).
+
+* Le langage a le type vectoriel, pas les opérations : un n-uplet de `VecElement` est un registre, que `unsafe_load`
+  et `unsafe_store!` lisent et écrivent sans supposer d'alignement, mais la bibliothèque de base n'offre ni addition,
+  ni comparaison, ni masque sur ce type ; la bibliothèque qui les offre (SIMD.jl) est tierce. Elles sont écrites en
+  IR de LLVM, en ligne : vingt et une opérations, dont les dix plus simples tiennent en deux fonctions qui bâtissent
+  leur texte pour tout nombre de voies et tout type d'entier (fonctions `@generated`). Le reste du niveau se lit
+  comme celui de la référence. Mesuré hors campagne, moyenne géométrique des onze requêtes : ce niveau est à égalité
+  avec celui de C à un fil, et à 2 % à quatre fils ; il va 1,37 fois plus vite que le niveau portable.
+* Le décodage est engendré par largeur, comme au niveau portable : rangs de permutation et décalages sont des
+  constantes de chaque routine, quand la référence les lit dans une table. T1, à un fil : 0,92 fois le temps de C.
+* **Le décodage aux positions retenues n'était vectorisé à aucun niveau.** Le compilateur de C le vectorise seul,
+  avec des lectures par rassemblement, parce que la règle des types du langage lui dit qu'une écriture d'entiers de
+  32 bits ne touche pas les mots de 64 bits de la colonne ; Julia n'a pas cette règle, et `@simd ivdep` n'y change
+  rien (v7.1). Au niveau spécialisé, la boucle est écrite avec ces lectures, huit positions à la fois (la
+  spécification l'admet là où le compilateur ne vectorise pas de lui-même) : T6, à quatre fils, passe de 1,22 fois le
+  temps de C à l'égalité (0,97 à 1,03 selon la mesure). Le niveau portable garde sa boucle.
+* Les trente accumulateurs de T1 sont trente variables locales : les six groupes sont déroulés par
+  `Base.Cartesian.@nexprs`.
+* Reste C36 (1,13 à 1,17 fois le temps de C) : la requête dure 10 à 30 ms, et le lancement d'une phase par
+  l'ordonnanceur de l'exécutif y pèse aux deux niveaux.

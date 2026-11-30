@@ -62,7 +62,7 @@ ESCAPES = {
     "swift": [("pointeurs non vérifiés", r"\bUnsafe\w*Pointer\b"), ("mémoire réinterprétée", r"assumingMemoryBound|loadUnaligned"),
               ("état partagé hors contrôle", r"nonisolated\(unsafe\)")],
     "julia": [("pointeurs bruts", r"\bPtr\{|\bunsafe_(load|store!)"), ("fonctions natives", r"\bccall\("),
-              ("bornes non vérifiées", r"@inbounds")],
+              ("bornes non vérifiées", r"@inbounds"), ("IR de LLVM en ligne", r"\bllvmcall\(")],
     "oxcaml": [("accès par adresse", r"\b(get|set)(64|32|8|i|i32)\b"), ("primitives du compilateur", r"\[@@builtin\]"),
                ("fonctions C appelées directement", r"\bexternal c_\w+"), ("Obj.magic", r"\bObj\.magic\b")],
     "haskell": [("accès par adresse", r"\b(peek|poke)(ByteOff|ElemOff)?\b|\b[rw](i|64|32|8|p)\b"),
@@ -83,6 +83,8 @@ SIMD = {
     "odin": r"\bsimd\.\w+|#simd\[|\bintrinsics\.(unaligned_load|unaligned_store|non_temporal_store|prefetch_read_data|count_ones)|_mm_sfence",
     "c3": r"\[<\d+>\]|\bswizzle\(|\bmem::(load|store)\(|\.comp_(eq|ge|le|lt)\(|\.mask_to_int\(|\bmath::select\(|@prefetch\(",
     "mojo": r"\b(I16|U16|I8|L8|W8|B64)\b|\bSIMD\[|\b(compressed_store|pack_bits|permute_bytes|stream_store|fetch)\(|\bprefetch\[",
+    "julia": r"\bVec\{|\bv(add|sub|mul|and|or|shl|shr|eq|ge|le|cast|widen|narrow|sum|fill|load|store)\("
+             r"|\b(masked_add|permute_bytes|gather|compress_store|stream_store|sfence|prefetch)\(",
 }
 
 
