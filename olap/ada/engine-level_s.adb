@@ -9,7 +9,9 @@
 --    3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 --    4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
 --    5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans engine.adb, sous
---       Special).
+--       Special) ;
+--    6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+--    7. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 --
 --  Le langage n'a pas de type vectoriel. GNAT en fait un d'un tableau (attribut vector_type), et laisse importer
 --  les fonctions intégrées de GCC une à une (convention Intrinsic), avec le profil que GCC leur donne : ce sont les
@@ -35,6 +37,13 @@ package body Level is
    pragma Machine_Attribute (L8, "may_alias");
    pragma Machine_Attribute (Y8, "vector_type");
    pragma Machine_Attribute (Y8, "may_alias");
+   type F16 is array (0 .. 15) of F32 with Alignment => 64;  --  16 flottants de 32 bits
+   pragma Machine_Attribute (F16, "vector_type");
+   pragma Machine_Attribute (F16, "may_alias");
+   type F8 is array (0 .. 7) of F32 with Alignment => 32;    --  8 flottants (256 bits)
+   pragma Machine_Attribute (F8, "vector_type");
+   type F4 is array (0 .. 3) of F32 with Alignment => 16;    --  4 flottants (128 bits)
+   pragma Machine_Attribute (F4, "vector_type");
    function To_V16 is new Ada.Unchecked_Conversion (B64, V16);
    function To_L8 is new Ada.Unchecked_Conversion (B64, L8);
 
@@ -104,6 +113,20 @@ package body Level is
      with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_pbroadcastd256_gpr_mask";
    function Fill64 (X : I64; W : L8; M : U8) return L8
      with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_pbroadcastq512_gpr_mask";
+   function Align32 (A, B : V16; Count : Integer; W : V16; M : U16) return V16  --  voies de (A, B) décalées de Count
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_alignd512_mask";
+   function Permute32 (X, Idx, W : V16; M : U16) return V16
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_permvarsi512_mask";
+   function Fmadd (A, B, C : F16; M : Integer_16; Rounding : Integer) return F16  --  A x B + C ; masque signé, ici
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_vfmaddps512_mask";
+   function Half (X : F16; Which : Integer; W : F8; M : U8) return F8  --  moitié basse (0) ou haute (1)
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_extractf32x8_mask";
+   function Half (X : F8; Which : Integer) return F4
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_vextractf128_ps256";
+   function Addf (A, B : F8) return F8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_addps256";
+   function Addf (A, B : F4) return F4
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_addps";
    EQ : constant := 0;  --  opérations de comparaison
    LE : constant := 2;
    GE : constant := 5;
@@ -180,23 +203,22 @@ package body Level is
       end loop;
    end Unpack_Tables;
 
-   --  Décode N valeurs du bloc B à partir de la ligne Start (multiple de 64) ; écrit des groupes entiers de 16.
-   procedure Unpack (C : Col; B : I64; Start, N : I64; Outp : in out I32_Vec) is
-      E : Dir_Entry renames C.Dir (B);
-      W : constant Natural := Natural (E.Width);
-      Base : constant V16 := Fill (As_I32 (U32'Mod (E.Lo)));
+   --  Décode N valeurs de W bits, compactées à partir du mot Off de la zone des valeurs, et leur ajoute Min ; écrit
+   --  des groupes entiers de 16.
+   procedure Unpack_Bits (C : Col; Off : I64; W : Natural; N : I64; Base : U32; Outp : in out I32_Vec) is
+      Vbase : constant V16 := Fill (As_I32 (Base));
       I : I64 := 0;
    begin
       if W = 0 then
          while I < N loop
-            Store32 (Outp (Outp'First + I)'Address, Base, 16#FFFF#);
+            Store32 (Outp (Outp'First + I)'Address, Vbase, 16#FFFF#);
             I := I + 16;
          end loop;
          return;
       end if;
       declare
          T : Unpack_Entry renames Unpack_Tab (W);
-         P : Address := C.Data (E.Data_Off / 8 + Start / 64 * I64 (W))'Address;
+         P : Address := C.Data (Off)'Address;
       begin
          if W <= 25 then
             declare
@@ -207,7 +229,7 @@ package body Level is
                while I < N loop
                   Store32 (Outp (Outp'First + I)'Address,
                            (Shr (To_V16 (Permute8 (Load8 (P, Zero8, Need), T.Idx, Zero8, U64'Last)), T.Sh32) and Mask)
-                           + Base, 16#FFFF#);
+                           + Vbase, 16#FFFF#);
                   P := P + Storage_Offset (2 * W);
                   I := I + 16;
                end loop;
@@ -215,7 +237,7 @@ package body Level is
          else
             declare
                Mask : constant L8 := Fill (I64 (2) ** W - 1);
-               Base8 : constant Y8 := Fill (As_I32 (U32'Mod (E.Lo)));
+               Base8 : constant Y8 := Fill (As_I32 (Base));
                Need : constant U64 := Shift_Left (U64'(1), W + 8) - 1;
             begin
                while I < N loop
@@ -228,25 +250,23 @@ package body Level is
             end;
          end if;
       end;
-   end Unpack;
+   end Unpack_Bits;
 
-   --  Décode les valeurs du bloc B aux positions Pos (lignes dans le bloc), dans l'ordre. Huit positions à la fois :
-   --  les deux mots où tient chaque valeur sont lus par rassemblement, dans les seules voies qui portent une ligne.
-   procedure Unpack_Sel (C : Col; B : I64; Pos : I32_Vec; N : I64; Outp : in out I32_Vec) is
-      E : Dir_Entry renames C.Dir (B);
-      W : constant Natural := Natural (E.Width);
-      Base : constant Y8 := Fill (As_I32 (U32'Mod (E.Lo)));
+   --  Les mêmes valeurs aux positions Pos (rangs à partir du mot Off), dans l'ordre. Huit positions à la fois : les
+   --  deux mots où tient chaque valeur sont lus par rassemblement, dans les seules voies qui portent une ligne.
+   procedure Sel_Bits (C : Col; Off : I64; W : Natural; Base : U32; Pos : I32_Vec; N : I64; Outp : in out I32_Vec) is
+      Vbase : constant Y8 := Fill (As_I32 (Base));
       I : I64 := 0;
    begin
       if W = 0 then
          while I < N loop
-            Store32 (Outp (Outp'First + I)'Address, Base, 16#FF#);
+            Store32 (Outp (Outp'First + I)'Address, Vbase, Live8 (N - I));
             I := I + 8;
          end loop;
          return;
       end if;
       declare
-         Words : constant Address := C.Data (E.Data_Off / 8)'Address;
+         Words : constant Address := C.Data (Off)'Address;
          Vw : constant L8 := Fill (I64 (W));
          Mask : constant L8 := Fill (I64 (2) ** W - 1);
          C1 : constant L8 := Fill (1);
@@ -262,11 +282,59 @@ package body Level is
             Sh := Bit and C63;
             V := Shr (Gather64 (Zero64, Words, Idx, As_I8 (Live), 8), Sh)
               or Shl (Shl (Gather64 (Zero64, Words + 8, Idx, As_I8 (Live), 8), C1), C63 - Sh);
-            Store32 (Outp (Outp'First + I)'Address, Narrow (V and Mask) + Base, 16#FF#);
+            Store32 (Outp (Outp'First + I)'Address, Narrow (V and Mask) + Vbase, Live);
             I := I + 8;
          end loop;
       end;
-   end Unpack_Sel;
+   end Sel_Bits;
+
+   ------------------------------------------------------------------------------------------------ 7. somme préfixe
+   --  Seize valeurs à la fois : quatre additions du registre décalé de 1, 2, 4 puis 8 voies, plus la dernière valeur
+   --  du registre d'avant. Écrit des groupes entiers de 16.
+   procedure Prefix_Sum (Outp : in out I32_Vec; N : I64; First : I32) is
+      Last : constant V16 := Fill (I32'(15));
+      Carry : V16 := Zero32;
+      X : V16;
+      I : I64 := 0;
+   begin
+      Outp (Outp'First) := First;
+      while I < N loop
+         X := Load (Outp (Outp'First + I)'Address);
+         X := X + Align32 (X, Zero32, 15, Zero32, 16#FFFF#);
+         X := X + Align32 (X, Zero32, 14, Zero32, 16#FFFF#);
+         X := X + Align32 (X, Zero32, 12, Zero32, 16#FFFF#);
+         X := X + Align32 (X, Zero32, 8, Zero32, 16#FFFF#);
+         X := X + Carry;
+         Store32 (Outp (Outp'First + I)'Address, X, 16#FFFF#);
+         Carry := Permute32 (X, Last, Zero32, 16#FFFF#);
+         I := I + 16;
+      end loop;
+   end Prefix_Sum;
+
+   ------------------------------------------------------------------------------------------------ 6. produit scalaire
+   --  Seize voies dans un registre, multiplication et addition fusionnées ; puis réduction par moitiés : 512 bits,
+   --  256, 128, et les quatre dernières voies lues comme un tableau.
+   Zerof : constant F16 := [others => 0.0];
+   Zerof8 : constant F8 := [others => 0.0];
+
+   type Vk_Vec is array (0 .. VK_DIM / 16 - 1) of F16;  --  un vecteur de VK : huit registres, alignés sur 64 octets
+   type Vk_Ptr is access all Vk_Vec;
+   function To_Vk is new Ada.Unchecked_Conversion (Address, Vk_Ptr);
+
+   function Dot (A, B : Address) return F32 is
+      X : constant Vk_Ptr := To_Vk (A);
+      Y : constant Vk_Ptr := To_Vk (B);
+      S : F16 := Zerof;
+      S8 : F8;
+      S4 : F4;
+   begin
+      for K in Vk_Vec'Range loop
+         S := Fmadd (X (K), Y (K), S, -1, 4);
+      end loop;
+      S8 := Addf (Half (S, 0, Zerof8, 16#FF#), Half (S, 1, Zerof8, 16#FF#));
+      S4 := Addf (Half (S8, 0), Half (S8, 1));
+      return (S4 (0) + S4 (2)) + (S4 (1) + S4 (3));
+   end Dot;
 
    ------------------------------------------------------------------------------------------------ 1. sélection
    --  Masque des valeurs de V (I ..) comprises entre Lo et Hi, parmi celles qui restent.

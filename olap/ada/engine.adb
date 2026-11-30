@@ -1,7 +1,7 @@
 --  v7 (docs/V7.md ; olap/SPEC.md) : le banc OLAP en Ada (GNAT 16, Ada 2022).
 --
 --  Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
---    requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+--    requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench) vk (SIFT1M)
 --    sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte
 --               est le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 --
@@ -34,11 +34,19 @@ package body Engine is
    subtype U8 is Unsigned_8;
    subtype U32 is Unsigned_32;
    subtype U64 is Unsigned_64;
+   subtype F32 is IEEE_Float_32;
 
    PBITS : constant := 10;                 --  bits de partition
    VEC : constant := 2048;                 --  lignes d'un vecteur
    CHUNK : constant := 16384;              --  octets utiles d'un morceau de tampon de partition
    BLOCK : constant := 65536;              --  lignes d'un bloc : un morceau
+   STEP : constant := 2048;                --  lignes entre deux jalons du format ; VEC en est un multiple
+   ENC_FOR : constant := 0;                --  encodages : autour du minimum,
+   ENC_DICT : constant := 1;               --  dictionnaire,
+   ENC_RLE : constant := 2;                --  plages ; 3 : deltas
+   VK_DIM : constant := 128;               --  VK : composantes d'un vecteur
+   VK_K : constant := 10;                  --  VK : voisins gardés
+   VK_TILE : constant := 64;               --  VK : vecteurs d'une tranche
    NPART : constant := 2 ** PBITS;         --  partitions des grandes tables
    MAXT : constant := 64;                  --  fils au plus
    ARENA_BLOCK : constant := 32 * 2 ** 20; --  octets d'un bloc d'arène
@@ -234,9 +242,9 @@ package body Engine is
    end Take;
 
    ------------------------------------------------------------------------------------------------ colonnes
-   type Dir_Entry is record  --  une entrée du répertoire des blocs : 40 octets
+   type Dir_Entry is record  --  une entrée du répertoire des blocs : 48 octets
       Lo, Hi, Data_Off, Aux_Off : I64;
-      Width, Count : I32;
+      Width, Count, Enc, Par : I32;
    end record with Convention => C;
    type Dir_Vec is array (I64 range 0 .. BIG) of Dir_Entry;
    type Dir_Ptr is access all Dir_Vec;
@@ -299,7 +307,7 @@ package body Engine is
          B (I) := 0;
       end loop;
       if B (0) /= Character'Pos ('M') or else B (1) /= Character'Pos ('S') or else B (2) /= Character'Pos ('C')
-        or else B (3) /= Character'Pos ('1')
+        or else B (3) /= Character'Pos ('2')
       then
          Die ("format");
       end if;
@@ -659,7 +667,7 @@ package body Engine is
    subtype VU64 is U64_Vec (0 .. VEC + 15);
    subtype B32 is I32_Vec (0 .. BLOCK + 63);
    type Scratch is record
-      A, B, C, D, E, F, G, Sel, Sel2, Sel3, Pos : V32;
+      A, B, C, D, E, F, G, Sel, Sel2, Sel3, Pos, Tmp : V32;
       X, Y : V64;
       H : VU64;
       Len, Rows : B32;
@@ -713,10 +721,16 @@ package body Engine is
    package Level is
       function Name return Character with Inline;
       function Special return Boolean with Inline;
-      --  Décode N valeurs du bloc B à partir de la ligne Start (multiple de 64) ; écrit des groupes entiers de 64.
-      procedure Unpack (C : Col; B : I64; Start, N : I64; Outp : in out I32_Vec);
-      --  Décode les valeurs du bloc B aux positions Pos (lignes dans le bloc), dans l'ordre.
-      procedure Unpack_Sel (C : Col; B : I64; Pos : I32_Vec; N : I64; Outp : in out I32_Vec);
+      --  Décode N valeurs de W bits, compactées à partir du mot Off de la zone des valeurs de C, et leur ajoute
+      --  Base ; écrit des groupes entiers (de 64 valeurs au niveau portable, de 16 au niveau spécialisé).
+      procedure Unpack_Bits (C : Col; Off : I64; W : Natural; N : I64; Base : U32; Outp : in out I32_Vec);
+      --  Les mêmes valeurs aux positions Pos (rangs à partir du mot Off), dans l'ordre.
+      procedure Sel_Bits (C : Col; Off : I64; W : Natural; Base : U32; Pos : I32_Vec; N : I64; Outp : in out I32_Vec);
+      --  Deltas : Outp porte les écarts d'un vecteur de N lignes ; il reçoit ses valeurs, la première étant celle
+      --  du jalon.
+      procedure Prefix_Sum (Outp : in out I32_Vec; N : I64; First : I32);
+      --  Produit scalaire de deux vecteurs de VK, en simple précision, lus à leurs adresses.
+      function Dot (A, B : Address) return F32 with Inline;
       --  Positions (Base + I) des valeurs V (I) comprises entre Lo et Hi, bornes comprises ; sans branchement.
       function Sel_Between (V : I32_Vec; N : I64; Lo, Hi : I32; Base : I64; Pos : in out I32_Vec) return I64;
       --  Parmi N entrées (position, charge) : garde celles dont la valeur V (I) est entre Lo et Hi.
@@ -738,6 +752,96 @@ package body Engine is
 
    package body Level is separate;
    use Level;
+
+   ------------------------------------------------------------------------------------------------ encodages
+   --  Dictionnaire : chaque code devient sa valeur.
+   procedure Dict_Map (Dict : I32_Ptr; Outp : in out I32_Vec; N : I64) is
+   begin
+      for I in Outp'First .. Outp'First + N - 1 loop
+         Outp (I) := Dict (I64 (Outp (I)));
+      end loop;
+   end Dict_Map;
+
+   --  Plages : les lignes [Start, Start + N) du bloc, remplies plage par plage à partir de celle du jalon.
+   procedure Fill_Runs (Marks, Val, Fin : I32_Ptr; Start, N : I64; Outp : in out I32_Vec) is
+      Stop : constant I64 := Start + N;
+      R : I64 := I64 (Marks (Start / STEP));
+      Row : I64 := Start;
+      E : I64;
+   begin
+      while Row < Stop loop
+         E := I64'Min (I64 (Fin (R)), Stop);
+         Outp (Outp'First + Row - Start .. Outp'First + E - Start - 1) := [others => Val (R)];
+         Row := E;
+         R := R + 1;
+      end loop;
+   end Fill_Runs;
+
+   --  Décode N valeurs du bloc B à partir de la ligne Start (multiple de 64 ; de STEP si le bloc est en plages ou en
+   --  deltas). Hors plages, écrit des groupes entiers.
+   procedure Unpack (C : Col; B : I64; Start, N : I64; Outp : in out I32_Vec) is
+      E : Dir_Entry renames C.Dir (B);
+      W : constant Natural := Natural (E.Width);
+      Off : constant I64 := E.Data_Off / 8;  --  premier mot du bloc
+      Par : constant I64 := I64 (E.Par);
+      Halves : constant Address := C.Data (Off)'Address;
+   begin
+      case E.Enc is
+         when ENC_FOR =>
+            Unpack_Bits (C, Off + Start / 64 * I64 (W), W, N, U32'Mod (E.Lo), Outp);
+         when ENC_DICT =>  --  le dictionnaire, complété à un mot, puis les codes
+            Unpack_Bits (C, Off + (Par + 1) / 2 + Start / 64 * I64 (W), W, N, 0, Outp);
+            Dict_Map (To_I32 (Halves), Outp, N);
+         when ENC_RLE =>   --  jalons, valeurs, fins
+            Fill_Runs (To_I32 (Halves), To_I32 (Halves + Storage_Offset (4 * (BLOCK / STEP))),
+                       To_I32 (Halves + Storage_Offset (4 * (BLOCK / STEP + Par))), Start, N, Outp);
+         when others =>    --  deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts
+            declare
+               First : constant I32_Ptr := To_I32 (Halves);
+               Dmin : constant U32 := U32'Mod (First (BLOCK / STEP));
+               Deltas : constant I64 := Off + (BLOCK / STEP + 2) / 2;
+               O : I64 := 0;
+               M : I64;
+            begin
+               while O < N loop  --  vecteur par vecteur : chacun repart de son jalon
+                  M := I64'Min (N - O, STEP);
+                  Unpack_Bits (C, Deltas + (Start + O) / 64 * I64 (W), W, M, Dmin, Outp (Outp'First + O .. Outp'Last));
+                  Prefix_Sum (Outp (Outp'First + O .. Outp'Last), M, First ((Start + O) / STEP));
+                  O := O + STEP;
+               end loop;
+            end;
+      end case;
+   end Unpack;
+
+   --  Décode les valeurs du bloc B aux positions Pos (lignes dans le bloc), dans l'ordre. Sur un bloc en plages ou en
+   --  deltas, le vecteur qui porte la position est décodé en entier dans Tmp.
+   procedure Unpack_Sel (C : Col; B : I64; Pos : I32_Vec; N : I64; Outp : in out I32_Vec; Tmp : in out I32_Vec) is
+      E : Dir_Entry renames C.Dir (B);
+      W : constant Natural := Natural (E.Width);
+      Off : constant I64 := E.Data_Off / 8;
+   begin
+      if E.Enc = ENC_FOR then
+         Sel_Bits (C, Off, W, U32'Mod (E.Lo), Pos, N, Outp);
+      elsif E.Enc = ENC_DICT then
+         Sel_Bits (C, Off + (I64 (E.Par) + 1) / 2, W, 0, Pos, N, Outp);
+         Dict_Map (To_I32 (C.Data (Off)'Address), Outp, N);
+      else
+         declare
+            Cur : I64 := -1;
+            P, V : I64;
+         begin
+            for I in 0 .. N - 1 loop
+               P := I64 (Pos (Pos'First + I));
+               V := P / STEP;
+               if V /= Cur then
+                  Cur := V;
+                  Unpack (C, B, V * STEP, I64'Min (I64 (E.Count) - V * STEP, STEP), Tmp);
+               end if;
+               Outp (Outp'First + I) := Tmp (Tmp'First + P - V * STEP);
+            end loop;
+         end;
+      end if;
+   end Unpack_Sel;
 
    ------------------------------------------------------------------------------------------------ résultat
    Res : Unbounded_String;
@@ -1064,13 +1168,13 @@ package body Engine is
                Unpack (T6_Ship, B, St, N, S.A);
                K := Sel_Between (S.A, N, T6_Lo, T6_Hi - 1, St, S.Pos);
                if K > 0 then
-                  Unpack_Sel (T6_Disc, B, S.Pos, K, S.B);
+                  Unpack_Sel (T6_Disc, B, S.Pos, K, S.B, S.Tmp);
                   K2 := Keep_Between (S.B, S.Pos, S.B, K, 5, 7, S.Sel, S.C);
                   if K2 > 0 then
-                     Unpack_Sel (T6_Qty, B, S.Sel, K2, S.D);
+                     Unpack_Sel (T6_Qty, B, S.Sel, K2, S.D, S.Tmp);
                      K3 := Keep_Between (S.D, S.Sel, S.C, K2, I32'First, 2399, S.Sel2, S.E);
                      if K3 > 0 then
-                        Unpack_Sel (T6_Ext, B, S.Sel2, K3, S.F);
+                        Unpack_Sel (T6_Ext, B, S.Sel2, K3, S.F, S.Tmp);
                         for I in 0 .. K3 - 1 loop
                            Sum := Sum + I64 (S.F (I)) * I64 (S.E (I));
                         end loop;
@@ -1131,7 +1235,7 @@ package body Engine is
          I := 0;
          while I < K loop
             N := I64'Min (K - I, VEC);
-            Unpack_Sel (T9_P_Partkey, B, S.Rows (I .. I + N - 1), N, S.A);
+            Unpack_Sel (T9_P_Partkey, B, S.Rows (I .. I + N - 1), N, S.A, S.Tmp);
             for J in 0 .. N - 1 loop
                List_Push (L1 (Tid), I64 (S.A (J)));
             end loop;
@@ -1172,8 +1276,8 @@ package body Engine is
             Unpack (T9_Ps_Partkey, B, St, N, S.A);
             K := Semi (T9_Fpart, T9_Part, S.A, N, St, S.Pos, S.B);
             if K > 0 then
-               Unpack_Sel (T9_Ps_Suppkey, B, S.Pos, K, S.C);
-               Unpack_Sel (T9_Ps_Cost, B, S.Pos, K, S.D);
+               Unpack_Sel (T9_Ps_Suppkey, B, S.Pos, K, S.C, S.Tmp);
+               Unpack_Sel (T9_Ps_Cost, B, S.Pos, K, S.D, S.Tmp);
                for I in 0 .. K - 1 loop
                   List_Push (L1 (Tid), I64 (S.B (I)) * 2 ** 32 + I64 (S.C (I)));
                   List_Push (L2 (Tid), I64 (S.D (I)));
@@ -1200,11 +1304,11 @@ package body Engine is
             Unpack (T9_L_Partkey, B, St, N, S.A);
             K := Semi (T9_Fpart, T9_Part, S.A, N, St, S.Pos, S.B);
             if K > 0 then
-               Unpack_Sel (T9_L_Suppkey, B, S.Pos, K, S.C);
-               Unpack_Sel (T9_L_Orderkey, B, S.Pos, K, S.D);
-               Unpack_Sel (T9_L_Qty, B, S.Pos, K, S.E);
-               Unpack_Sel (T9_L_Ext, B, S.Pos, K, S.F);
-               Unpack_Sel (T9_L_Disc, B, S.Pos, K, S.G);
+               Unpack_Sel (T9_L_Suppkey, B, S.Pos, K, S.C, S.Tmp);
+               Unpack_Sel (T9_L_Orderkey, B, S.Pos, K, S.D, S.Tmp);
+               Unpack_Sel (T9_L_Qty, B, S.Pos, K, S.E, S.Tmp);
+               Unpack_Sel (T9_L_Ext, B, S.Pos, K, S.F, S.Tmp);
+               Unpack_Sel (T9_L_Disc, B, S.Pos, K, S.G, S.Tmp);
                if Special then  --  les cases des deux tables sont préchargées pour tout le vecteur
                   for I in 0 .. K - 1 loop
                      Prefetch (T9_Ps.Cells (I64 (Hash_Key (I64 (S.B (I)) * 2 ** 32 + I64 (S.C (I)))
@@ -1541,9 +1645,9 @@ package body Engine is
             Unpack (T18_O_Orderkey, B, St, N, S.A);
             K := Semi (T18_Fbig, T18_Big, S.A, N, St, S.Pos, S.B);
             if K > 0 then
-               Unpack_Sel (T18_O_Custkey, B, S.Pos, K, S.C);
-               Unpack_Sel (T18_O_Orderdate, B, S.Pos, K, S.D);
-               Unpack_Sel (T18_O_Totalprice, B, S.Pos, K, S.E);
+               Unpack_Sel (T18_O_Custkey, B, S.Pos, K, S.C, S.Tmp);
+               Unpack_Sel (T18_O_Orderdate, B, S.Pos, K, S.D, S.Tmp);
+               Unpack_Sel (T18_O_Totalprice, B, S.Pos, K, S.E, S.Tmp);
                for I in 0 .. K - 1 loop
                   List_Push (L1 (Tid), I64 (S.B (I)));
                   List_Push (L2 (Tid), I64 (S.C (I)));
@@ -1605,7 +1709,7 @@ package body Engine is
             Unpack (T18_L_Orderkey, B, St, N, S.A);
             K := Semi (T18_Fbig, T18_Big, S.A, N, St, S.Pos, S.B);
             if K > 0 then
-               Unpack_Sel (T18_L_Qty, B, S.Pos, K, S.C);
+               Unpack_Sel (T18_L_Qty, B, S.Pos, K, S.C, S.Tmp);
                for I in 0 .. K - 1 loop
                   C := Map_Upsert (M, I64 (S.B (I)), Fresh);
                   M.Cells (C).Val := M.Cells (C).Val + I64 (S.C (I));
@@ -2071,9 +2175,9 @@ package body Engine is
                Unpack (Cs_Counter, B, St, N, S.B);
                K := Sel_Between (S.B, N, 62, 62, St, S.Pos);
                if K > 0 then
-                  Unpack_Sel (Cs_Date, B, S.Pos, K, S.C);
-                  Unpack_Sel (Cs_Dch, B, S.Pos, K, S.D);
-                  Unpack_Sel (Cs_Refresh, B, S.Pos, K, S.E);
+                  Unpack_Sel (Cs_Date, B, S.Pos, K, S.C, S.Tmp);
+                  Unpack_Sel (Cs_Dch, B, S.Pos, K, S.D, S.Tmp);
+                  Unpack_Sel (Cs_Refresh, B, S.Pos, K, S.E, S.Tmp);
                   Kept := 0;
                   for Q in 0 .. K - 1 loop
                      J := I64 (S.Pos (Q)) - St;
@@ -2231,6 +2335,137 @@ package body Engine is
       Out_Str (Img (Count) & ASCII.LF);
    end C20_Run;
 
+   --  ================================================================================================ VK
+   --  Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours
+   --  exhaustif de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs,
+   --  pour chaque requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du
+   --  vecteur - 2 x produit. Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance,
+   --  identifiant).
+   type Near is record
+      D : F32;
+      Id : I32;
+   end record with Convention => C;
+   type Near_Vec is array (I64 range 0 .. BIG) of Near;
+   type Near_Ptr is access all Near_Vec;
+   function To_Near is new Ada.Unchecked_Conversion (Address, Near_Ptr);
+   type F32_Vec is array (I64 range 0 .. BIG) of F32;
+   type F32_Ptr is access all F32_Vec;
+   function To_F32 is new Ada.Unchecked_Conversion (Address, F32_Ptr);
+   No_Near : constant Near := (F32'Last, I32'Last);
+
+   Vk_Base, Vk_Query : Col;
+   Vk_Nq : I64 := 0;
+   Vk_Qn : F32_Ptr;
+   Vk_Best : Near_Ptr;  --  dix couples par fil et par requête, puis les dix de la fusion
+
+   function Near_Before (D : F32; Id : I32; X : Near) return Boolean is
+     (D < X.D or else (D = X.D and then Id < X.Id)) with Inline;
+
+   --  Insère (D, Id) à sa place parmi les dix couples qui commencent en O.
+   procedure Near_Insert (B : Near_Ptr; O : I64; D : F32; Id : I32) is
+      J : I64 := VK_K - 1;
+   begin
+      while J > 0 and then Near_Before (D, Id, B (O + J - 1)) loop
+         B (O + J) := B (O + J - 1);
+         J := J - 1;
+      end loop;
+      B (O + J) := (D, Id);
+   end Near_Insert;
+
+   --  Adresse d'un vecteur : ils sont lus en place, dans la zone des valeurs.
+   function Vk_Vector (C : Col; Row : I64) return Address is
+     (C.Data (0)'Address + Storage_Offset (4 * VK_DIM * Row)) with Inline;
+
+   procedure Vk_Task (Tid : Natural) is
+      Mine : constant I64 := I64 (Tid) * Vk_Nq * VK_K;
+      Norm : constant F32_Ptr := To_F32 (Arena_Alloc (Arenas (Tid), 4 * VEC));
+      Best : constant Near_Ptr := Vk_Best;  --  copies locales : le compilateur ne relit pas ces globales à chaque tour
+      Qn : constant F32_Ptr := Vk_Qn;
+      Nq : constant I64 := Vk_Nq;
+      Bv : constant Address := Vk_Vector (Vk_Base, 0);
+      Qv : constant Address := Vk_Vector (Vk_Query, 0);
+      M, Row, N, T, Te, O : I64;
+      X, V : Address;
+      Xn, D : F32;
+      Id : I32;
+   begin
+      for I in Mine .. Mine + Nq * VK_K - 1 loop
+         Best (I) := No_Near;
+      end loop;
+      loop
+         M := Take;
+         exit when M < 0;
+         Row := M * VEC;
+         N := I64'Min (Vk_Base.Nrows - Row, VEC);
+         for I in 0 .. N - 1 loop
+            V := Bv + Storage_Offset (4 * VK_DIM * (Row + I));
+            Norm (I) := Dot (V, V);
+         end loop;
+         T := 0;
+         while T < N loop  --  tranche de vecteurs qui tient dans le cache de premier niveau
+            Te := I64'Min (T + VK_TILE, N);
+            for Q in 0 .. Nq - 1 loop
+               X := Qv + Storage_Offset (4 * VK_DIM * Q);
+               Xn := Qn (Q);
+               O := Mine + Q * VK_K;
+               for I in T .. Te - 1 loop
+                  D := Xn + Norm (I) - 2.0 * Dot (X, Bv + Storage_Offset (4 * VK_DIM * (Row + I)));
+                  Id := I32 (Row + I);
+                  if Near_Before (D, Id, Best (O + VK_K - 1)) then
+                     Near_Insert (Best, O, D, Id);
+                  end if;
+               end loop;
+            end loop;
+            T := T + VK_TILE;
+         end loop;
+      end loop;
+   end Vk_Task;
+
+   procedure Vk_Open is
+   begin
+      Vk_Base := Col_Open ("base", "vec");
+      Vk_Query := Col_Open ("query", "vec");
+      if Vk_Base.Kind /= 3 or else Vk_Query.Kind /= 3 or else Vk_Base.Aux_Count /= VK_DIM
+        or else Vk_Query.Aux_Count /= VK_DIM
+      then
+         Die ("vecteurs");
+      end if;
+      Vk_Nq := Vk_Query.Nrows;
+      Vk_Qn := To_F32 (Huge_Alloc (4 * Vk_Nq));
+      Vk_Best := To_Near (Huge_Alloc (8 * VK_K * (I64 (NT) * Vk_Nq + 1)));
+   end Vk_Open;
+
+   procedure Vk_Run is
+      Top : constant I64 := I64 (NT) * Vk_Nq * VK_K;  --  les dix de la fusion, après ceux des fils
+      X : Address;
+      C : Near;
+   begin
+      for Q in 0 .. Vk_Nq - 1 loop
+         X := Vk_Vector (Vk_Query, Q);
+         Vk_Qn (Q) := Dot (X, X);
+      end loop;
+      Counter_Set ((Vk_Base.Nrows + VEC - 1) / VEC);
+      Run (Vk_Task'Access);
+      for Q in 0 .. Vk_Nq - 1 loop  --  fusion des dix meilleurs de chaque fil
+         for J in Top .. Top + VK_K - 1 loop
+            Vk_Best (J) := No_Near;
+         end loop;
+         for T in 0 .. I64 (NT) - 1 loop
+            for J in 0 .. I64'(VK_K - 1) loop
+               C := Vk_Best ((T * Vk_Nq + Q) * VK_K + J);
+               if Near_Before (C.D, C.Id, Vk_Best (Top + VK_K - 1)) then
+                  Near_Insert (Vk_Best, Top, C.D, C.Id);
+               end if;
+            end loop;
+         end loop;
+         for J in 0 .. I64'(VK_K - 1) loop
+            C := Vk_Best (Top + J);
+            exit when C.Id = I32'Last;
+            Out_Str (Img (Q) & "|" & Img (J + 1) & "|" & Img (I64 (C.Id)) & "|" & Img (I64 (C.D)) & ASCII.LF);
+         end loop;
+      end loop;
+   end Vk_Run;
+
    --  ================================================================================================ principal
    procedure Nothing_Task (Tid : Natural) is null;
 
@@ -2289,6 +2524,9 @@ package body Engine is
          elsif Q = "c20" then
             C20_Open;
             Runq := C20_Run'Access;
+         elsif Q = "vk" then
+            Vk_Open;
+            Runq := Vk_Run'Access;
          else
             Die ("requête inconnue");
          end if;

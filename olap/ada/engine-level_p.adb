@@ -86,30 +86,19 @@ package body Level is
       Unpack_25'Access, Unpack_26'Access, Unpack_27'Access, Unpack_28'Access, Unpack_29'Access, Unpack_30'Access,
       Unpack_31'Access, Unpack_32'Access];
 
-   procedure Unpack (C : Col; B : I64; Start, N : I64; Outp : in out I32_Vec) is
-      E : Dir_Entry renames C.Dir (B);
-      W : constant I64 := I64 (E.Width);
+   procedure Unpack_Bits (C : Col; Off : I64; W : Natural; N : I64; Base : U32; Outp : in out I32_Vec) is
    begin
       if W = 0 then
          for I in 0 .. N - 1 loop
-            Outp (Outp'First + I) := I32 (E.Lo);
+            Outp (Outp'First + I) := As_I32 (Base);
          end loop;
       else
-         declare
-            Off : constant I64 := E.Data_Off / 8 + Start / 64 * W;
-         begin
-            Unpack_Table (Integer (W)) (C.Data (Off .. Off + (N + 63) / 64 * W), Outp, N, U32'Mod (E.Lo));
-         end;
+         Unpack_Table (W) (C.Data (Off .. Off + (N + 63) / 64 * I64 (W)), Outp, N, Base);
       end if;
-   end Unpack;
+   end Unpack_Bits;
 
-   --  Décode les valeurs du bloc B aux positions Pos (lignes dans le bloc), dans l'ordre.
-   procedure Unpack_Sel (C : Col; B : I64; Pos : I32_Vec; N : I64; Outp : in out I32_Vec) is
-      E : Dir_Entry renames C.Dir (B);
-      W : constant I64 := I64 (E.Width);
-      Base : constant U32 := U32'Mod (E.Lo);
-      Mask : constant U64 := Shift_Left (U64'(1), Natural (W)) - 1;
-      Off : constant I64 := E.Data_Off / 8;
+   procedure Sel_Bits (C : Col; Off : I64; W : Natural; Base : U32; Pos : I32_Vec; N : I64; Outp : in out I32_Vec) is
+      Mask : constant U64 := Shift_Left (U64'(1), W) - 1;
    begin
       if W = 0 then
          for I in 0 .. N - 1 loop
@@ -119,7 +108,7 @@ package body Level is
       end if;
       for I in 0 .. N - 1 loop
          declare
-            Bit : constant I64 := I64 (Pos (Pos'First + I)) * W;
+            Bit : constant I64 := I64 (Pos (Pos'First + I)) * I64 (W);
             Idx : constant I64 := Off + Bit / 64;
             Sh : constant Natural := Natural (Bit mod 64);
             V : constant U64 := Shift_Right (C.Data (Idx), Sh) or Shift_Left (Shift_Left (C.Data (Idx + 1), 1), 63 - Sh);
@@ -127,7 +116,48 @@ package body Level is
             Outp (Outp'First + I) := As_I32 (U32'Mod (V and Mask) + Base);
          end;
       end loop;
-   end Unpack_Sel;
+   end Sel_Bits;
+
+   procedure Prefix_Sum (Outp : in out I32_Vec; N : I64; First : I32) is
+      V : I32 := First;
+   begin
+      Outp (Outp'First) := First;
+      for I in Outp'First + 1 .. Outp'First + N - 1 loop
+         V := V + Outp (I);
+         Outp (I) := V;
+      end loop;
+   end Prefix_Sum;
+
+   ------------------------------------------------------------------------------------------------ produit scalaire
+   --  Seize voies : la composante K va à l'accumulateur K mod 16 ; puis réduction par moitiés. C'est la forme que le
+   --  compilateur vectorise sans avoir le droit de réordonner des additions flottantes.
+   type Vk_Vec is array (0 .. VK_DIM - 1) of F32;
+   type Vk_Ptr is access all Vk_Vec;
+   function To_Vk is new Ada.Unchecked_Conversion (Address, Vk_Ptr);
+
+   function Dot_Vec (X, Y : Vk_Vec) return F32 is
+      S : array (0 .. 15) of F32 := [others => 0.0];
+      T : array (0 .. 7) of F32;
+      U : array (0 .. 3) of F32;
+   begin
+      for K in 0 .. VK_DIM / 16 - 1 loop
+         for J in S'Range loop
+            S (J) := S (J) + X (16 * K + J) * Y (16 * K + J);
+         end loop;
+      end loop;
+      for J in T'Range loop
+         pragma Loop_Optimize (No_Unroll, Vector);  --  sans quoi les additions des moitiés restent scalaires
+         T (J) := S (J) + S (J + 8);
+      end loop;
+      for J in U'Range loop
+         pragma Loop_Optimize (No_Unroll, Vector);
+         U (J) := T (J) + T (J + 4);
+      end loop;
+      return (U (0) + U (2)) + (U (1) + U (3));
+   end Dot_Vec;
+   pragma Inline (Dot_Vec);
+
+   function Dot (A, B : Address) return F32 is (Dot_Vec (To_Vk (A).all, To_Vk (B).all));
 
    ------------------------------------------------------------------------------------------------ sélection
    --  1 si Lo <= V <= Hi, 0 sinon, par l'arithmétique seule : V - Lo et Hi - V, calculés sur 64 bits, sont tous deux
