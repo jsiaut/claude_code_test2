@@ -1,6 +1,6 @@
 # Historique de l'étude et archive
 
-*État au 29 novembre 2026. Le dépôt ne garde que ce qui sert au classement publié : la v7, le banc OLAP
+*État au 30 novembre 2026. Le dépôt ne garde que ce qui sert au classement publié : la v7, le banc OLAP
 ([`V7.md`](V7.md)). Ce document dit d'où vient l'étude, ce que ses étapes précédentes ont établi, et où retrouver
 tout ce qui a quitté la branche. Les étapes v1 à v6.1 répondaient à une question plus large, par une autre méthode
 (sept noyaux, un code naturel, une grille jugée) : leurs classements ne se comparent pas à celui de la v7.*
@@ -82,7 +82,8 @@ fichier retiré s'y relit par `git show be0936f:<chemin>` (`docs/V6_1.md`).
 | 27 novembre | v5.4 : l'erreur de mesure que le tri a retrouvée sur K1 de Go est corrigée ; Go est remesuré à part hors de l'expérience `simd` de sa chaîne, à côté de son binaire de la campagne et de C | la construction de Go en deux binaires ; le pont par une cellule de C ; les calculs « Go de la campagne » et « Campagne telle que mesurée » | `docs/V5_4.md` |
 | 27 novembre | v6 : Python, JavaScript, PHP, BQN et Lua retirés du banc, sans mesure nouvelle ; le classement porte sur 20 langages | le périmètre ; les références prises parmi 20 langages ; deux classes de bruit au lieu de trois | `docs/V6.md` |
 | 28 novembre | v6.1 : OxCaml à la place d'OCaml ; il est mesuré à part, à côté d'OCaml 5.5.2 pris pour témoin et de C pris pour pont : le classement publié | le transport d'un langage entier, par témoin pour la source commune et par pont pour ses formes propres ; la règle de la grille pour les extensions d'OxCaml ; la réplication sur les langages communs aux deux campagnes | `docs/V6_1.md` |
-| 28 et 29 novembre | v7 : l'étude recentrée sur l'OLAP à un nœud ; dix requêtes de TPC-H et de ClickBench écrites dans les vingt langages selon une même architecture, DuckDB et ClickHouse pour repère, une note faite de mesures seules : le classement publié | tout : voir [`V7.md`](V7.md) et [`../olap/SPEC.md`](../olap/SPEC.md) | dans le dépôt |
+| 28 et 29 novembre | v7 : l'étude recentrée sur l'OLAP à un nœud ; dix requêtes de TPC-H et de ClickBench écrites dans les vingt langages selon une même architecture, DuckDB et ClickHouse pour repère, une note faite de mesures seules | tout : voir [`V7.md`](V7.md) et [`../olap/SPEC.md`](../olap/SPEC.md) | dans le dépôt |
+| 29 et 30 novembre | v7.1 : une onzième requête, un grand tri ; le niveau spécialisé écrit dans cinq langages de plus (douze) ; Java lit sa mémoire hors tas par `sun.misc.Unsafe` ; le décodage aux positions retenues reçoit l'indication de non-recouvrement en D, Zig, Odin et Nim ; nouvelle campagne complète : le classement publié | [`V7.md`](V7.md), 23 et 24 | dans le dépôt |
 
 Le classement de la v3 a été publié du 30 octobre au 23 novembre, avec ses notes et ses errata
 (`docs/RANKING_V3.md`, `results/report_v3.md`).
