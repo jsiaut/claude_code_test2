@@ -1,0 +1,470 @@
+--  v7 : niveau spécialisé des primitives du banc OLAP en Ada (olap/SPEC.md, 7), sous-unité compilée à la place de
+--  engine-level_p.adb. Même plan, mêmes structures, mêmes fonctions de hachage ; AVX-512 (F, BW, DQ, VL, VBMI).
+--
+--    0. décodage : seize valeurs à la fois, par permutation d'octets et décalages variables ; aux positions
+--       retenues, huit valeurs à la fois, leurs mots lus par rassemblement (la référence laisse cette boucle à
+--       son compilateur, qui la vectorise ainsi ; GNAT ne le fait pas) ;
+--    1. sélection : comparaison de 16 valeurs et compression des positions retenues (vpcompressd) ;
+--    2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
+--    3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
+--    4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
+--    5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans engine.adb, sous
+--       Special).
+--
+--  Le langage n'a pas de type vectoriel. GNAT en fait un d'un tableau (attribut vector_type), et laisse importer
+--  les fonctions intégrées de GCC une à une (convention Intrinsic), avec le profil que GCC leur donne : ce sont les
+--  formes masquées qu'emploient ses propres en-têtes. Les opérateurs définis ici les habillent.
+separate (Engine)
+package body Level is
+
+   function Name return Character is ('s');
+   function Special return Boolean is (True);
+
+   subtype U16 is Unsigned_16;
+   subtype I8 is Integer_8;
+   function As_I8 is new Ada.Unchecked_Conversion (U8, I8);
+   type B64 is array (0 .. 63) of I8 with Alignment => 64;   --  64 octets (signés : le profil des fonctions de GCC)
+   type V16 is array (0 .. 15) of I32 with Alignment => 64;  --  16 entiers de 32 bits
+   type L8 is array (0 .. 7) of I64 with Alignment => 64;    --  8 entiers de 64 bits
+   type Y8 is array (0 .. 7) of I32 with Alignment => 32;    --  8 entiers de 32 bits (256 bits)
+   pragma Machine_Attribute (B64, "vector_type");
+   pragma Machine_Attribute (B64, "may_alias");
+   pragma Machine_Attribute (V16, "vector_type");
+   pragma Machine_Attribute (V16, "may_alias");
+   pragma Machine_Attribute (L8, "vector_type");
+   pragma Machine_Attribute (L8, "may_alias");
+   pragma Machine_Attribute (Y8, "vector_type");
+   pragma Machine_Attribute (Y8, "may_alias");
+   function To_V16 is new Ada.Unchecked_Conversion (B64, V16);
+   function To_L8 is new Ada.Unchecked_Conversion (B64, L8);
+
+   --  Fonctions intégrées de GCC. Formes masquées : (opérandes, valeur des voies hors masque, masque).
+   function Load8 (P : Address; W : B64; M : U64) return B64
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_loaddquqi512_mask";
+   function Load32 (P : Address; W : V16; M : U16) return V16
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_loaddqusi512_mask";
+   function Load32 (P : Address; W : Y8; M : U8) return Y8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_loaddqusi256_mask";
+   function Load64 (P : Address; W : L8; M : U8) return L8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_loaddqudi512_mask";
+   procedure Store32 (P : Address; A : V16; M : U16)
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_storedqusi512_mask";
+   procedure Store32 (P : Address; A : Y8; M : U8)
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_storedqusi256_mask";
+   procedure Compress_Store (P : Address; A : V16; M : U16)
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_compressstoresi512_mask";
+   procedure Stream_Store (P : Address; A : L8)
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_movntdq512";
+   procedure Sfence with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_sfence";
+   procedure Builtin_Prefetch (A : Address; Write, Locality : Integer)
+     with Import, Convention => Intrinsic, External_Name => "__builtin_prefetch";
+   function Popcount (X : U32) return Integer
+     with Import, Convention => Intrinsic, External_Name => "__builtin_popcount";
+   function Permute8 (X, Idx, W : B64; M : U64) return B64
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_permvarqi512_mask";
+   function Srlv32 (X, Count, W : V16; M : U16) return V16
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_psrlv16si_mask";
+   function Srlv64 (X, Count, W : L8; M : U8) return L8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_psrlv8di_mask";
+   function Sllv64 (X, Count, W : L8; M : U8) return L8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_psllv8di_mask";
+   function And32 (A, B, W : V16; M : U16) return V16
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_pandd512_mask";
+   function And64 (A, B, W : L8; M : U8) return L8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_pandq512_mask";
+   function Or64 (A, B, W : L8; M : U8) return L8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_porq512_mask";
+   function Add32 (A, B, W : V16; M : U16) return V16
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_paddd512_mask";
+   function Add32 (A, B, W : Y8; M : U8) return Y8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_paddd256_mask";
+   function Add64 (A, B, W : L8; M : U8) return L8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_paddq512_mask";
+   function Sub64 (A, B, W : L8; M : U8) return L8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_psubq512_mask";
+   function Mul64 (A, B, W : L8; M : U8) return L8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_pmullq512_mask";
+   function Widen (X : Y8; W : L8; M : U8) return L8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_pmovsxdq512_mask";
+   function Narrow (X : L8; W : Y8; M : U8) return Y8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_pmovqd512_mask";
+   function Cmp8 (A, B : B64; Op : Integer; M : U64) return U64
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_cmpb512_mask";
+   function Cmp32 (A, B : V16; Op : Integer; M : U16) return U16
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_cmpd512_mask";
+   function Cmp32 (A, B : Y8; Op : Integer; M : U8) return U8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_cmpd256_mask";
+   function Gather64 (W : L8; Base : Address; Idx : L8; M : I8; Scale : Integer) return L8  --  masque signé, ici
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_gatherdiv8di";
+   function Fill8 (X : I8; W : B64; M : U64) return B64
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_pbroadcastb512_gpr_mask";
+   function Fill32 (X : I32; W : V16; M : U16) return V16
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_pbroadcastd512_gpr_mask";
+   function Fill32 (X : I32; W : Y8; M : U8) return Y8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_pbroadcastd256_gpr_mask";
+   function Fill64 (X : I64; W : L8; M : U8) return L8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_pbroadcastq512_gpr_mask";
+   EQ : constant := 0;  --  opérations de comparaison
+   LE : constant := 2;
+   GE : constant := 5;
+
+   Zero8 : constant B64 := [others => 0];
+   Zero32 : constant V16 := [others => 0];
+   Zero32y : constant Y8 := [others => 0];
+   Zero64 : constant L8 := [others => 0];
+
+   Iota : constant V16 := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+
+   --  Une même valeur dans toutes les voies. Par la fonction intégrée : écrit en agrégat, un vecteur de 512 bits est
+   --  bâti en deux moitiés sur la pile, puis relu d'un trait.
+   function Fill (X : U8) return B64 is (Fill8 (As_I8 (X), Zero8, U64'Last)) with Inline;
+   function Fill (X : I32) return V16 is (Fill32 (X, Zero32, 16#FFFF#)) with Inline;
+   function Fill (X : I32) return Y8 is (Fill32 (X, Zero32y, 16#FF#)) with Inline;
+   function Fill (X : I64) return L8 is (Fill64 (X, Zero64, 16#FF#)) with Inline;
+   function "+" (A, B : V16) return V16 is (Add32 (A, B, A, 16#FFFF#)) with Inline;
+   function "+" (A, B : Y8) return Y8 is (Add32 (A, B, A, 16#FF#)) with Inline;
+   function "-" (A, B : L8) return L8 is (Sub64 (A, B, A, 16#FF#)) with Inline;
+   function "*" (A, B : L8) return L8 is (Mul64 (A, B, A, 16#FF#)) with Inline;
+   function "and" (A, B : V16) return V16 is (And32 (A, B, A, 16#FFFF#)) with Inline;
+   function "and" (A, B : L8) return L8 is (And64 (A, B, A, 16#FF#)) with Inline;
+   function "or" (A, B : L8) return L8 is (Or64 (A, B, A, 16#FF#)) with Inline;
+   function Shr (X, Count : V16) return V16 is (Srlv32 (X, Count, X, 16#FFFF#)) with Inline;  --  voie par voie
+   function Shr (X, Count : L8) return L8 is (Srlv64 (X, Count, X, 16#FF#)) with Inline;
+   function Shl (X, Count : L8) return L8 is (Sllv64 (X, Count, X, 16#FF#)) with Inline;
+   function Widen (X : Y8) return L8 is (Widen (X, Zero64, 16#FF#)) with Inline;    --  32 bits étendus à 64, signés
+   function Narrow (X : L8) return Y8 is (Narrow (X, Zero32y, 16#FF#)) with Inline;
+   function Load (P : Address) return V16 is (Load32 (P, Zero32, 16#FFFF#)) with Inline;
+   function Load (P : Address) return Y8 is (Load32 (P, Zero32y, 16#FF#)) with Inline;
+   function Load (P : Address) return L8 is (Load64 (P, Zero64, 16#FF#)) with Inline;
+   function Load (P : Address) return B64 is (Load8 (P, Zero8, U64'Last)) with Inline;
+   --  Voies qui portent encore une ligne, quand il en reste Left.
+   function Live16 (Left : I64) return U16 is
+     (if Left >= 16 then 16#FFFF# else Shift_Left (U16'(1), Natural (Left)) - 1) with Inline;
+   function Live8 (Left : I64) return U8 is
+     (if Left >= 8 then 16#FF# else Shift_Left (U8'(1), Natural (Left)) - 1) with Inline;
+
+   procedure Prefetch (A : Address) is
+   begin
+      Builtin_Prefetch (A, 0, 3);
+   end Prefetch;
+
+   ------------------------------------------------------------------------------------------------ 0. décodage
+   --  Seize valeurs à la fois (largeur de 25 bits au plus) : elles occupent 2 x largeur octets ; une permutation
+   --  d'octets (vpermb) amène dans chaque voie de 32 bits les 4 octets où commence sa valeur, un décalage variable
+   --  la cale, un masque la borne. Au-delà de 25 bits : huit valeurs à la fois dans des voies de 64 bits.
+   type Unpack_Entry is record
+      Idx : B64;
+      Sh32 : V16;
+      Sh64 : L8;
+   end record;
+   Unpack_Tab : array (1 .. 32) of Unpack_Entry;
+
+   procedure Unpack_Tables is
+   begin
+      for W in 1 .. 32 loop
+         if W <= 25 then
+            for J in 0 .. 15 loop
+               for K in 0 .. 3 loop
+                  Unpack_Tab (W).Idx (4 * J + K) := I8 (J * W / 8 + K);
+               end loop;
+               Unpack_Tab (W).Sh32 (J) := I32 (J * W mod 8);
+            end loop;
+         else
+            for J in 0 .. 7 loop
+               for K in 0 .. 7 loop
+                  Unpack_Tab (W).Idx (8 * J + K) := I8 (J * W / 8 + K);
+               end loop;
+               Unpack_Tab (W).Sh64 (J) := I64 (J * W mod 8);
+            end loop;
+         end if;
+      end loop;
+   end Unpack_Tables;
+
+   --  Décode N valeurs du bloc B à partir de la ligne Start (multiple de 64) ; écrit des groupes entiers de 16.
+   procedure Unpack (C : Col; B : I64; Start, N : I64; Outp : in out I32_Vec) is
+      E : Dir_Entry renames C.Dir (B);
+      W : constant Natural := Natural (E.Width);
+      Base : constant V16 := Fill (As_I32 (U32'Mod (E.Lo)));
+      I : I64 := 0;
+   begin
+      if W = 0 then
+         while I < N loop
+            Store32 (Outp (Outp'First + I)'Address, Base, 16#FFFF#);
+            I := I + 16;
+         end loop;
+         return;
+      end if;
+      declare
+         T : Unpack_Entry renames Unpack_Tab (W);
+         P : Address := C.Data (E.Data_Off / 8 + Start / 64 * I64 (W))'Address;
+      begin
+         if W <= 25 then
+            declare
+               Mask : constant V16 := Fill (I32 (2 ** W - 1));
+               --  octets lus : pas au-delà de ce que le format garantit
+               Need : constant U64 := Shift_Left (U64'(1), 2 * W + 4) - 1;
+            begin
+               while I < N loop
+                  Store32 (Outp (Outp'First + I)'Address,
+                           (Shr (To_V16 (Permute8 (Load8 (P, Zero8, Need), T.Idx, Zero8, U64'Last)), T.Sh32) and Mask)
+                           + Base, 16#FFFF#);
+                  P := P + Storage_Offset (2 * W);
+                  I := I + 16;
+               end loop;
+            end;
+         else
+            declare
+               Mask : constant L8 := Fill (I64 (2) ** W - 1);
+               Base8 : constant Y8 := Fill (As_I32 (U32'Mod (E.Lo)));
+               Need : constant U64 := Shift_Left (U64'(1), W + 8) - 1;
+            begin
+               while I < N loop
+                  Store32 (Outp (Outp'First + I)'Address,
+                           Narrow (Shr (To_L8 (Permute8 (Load8 (P, Zero8, Need), T.Idx, Zero8, U64'Last)), T.Sh64)
+                                   and Mask) + Base8, 16#FF#);
+                  P := P + Storage_Offset (W);
+                  I := I + 8;
+               end loop;
+            end;
+         end if;
+      end;
+   end Unpack;
+
+   --  Décode les valeurs du bloc B aux positions Pos (lignes dans le bloc), dans l'ordre. Huit positions à la fois :
+   --  les deux mots où tient chaque valeur sont lus par rassemblement, dans les seules voies qui portent une ligne.
+   procedure Unpack_Sel (C : Col; B : I64; Pos : I32_Vec; N : I64; Outp : in out I32_Vec) is
+      E : Dir_Entry renames C.Dir (B);
+      W : constant Natural := Natural (E.Width);
+      Base : constant Y8 := Fill (As_I32 (U32'Mod (E.Lo)));
+      I : I64 := 0;
+   begin
+      if W = 0 then
+         while I < N loop
+            Store32 (Outp (Outp'First + I)'Address, Base, 16#FF#);
+            I := I + 8;
+         end loop;
+         return;
+      end if;
+      declare
+         Words : constant Address := C.Data (E.Data_Off / 8)'Address;
+         Vw : constant L8 := Fill (I64 (W));
+         Mask : constant L8 := Fill (I64 (2) ** W - 1);
+         C1 : constant L8 := Fill (1);
+         C6 : constant L8 := Fill (6);
+         C63 : constant L8 := Fill (63);
+         Live : U8;
+         Bit, Idx, Sh, V : L8;
+      begin
+         while I < N loop
+            Live := Live8 (N - I);
+            Bit := Widen (Load32 (Pos (Pos'First + I)'Address, Zero32y, Live)) * Vw;
+            Idx := Shr (Bit, C6);
+            Sh := Bit and C63;
+            V := Shr (Gather64 (Zero64, Words, Idx, As_I8 (Live), 8), Sh)
+              or Shl (Shl (Gather64 (Zero64, Words + 8, Idx, As_I8 (Live), 8), C1), C63 - Sh);
+            Store32 (Outp (Outp'First + I)'Address, Narrow (V and Mask) + Base, 16#FF#);
+            I := I + 8;
+         end loop;
+      end;
+   end Unpack_Sel;
+
+   ------------------------------------------------------------------------------------------------ 1. sélection
+   --  Masque des valeurs de V (I ..) comprises entre Lo et Hi, parmi celles qui restent.
+   function Between (P : Address; Lo, Hi : V16; Left : I64) return U16 is
+      X : constant V16 := Load (P);
+   begin
+      return Cmp32 (X, Lo, GE, Live16 (Left)) and Cmp32 (X, Hi, LE, 16#FFFF#);
+   end Between;
+   pragma Inline (Between);
+
+   function Sel_Between (V : I32_Vec; N : I64; Lo, Hi : I32; Base : I64; Pos : in out I32_Vec) return I64 is
+      Vlo : constant V16 := Fill (Lo);
+      Vhi : constant V16 := Fill (Hi);
+      Step : constant V16 := Fill (16);
+      Idx : V16 := Fill (I32 (Base)) + Iota;
+      K : I64 := 0;
+      I : I64 := 0;
+      M : U16;
+   begin
+      while I < N loop
+         M := Between (V (V'First + I)'Address, Vlo, Vhi, N - I);
+         Compress_Store (Pos (Pos'First + K)'Address, Idx, M);
+         K := K + I64 (Popcount (U32 (M)));
+         Idx := Idx + Step;
+         I := I + 16;
+      end loop;
+      return K;
+   end Sel_Between;
+
+   function Keep_Between
+     (V, Pos_In, Pay_In : I32_Vec; N : I64; Lo, Hi : I32; Pos_Out, Pay_Out : in out I32_Vec) return I64
+   is
+      Vlo : constant V16 := Fill (Lo);
+      Vhi : constant V16 := Fill (Hi);
+      K : I64 := 0;
+      I : I64 := 0;
+      M : U16;
+   begin
+      while I < N loop
+         M := Between (V (V'First + I)'Address, Vlo, Vhi, N - I);
+         Compress_Store (Pos_Out (Pos_Out'First + K)'Address, Load (Pos_In (Pos_In'First + I)'Address), M);
+         Compress_Store (Pay_Out (Pay_Out'First + K)'Address, Load (Pay_In (Pay_In'First + I)'Address), M);
+         K := K + I64 (Popcount (U32 (M)));
+         I := I + 16;
+      end loop;
+      return K;
+   end Keep_Between;
+
+   ------------------------------------------------------------------------------------------------ 2. agrégation de T1
+   --  Huit lignes à la fois : pour chacun des six groupes, un masque et cinq additions masquées. Les accumulateurs
+   --  d'un groupe sont un enregistrement, et les six groupes six variables : dans un tableau, le compilateur les
+   --  gardait aussi en mémoire, récrits à chaque tour.
+   procedure T1_Aggregate
+     (Agg : in out Agg1_Array; Grp, Qty, Ext, Disc : I32_Vec; Dp, Ch : I64_Vec; Has_Ship : Boolean;
+      Ship : I32_Vec; Cut : I32; N : I64; Sel : in out I32_Vec)
+   is
+      pragma Unreferenced (Sel);
+      type Sums is record
+         Qty, Base, Disc_Price, Charge, Disc : L8 := Zero64;
+         Count : I64 := 0;
+      end record;
+      S0, S1, S2, S3, S4, S5 : Sums;
+      Vcut : constant Y8 := Fill (Cut);
+      I : I64 := 0;
+      Live : U8;
+      G8 : Y8;
+      Q, E, D, X, Y : L8;
+
+      procedure Add (S : in out Sums; G : I32) with Inline_Always is
+         M : constant U8 := Cmp32 (G8, Fill (G), EQ, Live);
+      begin
+         S.Qty := Add64 (S.Qty, Q, S.Qty, M);
+         S.Base := Add64 (S.Base, E, S.Base, M);
+         S.Disc_Price := Add64 (S.Disc_Price, X, S.Disc_Price, M);
+         S.Charge := Add64 (S.Charge, Y, S.Charge, M);
+         S.Disc := Add64 (S.Disc, D, S.Disc, M);
+         S.Count := S.Count + I64 (Popcount (U32 (M)));
+      end Add;
+
+      function Sum (V : L8) return I64 is (V (0) + V (1) + V (2) + V (3) + V (4) + V (5) + V (6) + V (7)) with Inline;
+      procedure Flush (A : in out Agg1; S : Sums) with Inline_Always is
+      begin
+         A.Qty := A.Qty + Sum (S.Qty);
+         A.Base := A.Base + Sum (S.Base);
+         A.Disc_Price := A.Disc_Price + Sum (S.Disc_Price);
+         A.Charge := A.Charge + Sum (S.Charge);
+         A.Disc := A.Disc + Sum (S.Disc);
+         A.Count := A.Count + S.Count;
+      end Flush;
+   begin
+      while I < N loop
+         Live := Live8 (N - I);
+         if Has_Ship then
+            Live := Cmp32 (Y8'(Load (Ship (I)'Address)), Vcut, LE, Live);
+         end if;
+         G8 := Load (Grp (I)'Address);
+         Q := Widen (Y8'(Load (Qty (I)'Address)));
+         E := Widen (Y8'(Load (Ext (I)'Address)));
+         D := Widen (Y8'(Load (Disc (I)'Address)));
+         X := Load (Dp (I)'Address);
+         Y := Load (Ch (I)'Address);
+         Add (S0, 0);
+         Add (S1, 1);
+         Add (S2, 2);
+         Add (S3, 3);
+         Add (S4, 4);
+         Add (S5, 5);
+         I := I + 8;
+      end loop;
+      Flush (Agg (0), S0);
+      Flush (Agg (1), S1);
+      Flush (Agg (2), S2);
+      Flush (Agg (3), S3);
+      Flush (Agg (4), S4);
+      Flush (Agg (5), S5);
+   end T1_Aggregate;
+
+   ------------------------------------------------------------------------------------------------ 3. sous-chaînes
+   --  Candidates parmi les 64 positions qui partent de P : premier octet de l'aiguille en P + i, dernier en
+   --  P + i + M - 1.
+   function Search_Step return I64 is (64);
+   function Search_Candidates (P : Address; M : I64; C0, C1 : U8) return U64 is
+     (Cmp8 (Load (P), Fill (C0), EQ, U64'Last) and Cmp8 (Load (P + Storage_Offset (M - 1)), Fill (C1), EQ, U64'Last));
+
+   ------------------------------------------------------------------------------------------------ 4. répartition
+   --  Chaque partition a un tampon de 64 octets ; plein, il part d'un trait dans le morceau, sans passer par le
+   --  cache. La taille d'un tuple divise 64.
+   procedure Parts_Init (P : in out Parts; A : Natural; Tsize : I64) is
+   begin
+      if P.Wc = Null_Address then
+         P.Wc := Huge_Alloc (64 * NPART);
+      end if;
+      P.Cur := [others => Null_Address];
+      P.Lim := [others => Null_Address];
+      P.Head := [others => Null_Address];
+      P.Tail := [others => Null_Address];
+      P.Fill := [others => 0];
+      P.Tsize := Tsize;
+      P.Arena := A;
+   end Parts_Init;
+
+   procedure Parts_Chunk (P : in out Parts; K : Natural) is
+      Ch : constant Address := Arena_Alloc (Arenas (P.Arena), 64 + CHUNK);
+      C : constant PChunk_Ptr := To_Chunk (Ch);
+   begin
+      C.Next := Null_Address;
+      C.Used := 0;
+      if P.Tail (K) /= Null_Address then
+         To_Chunk (P.Tail (K)).Used := I32 (P.Cur (K) - (P.Tail (K) + 64));
+         To_Chunk (P.Tail (K)).Next := Ch;
+      else
+         P.Head (K) := Ch;
+      end if;
+      P.Tail (K) := Ch;
+      P.Cur (K) := Ch + 64;
+      P.Lim (K) := P.Cur (K) + CHUNK;
+   end Parts_Chunk;
+
+   function Parts_Push (P : in out Parts; K : Natural) return Address is
+      W : constant Address := P.Wc + Storage_Offset (64 * K);
+      F : Storage_Offset := Storage_Offset (P.Fill (K));
+   begin
+      if F = 64 then  --  tampon plein : il est vidé avant de resservir
+         if P.Cur (K) = P.Lim (K) then
+            Parts_Chunk (P, K);
+         end if;
+         Stream_Store (P.Cur (K), Load (W));
+         P.Cur (K) := P.Cur (K) + 64;
+         F := 0;
+      end if;
+      P.Fill (K) := U8 (F + Storage_Offset (P.Tsize));
+      return W + F;
+   end Parts_Push;
+
+   procedure Parts_Close (P : in out Parts) is
+   begin
+      for K in 0 .. NPART - 1 loop
+         if P.Fill (K) /= 0 then
+            if P.Cur (K) = P.Lim (K) then
+               Parts_Chunk (P, K);
+            end if;
+            declare
+               F : constant Storage_Offset := Storage_Offset (P.Fill (K));
+               Src : Storage_Array (1 .. F) with Import, Address => P.Wc + Storage_Offset (64 * K);
+               Dst : Storage_Array (1 .. F) with Import, Address => P.Cur (K);
+            begin
+               Dst := Src;
+               P.Cur (K) := P.Cur (K) + F;
+               P.Fill (K) := 0;
+            end;
+         end if;
+         if P.Tail (K) /= Null_Address then
+            To_Chunk (P.Tail (K)).Used := I32 (P.Cur (K) - (P.Tail (K) + 64));
+         end if;
+      end loop;
+      Sfence;
+   end Parts_Close;
+
+begin
+   Unpack_Tables;
+end Level;

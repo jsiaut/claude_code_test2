@@ -103,6 +103,32 @@ package body Level is
       end if;
    end Unpack;
 
+   --  Décode les valeurs du bloc B aux positions Pos (lignes dans le bloc), dans l'ordre.
+   procedure Unpack_Sel (C : Col; B : I64; Pos : I32_Vec; N : I64; Outp : in out I32_Vec) is
+      E : Dir_Entry renames C.Dir (B);
+      W : constant I64 := I64 (E.Width);
+      Base : constant U32 := U32'Mod (E.Lo);
+      Mask : constant U64 := Shift_Left (U64'(1), Natural (W)) - 1;
+      Off : constant I64 := E.Data_Off / 8;
+   begin
+      if W = 0 then
+         for I in 0 .. N - 1 loop
+            Outp (Outp'First + I) := As_I32 (Base);
+         end loop;
+         return;
+      end if;
+      for I in 0 .. N - 1 loop
+         declare
+            Bit : constant I64 := I64 (Pos (Pos'First + I)) * W;
+            Idx : constant I64 := Off + Bit / 64;
+            Sh : constant Natural := Natural (Bit mod 64);
+            V : constant U64 := Shift_Right (C.Data (Idx), Sh) or Shift_Left (Shift_Left (C.Data (Idx + 1), 1), 63 - Sh);
+         begin
+            Outp (Outp'First + I) := As_I32 (U32'Mod (V and Mask) + Base);
+         end;
+      end loop;
+   end Unpack_Sel;
+
    ------------------------------------------------------------------------------------------------ sélection
    --  1 si Lo <= V <= Hi, 0 sinon, par l'arithmétique seule : V - Lo et Hi - V, calculés sur 64 bits, sont tous deux
    --  positifs ou nuls quand V est dans l'intervalle ; le bit de signe de leur « ou » dit le contraire.

@@ -715,6 +715,8 @@ package body Engine is
       function Special return Boolean with Inline;
       --  Décode N valeurs du bloc B à partir de la ligne Start (multiple de 64) ; écrit des groupes entiers de 64.
       procedure Unpack (C : Col; B : I64; Start, N : I64; Outp : in out I32_Vec);
+      --  Décode les valeurs du bloc B aux positions Pos (lignes dans le bloc), dans l'ordre.
+      procedure Unpack_Sel (C : Col; B : I64; Pos : I32_Vec; N : I64; Outp : in out I32_Vec);
       --  Positions (Base + I) des valeurs V (I) comprises entre Lo et Hi, bornes comprises ; sans branchement.
       function Sel_Between (V : I32_Vec; N : I64; Lo, Hi : I32; Base : I64; Pos : in out I32_Vec) return I64;
       --  Parmi N entrées (position, charge) : garde celles dont la valeur V (I) est entre Lo et Hi.
@@ -736,32 +738,6 @@ package body Engine is
 
    package body Level is separate;
    use Level;
-
-   --  Décode les valeurs du bloc B aux positions Pos (lignes dans le bloc), dans l'ordre.
-   procedure Unpack_Sel (C : Col; B : I64; Pos : I32_Vec; N : I64; Outp : in out I32_Vec) is
-      E : Dir_Entry renames C.Dir (B);
-      W : constant I64 := I64 (E.Width);
-      Base : constant U32 := U32'Mod (E.Lo);
-      Mask : constant U64 := Shift_Left (U64'(1), Natural (W)) - 1;
-      Off : constant I64 := E.Data_Off / 8;
-   begin
-      if W = 0 then
-         for I in 0 .. N - 1 loop
-            Outp (Outp'First + I) := As_I32 (Base);
-         end loop;
-         return;
-      end if;
-      for I in 0 .. N - 1 loop
-         declare
-            Bit : constant I64 := I64 (Pos (Pos'First + I)) * W;
-            Idx : constant I64 := Off + Bit / 64;
-            Sh : constant Natural := Natural (Bit mod 64);
-            V : constant U64 := Shift_Right (C.Data (Idx), Sh) or Shift_Left (Shift_Left (C.Data (Idx + 1), 1), 63 - Sh);
-         begin
-            Outp (Outp'First + I) := As_I32 (U32'Mod (V and Mask) + Base);
-         end;
-      end loop;
-   end Unpack_Sel;
 
    ------------------------------------------------------------------------------------------------ résultat
    Res : Unbounded_String;

@@ -84,6 +84,8 @@ SIMD = {
     "odin": r"\bsimd\.\w+|#simd\[|\bintrinsics\.(unaligned_load|unaligned_store|non_temporal_store|prefetch_read_data|count_ones)|_mm_sfence",
     "c3": r"\[<\d+>\]|\bswizzle\(|\bmem::(load|store)\(|\.comp_(eq|ge|le|lt)\(|\.mask_to_int\(|\bmath::select\(|@prefetch\(",
     "mojo": r"\b(I16|U16|I8|L8|W8|B64)\b|\bSIMD\[|\b(compressed_store|pack_bits|permute_bytes|stream_store|fetch)\(|\bprefetch\[",
+    "ada": r"\b(V16|L8|Y8|B64)\b|\b(Store32|Compress_Store|Stream_Store|Permute8|Widen|Narrow|Cmp8|Cmp32|Gather64|Fill(8|32|64)?|"
+           r"Add32|Add64|Sub64|Mul64|And32|And64|Or64|Srlv32|Srlv64|Sllv64|Sfence|Builtin_Prefetch|Prefetch|Search_Candidates)\b",
     "oxcaml": r"\b(get|set|ld|load)(128|256)q?\b|\bstore_nt\b|\b(splat|broadcast|low|const)(8|32|64)\b|\b(narrow|shuffle8|permute32|"
               r"and256|or256|add32h?|add64|sub64|mul_even(_u)?|s[rl]lv(32|64)|s[rl]li64|cmpgt(32|64)|cmpeq8|movemask(8|32)|"
               r"cvtsx|gather|candidates|prefetch(_addr)?)\b",

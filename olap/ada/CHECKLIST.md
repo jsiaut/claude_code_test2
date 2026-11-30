@@ -2,10 +2,16 @@
 
 * **Chaîne** : GNAT 16.2.0 (GCC), Ada 2022, `-O3 -march=native -gnatn`.
 * **Bibliothèques tierces** : aucune.
-* **Niveaux** : portable. Le niveau spécialisé n'est pas écrit (voir les manques).
+* **Niveaux** : portable (`engine-level_p.adb`) et spécialisé (`engine-level_s.adb`) : une sous-unité, dont le
+  fichier est choisi à la compilation. Tout ce que spécialise la référence l'est : décodage, sélection, agrégation
+  de T1, recherche de sous-chaîne, répartition par tampons et écriture non temporelle, préchargement ; s'y ajoute le
+  décodage aux positions retenues, que le compilateur de la référence vectorise seul et pas GNAT.
 * **Échappatoires** : `pragma Suppress (All_Checks)` (aucune vérification à l'exécution) ; `Ada.Unchecked_Conversion`
   d'une adresse vers des pointeurs sur des tableaux à bornes fixes (colonnes chargées, arènes, tables, tampons) et
   entre entiers signés et non signés ; clauses d'adresse ; `posix_memalign`, `madvise` et `__builtin_ctzll` importés.
+  Au niveau spécialisé : quatre types vectoriels (un tableau portant l'attribut `vector_type` de GNAT), trente-trois
+  fonctions intégrées de GCC importées une à une (`Convention => Intrinsic`), et la conversion non vérifiée d'un
+  type vectoriel en un autre.
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -28,9 +34,30 @@
 
 **Manques.**
 
-* Niveau spécialisé : le langage n'a ni types vectoriels ni intrinsèques ; GNAT donne accès à ceux de GCC
-  (`pragma Import (Intrinsic, …)`, types vectoriels par `Machine_Attribute`), fonction par fonction et sans
-  documentation de leurs signatures. Ce niveau n'est pas écrit.
+* Le langage n'a ni types vectoriels ni intrinsèques ; GNAT donne accès à ceux de GCC (`Import` avec la convention
+  `Intrinsic`, types vectoriels par `Machine_Attribute`), fonction par fonction et sans documentation de leurs
+  signatures : elles se lisent dans les en-têtes C de GCC, dont ce sont les formes masquées.
 * Pas d'équivalent de `restrict` : le non-recouvrement des tableaux d'une primitive ne se dit que par leurs types.
 * Les comparaisons de chaînes sont celles des tableaux du langage : égalité de deux tranches (le compilateur appelle
   `memcmp`) et ordre lexicographique prédéfini.
+
+**Ce que le niveau spécialisé a appris** (30 novembre 2026, v7.2).
+
+* Tout s'écrit, par les fonctions intégrées de GCC : chacune s'importe avec le profil que lui donne le compilateur
+  (opérandes, valeur des voies hors masque, masque), et GNAT refuse un profil qui ne s'accorde pas (les octets d'un
+  vecteur sont signés ; le masque du rassemblement aussi, seul de son espèce). Des opérateurs (`+`, `and`, `Shr`)
+  les habillent : le niveau se lit comme celui de la référence. Mesuré hors campagne, moyenne géométrique des onze
+  requêtes : 1,03 fois le temps du niveau spécialisé de C à un fil, 1,02 à quatre ; ce niveau va 1,36 fois plus
+  vite que le niveau portable.
+* **Un vecteur de 512 bits ne s'écrit pas en agrégat.** `[others => X]` est bâti en deux moitiés de 256 bits sur la
+  pile, puis relu d'un trait : la lecture attend les deux écritures. Dans la boucle de recherche, C20 était à 1,58
+  fois le temps de C ; avec la fonction intégrée qui diffuse une valeur dans les voies, à 0,90.
+* Convertir une tranche de tableau en type vectoriel fait planter le compilateur (GNAT 16.2.0) : lectures et
+  écritures passent par les fonctions intégrées, avec une adresse.
+* Les trente accumulateurs de T1, écrits en tableau déroulé, étaient gardés en registres et aussi en mémoire,
+  récrits à chaque tour : T1 à 1,22. En six enregistrements locaux passés à une procédure intégrée, ils restent en
+  registres : 0,95.
+* Le décodage aux positions retenues, écrit avec des lectures par rassemblement, met T6 à égalité avec C (le niveau
+  portable y est à 1,2 fois le niveau portable de C).
+* Restent les agrégations par chaîne (C12 : 1,15 à 1,21 ; C33 : 1,07 à 1,14) et C36 (1,2) : l'écart y est celui du
+  niveau portable, dans le hachage et la comparaison des chaînes.
