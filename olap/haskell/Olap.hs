@@ -5,7 +5,7 @@
 -- build.sh compile sous ce nom. Paquets livrés avec GHC seulement (base, bytestring).
 --
 -- Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
---   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+--   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench) vk (SIFT1M)
 --   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 --              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 --
@@ -39,11 +39,15 @@ import System.IO
 import Text.Printf (printf)
 import UnpackGen (unpackWidth)
 
-pBits, vec, chunk, block, nPart, maxT, arenaBlock, hugePage :: Int
+pBits, vec, chunk, block, nPart, maxT, arenaBlock, hugePage, step, vkDim, vkK, vkTile :: Int
 pBits = 10                 -- bits de partition
 vec = 2048                 -- lignes d'un vecteur
 chunk = 16384              -- octets utiles d'un morceau de tampon de partition
 block = 65536              -- lignes d'un bloc : un morceau
+step = 2048                -- lignes entre deux jalons du format ; vec en est un multiple
+vkDim = 128                -- VK : composantes d'un vecteur
+vkK = 10                   -- VK : voisins gardés
+vkTile = 64                -- VK : vecteurs d'une tranche
 nPart = 1 `shiftL` pBits   -- partitions des grandes tables
 maxT = 64                  -- fils au plus
 arenaBlock = 32 `shiftL` 20  -- octets d'un bloc d'arène
@@ -206,7 +210,7 @@ arenaOf env tid = eArenas env `plusPtr` (64 * tid)
 {-# INLINE arenaOf #-}
 
 data S = S
-  { sA, sB, sC, sD, sE, sF, sG, sSel, sSel2, sPos :: !(Ptr Int32)
+  { sA, sB, sC, sD, sE, sF, sG, sSel, sSel2, sPos, sTmp :: !(Ptr Int32)
   , sX, sY :: !(Ptr Int64)
   , sH :: !(Ptr Word64)
   , sLen, sRows :: !(Ptr Int32)
@@ -214,7 +218,7 @@ data S = S
 
 scratchOf :: Env -> Int -> S
 scratchOf env tid =
-  S { sA = v 0, sB = v 1, sC = v 2, sD = v 3, sE = v 4, sF = v 5, sG = v 6, sSel = v 7, sSel2 = v 8, sPos = v 10
+  S { sA = v 0, sB = v 1, sC = v 2, sD = v 3, sE = v 4, sF = v 5, sG = v 6, sSel = v 7, sSel2 = v 8, sTmp = v 9, sPos = v 10
     , sX = at (11 * 4 * vec), sY = at (11 * 4 * vec + 8 * vec), sH = at (11 * 4 * vec + 16 * vec)
     , sLen = at (11 * 4 * vec + 24 * vec), sRows = at (11 * 4 * vec + 24 * vec + 4 * block) }
   where
@@ -268,9 +272,9 @@ addAt p o v = ri p o >>= \x -> wi p o (x + v)
 {-# INLINE addAt #-}
 
 -- ------------------------------------------------------------------------------------------------ colonnes
--- Une entrée du répertoire des blocs occupe 40 octets : minimum, maximum, position des données, position dans la
--- zone annexe, largeur et compte (32 bits chacun).
-data Col = Col { cNrows :: !Int, cNblocks :: !Int, cAuxCount :: !Int, cDir :: !P, cData :: !P, cAux :: !P }
+-- Une entrée du répertoire des blocs occupe 48 octets : minimum, maximum, position des données, position dans la
+-- zone annexe, puis largeur, compte, encodage et paramètre de l'encodage (32 bits chacun).
+data Col = Col { cKind :: !Int, cNrows :: !Int, cNblocks :: !Int, cAuxCount :: !Int, cDir :: !P, cData :: !P, cAux :: !P }
 
 colOpen :: Env -> String -> String -> IO Col
 colOpen env table name = do
@@ -281,7 +285,8 @@ colOpen env table name = do
   hClose h
   when (got /= size) (dieWith "lecture")
   magic <- r32 base 0
-  when (magic /= 0x3143534D) (dieWith "format")  -- « MSC1 »
+  when (magic /= 0x3243534D) (dieWith "format")  -- « MSC2 »
+  kind <- r32 base 4
   blk <- r32 base 12
   when (blk /= block) (dieWith "taille de bloc")
   let h64 i = ri base (16 + 8 * i)
@@ -291,16 +296,20 @@ colOpen env table name = do
   dat <- h64 3
   aux <- h64 4
   auxCount <- h64 5
-  return Col { cNrows = nrows, cNblocks = nblocks, cAuxCount = auxCount, cDir = base `plusPtr` dir
+  return Col { cKind = kind, cNrows = nrows, cNblocks = nblocks, cAuxCount = auxCount, cDir = base `plusPtr` dir
              , cData = base `plusPtr` dat, cAux = base `plusPtr` aux }
 
-eMin, eMax, eDataOff, eAuxOff, eWidth, eCount :: Col -> Int -> IO Int
-eMin c b = ri (cDir c) (40 * b)
-eMax c b = ri (cDir c) (40 * b + 8)
-eDataOff c b = ri (cDir c) (40 * b + 16)
-eAuxOff c b = ri (cDir c) (40 * b + 24)
-eWidth c b = r32 (cDir c) (40 * b + 32)
-eCount c b = r32 (cDir c) (40 * b + 36)
+eMin, eMax, eDataOff, eAuxOff, eWidth, eCount, eEnc, ePar :: Col -> Int -> IO Int
+eMin c b = ri (cDir c) (48 * b)
+eMax c b = ri (cDir c) (48 * b + 8)
+eDataOff c b = ri (cDir c) (48 * b + 16)
+eAuxOff c b = ri (cDir c) (48 * b + 24)
+eWidth c b = r32 (cDir c) (48 * b + 32)
+eCount c b = r32 (cDir c) (48 * b + 36)
+eEnc c b = r32 (cDir c) (48 * b + 40)
+ePar c b = r32 (cDir c) (48 * b + 44)
+{-# INLINE eEnc #-}
+{-# INLINE ePar #-}
 {-# INLINE eMin #-}
 {-# INLINE eMax #-}
 {-# INLINE eDataOff #-}
@@ -319,43 +328,122 @@ dictEntry c code = do
 fill :: Ptr Int32 -> Int -> Int32 -> IO ()
 fill out n v = forN n (\i -> pokeElemOff out i v)
 
--- Les routines par largeur sont dans UnpackGen.hs. Décode n valeurs du bloc b à partir de la ligne start (multiple
--- de 64) ; écrit des groupes entiers de 64.
+-- Les routines par largeur sont dans UnpackGen.hs. Décode n valeurs de w bits, compactées à partir de l'adresse inp,
+-- et leur ajoute base ; écrit des groupes entiers de 64.
+unpackBits :: P -> Int -> Int -> Int -> Ptr Int32 -> IO ()
+unpackBits inp w n base out
+  | w == 0 = fill out n (fromIntegral base)
+  | otherwise = unpackWidth w (castPtr inp) out n (fromIntegral base)
+
+-- Les mêmes valeurs aux positions pos (rangs à partir de l'adresse inp), dans l'ordre : out[i] est celle de pos[i].
+selBits :: P -> Int -> Int -> Ptr Int32 -> Int -> Ptr Int32 -> IO ()
+selBits inp w base0 pos n out
+  | w == 0 = fill out n base
+  | otherwise = go 0
+  where
+    base = fromIntegral base0 :: Int32
+    mask = (1 `unsafeShiftL` w) - 1 :: Word64
+    go !i
+      | i >= n = return ()
+      | otherwise = do
+          p <- peekElemOff pos i
+          let bit = fromIntegral p * w :: Int
+              a = 8 * (bit `unsafeShiftR` 6)
+              sh = bit .&. 63
+          lo <- r64 inp a
+          hi <- r64 inp (a + 8)
+          let v = (lo `unsafeShiftR` sh) .|. ((hi `unsafeShiftL` 1) `unsafeShiftL` (63 - sh))
+          pokeElemOff out i (fromIntegral (v .&. mask) + base)
+          go (i + 1)
+{-# INLINE selBits #-}
+
+-- Dictionnaire : chaque code devient sa valeur.
+dictMap :: P -> Ptr Int32 -> Int -> IO ()
+dictMap dict out n = forN n $ \i -> do
+  code <- peekElemOff out i
+  (peekByteOff dict (4 * fromIntegral code) :: IO Int32) >>= pokeElemOff out i
+
+-- Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon. Le bloc
+-- porte ses jalons, puis ses par valeurs, puis leurs fins.
+fillRuns :: P -> Int -> Int -> Int -> Ptr Int32 -> IO ()
+fillRuns marks par start n out = r32 marks (4 * (start `quot` step)) >>= \r0 -> go r0 start
+  where
+    vals = marks `plusPtr` (4 * (block `quot` step)) :: P
+    ends = vals `plusPtr` (4 * par) :: P
+    stop = start + n
+    go !r !row
+      | row >= stop = return ()
+      | otherwise = do
+          e <- min stop <$> r32 ends (4 * r)
+          v <- peekByteOff vals (4 * r) :: IO Int32
+          fill (out `plusPtr` (4 * (row - start))) (e - row) v
+          go (r + 1) e
+
+-- Deltas : out porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du jalon.
+prefixSum :: Ptr Int32 -> Int -> Int32 -> IO ()
+prefixSum out n first = pokeElemOff out 0 first >> go 1 first
+  where
+    go !i !v
+      | i >= n = return ()
+      | otherwise = do
+          d <- peekElemOff out i
+          pokeElemOff out i (v + d)
+          go (i + 1) (v + d)
+
+-- Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de step si le bloc est en plages ou en
+-- deltas). Hors plages, écrit des groupes entiers de 64.
 unpack :: Col -> Int -> Int -> Int -> Ptr Int32 -> IO ()
 unpack c b start n out = do
   w <- eWidth c b
-  base <- eMin c b
-  if w == 0
-    then fill out n (fromIntegral base)
-    else do
-      off <- eDataOff c b
-      unpackWidth w (castPtr (cData c `plusPtr` (off + 8 * ((start `unsafeShiftR` 6) * w)))) out n (fromIntegral base)
+  enc <- eEnc c b
+  off <- eDataOff c b
+  let inp = cData c `plusPtr` off :: P
+      groups s = 8 * ((s `unsafeShiftR` 6) * w)
+  case enc of
+    0 -> eMin c b >>= \base -> unpackBits (inp `plusPtr` groups start) w n base out
+    1 -> do  -- dictionnaire : les valeurs, complétées à un mot, puis les codes
+      par <- ePar c b
+      unpackBits (inp `plusPtr` (8 * ((par + 1) `quot` 2) + groups start)) w n 0 out
+      dictMap inp out n
+    2 -> ePar c b >>= \par -> fillRuns inp par start n out  -- plages : jalons, valeurs, fins
+    _ -> do  -- deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts
+      dmin <- r32 inp (4 * (block `quot` step))
+      let deltas = inp `plusPtr` (8 * ((block `quot` step + 2) `quot` 2)) :: P
+          go !o
+            | o >= n = return ()
+            | otherwise = do  -- vecteur par vecteur : chacun repart de son jalon
+                let m = min (n - o) step
+                    dst = out `plusPtr` (4 * o)
+                unpackBits (deltas `plusPtr` groups (start + o)) w m dmin dst
+                (peekByteOff inp (4 * ((start + o) `quot` step)) :: IO Int32) >>= prefixSum dst m
+                go (o + step)
+      go 0
 
 -- Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
-unpackSel :: Col -> Int -> Ptr Int32 -> Int -> Ptr Int32 -> IO ()
-unpackSel c b pos n out = do
+-- Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp.
+unpackSel :: Col -> Int -> Ptr Int32 -> Int -> Ptr Int32 -> Ptr Int32 -> IO ()
+unpackSel c b pos n out tmp = do
   w <- eWidth c b
-  base <- fromIntegral <$> eMin c b
-  if w == 0
-    then fill out n base
-    else do
-      off <- eDataOff c b
-      let inp = cData c `plusPtr` off :: P
-          mask = (1 `unsafeShiftL` w) - 1 :: Word64
-          go !i
+  enc <- eEnc c b
+  off <- eDataOff c b
+  let inp = cData c `plusPtr` off :: P
+  case enc of
+    0 -> eMin c b >>= \base -> selBits inp w base pos n out
+    1 -> do
+      par <- ePar c b
+      selBits (inp `plusPtr` (8 * ((par + 1) `quot` 2))) w 0 pos n out
+      dictMap inp out n
+    _ -> do
+      count <- eCount c b
+      let go !i !cur
             | i >= n = return ()
             | otherwise = do
-                p <- peekElemOff pos i
-                let bit = fromIntegral p * w :: Int
-                    a = 8 * (bit `unsafeShiftR` 6)
-                    sh = bit .&. 63
-                lo <- r64 inp a
-                hi <- r64 inp (a + 8)
-                let v = (lo `unsafeShiftR` sh) .|. ((hi `unsafeShiftL` 1) `unsafeShiftL` (63 - sh))
-                pokeElemOff out i (fromIntegral (v .&. mask) + base)
-                go (i + 1)
-      go 0
-{-# INLINE unpackSel #-}
+                p <- fromIntegral <$> peekElemOff pos i :: IO Int
+                let v = p `quot` step
+                when (v /= cur) (unpack c b (v * step) (min (count - v * step) step) tmp)
+                peekElemOff tmp (p - v * step) >>= pokeElemOff out i
+                go (i + 1) v
+      go 0 (-1)
 
 -- ------------------------------------------------------------------------------------------------ hachage
 hash64 :: Word64 -> Word64
@@ -998,13 +1086,13 @@ t6Open env = do
               unpack ship b st n (sA s)
               k <- selBetween (sA s) n (fromIntegral lo) (fromIntegral (hi - 1)) st (sPos s)
               when (k > 0) $ do
-                unpackSel disc b (sPos s) k (sB s)
+                unpackSel disc b (sPos s) k (sB s) (sTmp s)
                 k2 <- keepBetween (sB s) (sPos s) (sB s) k 5 7 (sSel s) (sC s)
                 when (k2 > 0) $ do
-                  unpackSel qty b (sSel s) k2 (sD s)
+                  unpackSel qty b (sSel s) k2 (sD s) (sTmp s)
                   k3 <- keepBetween (sD s) (sSel s) (sC s) k2 minBound 2399 (sSel2 s) (sE s)
                   when (k3 > 0) $ do
-                    unpackSel ext b (sSel2 s) k3 (sF s)
+                    unpackSel ext b (sSel2 s) k3 (sF s) (sTmp s)
                     let go !i !acc
                           | i >= k3 = return acc
                           | otherwise = do
@@ -1088,7 +1176,7 @@ t9Open env = do
                 | i >= k = return ()
                 | otherwise = do
                     let n = min (k - i) vec
-                    unpackSel pPartkey b (sRows s `plusPtr` (4 * i)) n (sA s)
+                    unpackSel pPartkey b (sRows s `plusPtr` (4 * i)) n (sA s) (sTmp s)
                     forN n (\j -> peekElemOff (sA s) j >>= listPush l1 . fromIntegral)
                     go (i + vec)
           go 0
@@ -1104,8 +1192,8 @@ t9Open env = do
             unpack psPartkey b st n (sA s)
             k <- semi part fpart (sA s) n st (sPos s) (sB s)
             when (k > 0) $ do
-              unpackSel psSuppkey b (sPos s) k (sC s)
-              unpackSel psCost b (sPos s) k (sD s)
+              unpackSel psSuppkey b (sPos s) k (sC s) (sTmp s)
+              unpackSel psCost b (sPos s) k (sD s) (sTmp s)
               forN k $ \i -> do
                 pk <- peekElemOff (sB s) i
                 sk <- peekElemOff (sC s) i
@@ -1122,11 +1210,11 @@ t9Open env = do
             unpack lPartkey b st n (sA s)
             k <- semi part fpart (sA s) n st (sPos s) (sB s)
             when (k > 0) $ do
-              unpackSel lSuppkey b (sPos s) k (sC s)
-              unpackSel lOrderkey b (sPos s) k (sD s)
-              unpackSel lQty b (sPos s) k (sE s)
-              unpackSel lExt b (sPos s) k (sF s)
-              unpackSel lDisc b (sPos s) k (sG s)
+              unpackSel lSuppkey b (sPos s) k (sC s) (sTmp s)
+              unpackSel lOrderkey b (sPos s) k (sD s) (sTmp s)
+              unpackSel lQty b (sPos s) k (sE s) (sTmp s)
+              unpackSel lExt b (sPos s) k (sF s) (sTmp s)
+              unpackSel lDisc b (sPos s) k (sG s) (sTmp s)
               when special $ forN k $ \i -> do  -- les cases des deux tables sont préchargées pour tout le vecteur
                 pk <- peekElemOff (sB s) i
                 sk <- fromIntegral <$> peekElemOff (sC s) i
@@ -1360,9 +1448,9 @@ t18Open env = do
             unpack oOrderkey b st n (sA s)
             k <- semi big fbig (sA s) n st (sPos s) (sB s)
             when (k > 0) $ do
-              unpackSel oCustkey b (sPos s) k (sC s)
-              unpackSel oOrderdate b (sPos s) k (sD s)
-              unpackSel oTotalprice b (sPos s) k (sE s)
+              unpackSel oCustkey b (sPos s) k (sC s) (sTmp s)
+              unpackSel oOrderdate b (sPos s) k (sD s) (sTmp s)
+              unpackSel oTotalprice b (sPos s) k (sE s) (sTmp s)
               forN k $ \i -> do
                 peekElemOff (sB s) i >>= listPush l1 . fromIntegral
                 peekElemOff (sC s) i >>= listPush l2 . fromIntegral
@@ -1406,7 +1494,7 @@ t18Open env = do
             unpack lOrderkey b st n (sA s)
             k <- semi big fbig (sA s) n st (sPos s) (sB s)
             when (k > 0) $ do
-              unpackSel lQty b (sPos s) k (sC s)
+              unpackSel lQty b (sPos s) k (sC s) (sTmp s)
               forN k $ \i -> do
                 key <- peekElemOff (sB s) i
                 qty <- peekElemOff (sC s) i
@@ -1737,9 +1825,9 @@ csOpen mode env = do
                             if k1' == 0
                               then return 0
                               else do
-                                unpackSel date b (sPos s) k1' (sC s)
-                                unpackSel dch b (sPos s) k1' (sD s)
-                                unpackSel refresh b (sPos s) k1' (sE s)
+                                unpackSel date b (sPos s) k1' (sC s) (sTmp s)
+                                unpackSel dch b (sPos s) k1' (sD s) (sTmp s)
+                                unpackSel refresh b (sPos s) k1' (sE s) (sTmp s)
                                 let keep !i !k2'
                                       | i >= k1' = return k2'
                                       | otherwise = do
@@ -1861,6 +1949,97 @@ c20Open env = do
     count <- sum <$> forM [0 .. eNt env - 1] (\t -> ri (perThread counts t) 0)
     out env (show count ++ "\n")
 
+-- ================================================================================================ VK
+-- Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
+-- de la base. Morceaux de vec vecteurs de base : leurs normes, puis, par tranche de vkTile vecteurs, pour chaque
+-- requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
+-- Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant) : dix couples de
+-- 8 octets, un flottant puis un entier de 32 bits.
+
+-- Le couple (d, ident) précède-t-il le couple de rang j du tableau b ?
+nearBefore :: Float -> Int32 -> P -> Int -> IO Bool
+nearBefore d ident b j = do
+  xd <- peekByteOff b (8 * j) :: IO Float
+  if d < xd then return True
+    else if d > xd then return False
+    else (ident <) <$> (peekByteOff b (8 * j + 4) :: IO Int32)
+{-# INLINE nearBefore #-}
+
+-- Insère (d, ident) à sa place parmi les dix couples de b.
+nearInsert :: P -> Float -> Int32 -> IO ()
+nearInsert b d ident = go (vkK - 1)
+  where
+    go !j = do
+      up <- if j > 0 then nearBefore d ident b (j - 1) else return False
+      if up
+        then r64 b (8 * (j - 1)) >>= w64 b (8 * j) >> go (j - 1)
+        else pokeByteOff b (8 * j) d >> pokeByteOff b (8 * j + 4) ident
+
+nearClear :: P -> Int -> IO ()
+nearClear b n = forN n (\i -> pokeByteOff b (8 * i) (1 / 0 :: Float) >> pokeByteOff b (8 * i + 4) (maxBound :: Int32))
+
+vkOpen :: Env -> IO (IO ())
+vkOpen env = do
+  base <- colOpen env "base" "vec"
+  query <- colOpen env "query" "vec"
+  when (cKind base /= 3 || cKind query /= 3 || cAuxCount base /= vkDim || cAuxCount query /= vkDim) (dieWith "vecteurs")
+  let nq = cNrows query
+      nb = cNrows base
+      nt = eNt env
+      bv = castPtr (cData base) :: Ptr Float  -- les vecteurs sont lus en place
+      qv = castPtr (cData query) :: Ptr Float
+      vector :: Ptr Float -> Int -> Ptr Float
+      vector p i = p `plusPtr` (4 * vkDim * i)
+  qn <- castPtr <$> hugeAlloc (4 * nq) :: IO (Ptr Float)
+  best <- hugeAlloc (8 * vkK * (nq * nt + 1))  -- les dix de la fusion suivent ceux des fils
+  let task tid = do
+        let mine = best `plusPtr` (8 * vkK * nq * tid) :: P
+        nearClear mine (nq * vkK)
+        norm <- castPtr <$> arenaAlloc (arenaOf env tid) (4 * vec) :: IO (Ptr Float)
+        forMorsels env $ \m -> do
+          let row = m * vec
+              n = min (nb - row) vec
+              v = vector bv row
+          forN n (\i -> let a = vector v i in pokeElemOff norm i (dot a a))
+          let tiles !t
+                | t >= n = return ()
+                | otherwise = do  -- tranche de vecteurs qui tient dans le cache de premier niveau
+                    let te = min (t + vkTile) n
+                    forN nq $ \q -> do
+                      xn <- peekElemOff qn q
+                      let x = vector qv q
+                          b = mine `plusPtr` (8 * vkK * q) :: P
+                          go !i
+                            | i >= te = return ()
+                            | otherwise = do
+                                ni <- peekElemOff norm i
+                                let d = xn + ni - 2 * dot x (vector v i)
+                                    ident = fromIntegral (row + i) :: Int32
+                                before <- nearBefore d ident b (vkK - 1)
+                                when before (nearInsert b d ident)
+                                go (i + 1)
+                      go t
+                    tiles (t + vkTile)
+          tiles 0
+  return $ do
+    forN nq (\q -> let x = vector qv q in pokeElemOff qn q (dot x x))
+    counterSet (eCounter env) ((nb + vec - 1) `quot` vec)
+    run env task
+    let top = best `plusPtr` (8 * vkK * nq * nt) :: P
+    forN nq $ \q -> do  -- fusion des dix meilleurs de chaque fil
+      nearClear top vkK
+      forN nt $ \t -> forN vkK $ \j -> do
+        let o = 8 * (vkK * (nq * t + q) + j)
+        d <- peekByteOff best o :: IO Float
+        ident <- peekByteOff best (o + 4) :: IO Int32
+        before <- nearBefore d ident top (vkK - 1)
+        when before (nearInsert top d ident)
+      forN vkK $ \j -> do
+        d <- peekByteOff top (8 * j) :: IO Float
+        ident <- peekByteOff top (8 * j + 4) :: IO Int32
+        when (ident /= maxBound) $
+          out env (show q ++ "|" ++ show (j + 1) ++ "|" ++ show ident ++ "|" ++ show (truncate d :: Int) ++ "\n")
+
 -- ================================================================================================ principal
 main :: IO ()
 main = do
@@ -1898,6 +2077,7 @@ main = do
       "c33" -> csOpen 33 env
       "c36" -> csOpen 36 env
       "c20" -> c20Open env
+      "vk" -> vkOpen env
       _ -> dieWith "requête inconnue"
     forM_ [0 .. reps - 1] $ \r -> do
       forM_ [0 .. nt - 1] (arenaReset . arenaOf env)

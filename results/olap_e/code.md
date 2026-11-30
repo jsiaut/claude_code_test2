@@ -9,7 +9,7 @@
 | d | 1951 | 242 | 0 | 14191 | cast : 158 ; __gshared : 19 ; fonctions du système déclarées : 2 ; IR de LLVM en ligne : 11 | 88 |
 | fortran | 2630 | 0 | 0 | 15410 | c_f_pointer, transfer : 51 ; fonctions du système : 2 | 0 |
 | go | 2128 | 240 | 2247 | 15195 | unsafe : 85 ; mémoire hors tas, système : 2 | 86 |
-| haskell | 1803 | 44 | 3010 | 15382 | accès par adresse : 467 ; fonctions C importées : 5 ; primitives non boxées : 60 | 45 |
+| haskell | 2005 | 78 | 3010 | 17392 | accès par adresse : 500 ; fonctions C importées : 5 ; primitives non boxées : 173 | 45 |
 | java | 1822 | 192 | 2743 | 15729 | accès par adresse (Unsafe, segment FFM) : 224 ; fonctions natives : 4 | 86 |
 | julia | 2193 | 295 | 0 | 14996 | pointeurs bruts : 232 ; fonctions natives : 11 ; bornes non vérifiées : 75 ; IR de LLVM en ligne : 13 | 198 |
 | mojo | 2141 | 0 | 0 | 14038 | pointeurs non vérifiés : 294 ; adresses entières : 1 ; fonctions du système : 9 ; module privé de l'exécutif : 1 ; intrinsèque de LLVM par son nom, assembleur en ligne : 3 | 63 |

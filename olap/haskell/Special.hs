@@ -7,10 +7,12 @@
 --   3. la recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois, pour
 --      sauter d'un trait celles d'où ne part aucune candidate ;
 --   5. le préchargement des cases et des octets à venir dans les agrégations et les sondes (dans Olap.hs, sous
---      special).
+--      special) ;
+--   6. le produit scalaire de VK : seize voies dans un registre, produit puis somme (pas de multiplication et
+--      addition fusionnées parmi les primitives vectorielles).
 --
--- Le décodage, la sélection, l'agrégation de T1 et la répartition restent ceux du niveau portable.
-module Level (levelName, special, prefetch, withSkipBuffer, searchSkip) where
+-- Le décodage, la sélection, l'agrégation de T1, la répartition et la somme préfixe restent ceux du niveau portable.
+module Level (levelName, special, prefetch, withSkipBuffer, searchSkip, dot) where
 
 import Data.Bits
 import Data.Word
@@ -68,3 +70,41 @@ searchSkip (Ptr buf) i0 m@(I# m#) nbytes (W8# c0) (W8# c1) tmp@(Ptr tmp#) = go i
       | otherwise = peekElemOff tmp j >>= \w -> anyWord (j + 1) (acc .|. w)
     firstWord :: Int -> Int -> IO Int
     firstWord !i !j = peekElemOff tmp j >>= \w -> if w /= 0 then return (i + 8 * j) else firstWord i (j + 1)
+
+-- Produit scalaire de deux vecteurs de VK (128 composantes) lus à leurs adresses : seize voies dans un registre, huit
+-- produits et sept sommes ; puis les seize voies sortent du registre et s'additionnent par moitiés (les primitives
+-- n'ont pas de réduction).
+dot :: Ptr Float -> Ptr Float -> Float
+dot (Ptr a) (Ptr b) = F# ((((t 0# 8#) `plusFloat#` (t 4# 12#)) `plusFloat#` ((t 2# 10#) `plusFloat#` (t 6# 14#)))
+                          `plusFloat#` (((t 1# 9#) `plusFloat#` (t 5# 13#)) `plusFloat#` ((t 3# 11#) `plusFloat#` (t 7# 15#))))
+  where
+    at p i = indexFloatOffAddrAsFloatX16# p i
+    !s0 = timesFloatX16# (at a 0#) (at b 0#)
+    !s1 = plusFloatX16# s0 (timesFloatX16# (at a 16#) (at b 16#))
+    !s2 = plusFloatX16# s1 (timesFloatX16# (at a 32#) (at b 32#))
+    !s3 = plusFloatX16# s2 (timesFloatX16# (at a 48#) (at b 48#))
+    !s4 = plusFloatX16# s3 (timesFloatX16# (at a 64#) (at b 64#))
+    !s5 = plusFloatX16# s4 (timesFloatX16# (at a 80#) (at b 80#))
+    !s6 = plusFloatX16# s5 (timesFloatX16# (at a 96#) (at b 96#))
+    !s7 = plusFloatX16# s6 (timesFloatX16# (at a 112#) (at b 112#))
+    !(# x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15 #) = unpackFloatX16# s7
+    t i j = lane i `plusFloat#` lane j
+    lane :: Int# -> Float#
+    lane 0# = x0
+    lane 1# = x1
+    lane 2# = x2
+    lane 3# = x3
+    lane 4# = x4
+    lane 5# = x5
+    lane 6# = x6
+    lane 7# = x7
+    lane 8# = x8
+    lane 9# = x9
+    lane 10# = x10
+    lane 11# = x11
+    lane 12# = x12
+    lane 13# = x13
+    lane 14# = x14
+    lane _ = x15
+    {-# INLINE lane #-}
+{-# INLINE dot #-}
