@@ -4,7 +4,7 @@
 // fichier. Avec special.chpl : les primitives marquées « where !special » ici sont remplacées par les siennes.
 //
 // Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-//   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+//   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench) vk (SIFT1M)
 //   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 //              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 //
@@ -18,6 +18,11 @@ param PBITS = 10;               // bits de partition
 param VEC = 2048;               // lignes d'un vecteur
 param CHUNK = 16384;            // octets utiles d'un morceau de tampon de partition
 param BLOCK = 65536;            // lignes d'un bloc : un morceau
+param STEP = 2048;              // lignes entre deux jalons du format ; VEC en est un multiple
+param ENC_FOR = 0, ENC_DICT = 1, ENC_RLE = 2;  // encodages : autour du minimum, dictionnaire, plages ; 3 : deltas
+param VK_DIM = 128;             // VK : composantes d'un vecteur
+param VK_K = 10;                // VK : voisins gardés
+param VK_TILE = 64;             // VK : vecteurs d'une tranche
 param NPART = 1 << PBITS;       // partitions des grandes tables
 param MAXT = 64;                // fils au plus
 param ARENA_BLOCK = 32 << 20;   // octets d'un bloc d'arène
@@ -116,8 +121,8 @@ inline proc take(): int {
 record Entry {
   var min, max: int;
   var dataOff, auxOff: uint;
-  var width, count: uint(32);
-}
+  var width, count, enc, par: uint(32);
+}  // 48 octets
 record Col {
   var base: bytePtr;
   var size: int;
@@ -141,7 +146,7 @@ proc colOpen(table: string, name: string): Col {
     r.close();
     f.close();
   }
-  if at(c.base, 0, uint(32)).deref() != 0x3143534D then die("format");  // « MSC1 »
+  if at(c.base, 0, uint(32)).deref() != 0x3243534D then die("format");  // « MSC2 »
   c.kind = at(c.base, 4, uint(32)).deref();
   c.vtype = at(c.base, 8, uint(32)).deref();
   if at(c.base, 12, uint(32)).deref() != BLOCK then die("taille de bloc");
@@ -196,20 +201,16 @@ proc unpackWidth(w: int, inp: c_ptr(uint), outp: c_ptr(int(32)), n: int, base: u
     }
 }
 
-// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64.
-proc unpack(const ref c: Col, b: int, start: int, n: int, outp: c_ptr(int(32))) where !special {
-  const ref e = c.dir[b];
-  if e.width == 0 {
-    for i in 0..#n do outp[i] = e.min: int(32);
+// Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute base ; écrit des groupes entiers de 64.
+proc unpackBits(inp: c_ptr(uint), w: int, n: int, base: uint(32), outp: c_ptr(int(32))) where !special {
+  if w == 0 {
+    for i in 0..#n do outp[i] = base: int(32);
     return;
   }
-  unpackWidth(e.width: int, blockWords(c, b) + (start / 64) * e.width: int, outp, n, e.min: uint(32));
+  unpackWidth(w, inp, outp, n, base);
 }
-// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
-inline proc unpackSel(const ref c: Col, b: int, pos: c_ptr(int(32)), n: int, outp: c_ptr(int(32))) {
-  const ref e = c.dir[b];
-  const inp = blockWords(c, b);
-  const w = e.width: int, base = e.min: uint(32);
+// Les mêmes valeurs aux positions pos (rangs à partir du mot inp), dans l'ordre : out[i] est celle de pos[i].
+inline proc selBits(inp: c_ptr(uint), w: int, base: uint(32), pos: c_ptr(int(32)), n: int, outp: c_ptr(int(32))) {
   if w == 0 {
     for i in 0..#n do outp[i] = base: int(32);
     return;
@@ -219,6 +220,83 @@ inline proc unpackSel(const ref c: Col, b: int, pos: c_ptr(int(32)), n: int, out
     const bit = pos[i]: int * w, idx = bit >> 6, sh = bit & 63;
     const v = (inp[idx] >> sh) | ((inp[idx + 1] << 1) << (63 - sh));
     outp[i] = ((v & mask): uint(32) + base): int(32);
+  }
+}
+// Dictionnaire : chaque code devient sa valeur.
+inline proc dictMap(dict: c_ptr(int(32)), outp: c_ptr(int(32)), n: int) {
+  for i in 0..#n do outp[i] = dict[outp[i]: uint(32)];
+}
+// Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon.
+proc fillRuns(marks: c_ptr(uint(32)), val: c_ptr(int(32)), fin: c_ptr(uint(32)), start: int, n: int,
+              outp: c_ptr(int(32))) {
+  const stop = start + n;
+  var r = marks[start / STEP]: int, row = start;
+  while row < stop {
+    const e = min(fin[r]: int, stop), v = val[r];
+    for i in row..<e do outp[i - start] = v;
+    row = e;
+    r += 1;
+  }
+}
+// Deltas : outp porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du jalon.
+proc prefixSum(outp: c_ptr(int(32)), n: int, first: int(32)) where !special {
+  var v = first;
+  outp[0] = first;
+  for i in 1..<n {
+    v += outp[i];
+    outp[i] = v;
+  }
+}
+// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de STEP si le bloc est en plages ou en
+// deltas). Hors plages, écrit des groupes entiers (de 64 valeurs au niveau portable, de 16 au niveau spécialisé).
+proc unpack(const ref c: Col, b: int, start: int, n: int, outp: c_ptr(int(32))) {
+  const ref e = c.dir[b];
+  const inp = blockWords(c, b);
+  const w = e.width: int, par = e.par: int;
+  select e.enc {
+    when ENC_FOR do unpackBits(inp + (start / 64) * w, w, n, e.min: uint(32), outp);
+    when ENC_DICT {  // le dictionnaire, complété à un mot, puis les codes
+      unpackBits(inp + ((par + 1) / 2 + (start / 64) * w), w, n, 0: uint(32), outp);
+      dictMap(inp: c_ptr(void): c_ptr(int(32)), outp, n);
+    }
+    when ENC_RLE {  // jalons, valeurs, fins
+      const marks = inp: c_ptr(void): c_ptr(uint(32));
+      fillRuns(marks, (marks + BLOCK / STEP): c_ptr(void): c_ptr(int(32)), marks + (BLOCK / STEP + par), start, n, outp);
+    }
+    otherwise {  // deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts
+      const first = inp: c_ptr(void): c_ptr(int(32));
+      const dmin = first[BLOCK / STEP]: uint(32), deltas = inp + (BLOCK / STEP + 2) / 2;
+      var o = 0;
+      while o < n {  // vecteur par vecteur : chacun repart de son jalon
+        const m = min(n - o, STEP);
+        unpackBits(deltas + ((start + o) / 64) * w, w, m, dmin, outp + o);
+        prefixSum(outp + o, m, first[(start + o) / STEP]);
+        o += STEP;
+      }
+    }
+  }
+}
+// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
+// Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp.
+proc unpackSel(const ref c: Col, b: int, pos: c_ptr(int(32)), n: int, outp: c_ptr(int(32)), tmp: c_ptr(int(32))) {
+  const ref e = c.dir[b];
+  const inp = blockWords(c, b);
+  if e.enc == ENC_FOR {
+    selBits(inp, e.width: int, e.min: uint(32), pos, n, outp);
+  } else if e.enc == ENC_DICT {
+    selBits(inp + (e.par: int + 1) / 2, e.width: int, 0: uint(32), pos, n, outp);
+    dictMap(inp: c_ptr(void): c_ptr(int(32)), outp, n);
+  } else {
+    const count = e.count: int;
+    var cur = -1;
+    for i in 0..#n {
+      const p = pos[i]: int, v = p / STEP;
+      if v != cur {
+        cur = v;
+        unpack(c, b, v * STEP, min(count - v * STEP, STEP), tmp);
+      }
+      outp[i] = tmp[p - v * STEP];
+    }
   }
 }
 
@@ -564,10 +642,10 @@ record Scratch {
   var a, b, c, d, e, f, g, sel, sel2, sel3, pos: c_ptr(int(32));
   var x, y: c_ptr(int);
   var h: c_ptr(uint);
-  var len, rows: c_ptr(int(32));
+  var len, rows, tmp: c_ptr(int(32));
 }
 proc scratchInit(ref s: Scratch) {
-  const m = hugeAlloc(11 * 4 * VEC + 3 * 8 * VEC + 2 * 4 * BLOCK);
+  const m = hugeAlloc(11 * 4 * VEC + 3 * 8 * VEC + 2 * 4 * BLOCK + 4 * STEP);
   s.a = at(m, 0, int(32));
   s.b = at(m, 4 * VEC, int(32));
   s.c = at(m, 8 * VEC, int(32));
@@ -584,6 +662,7 @@ proc scratchInit(ref s: Scratch) {
   s.h = at(m, 60 * VEC, uint);
   s.len = at(m, 68 * VEC, int(32));
   s.rows = at(m, 68 * VEC + 4 * BLOCK, int(32));
+  s.tmp = at(m, 68 * VEC + 8 * BLOCK, int(32));
 }
 const arena = allocate(Arena, MAXT, clear=true);
 const scratch = allocate(Scratch, MAXT, clear=true);
@@ -832,13 +911,13 @@ proc t6Task(tid: int) {
         unpack(t6Ship, b, st, n, s.a);
         const k = selBetween(s.a, n, t6Lo, t6Hi - 1, st, s.pos);
         if k == 0 then continue;
-        unpackSel(t6Disc, b, s.pos, k, s.b);
+        unpackSel(t6Disc, b, s.pos, k, s.b, s.tmp);
         const k2 = keepBetween(s.b, s.pos, s.b, k, 5, 7, s.sel, s.c);
         if k2 == 0 then continue;
-        unpackSel(t6Qty, b, s.sel, k2, s.d);
+        unpackSel(t6Qty, b, s.sel, k2, s.d, s.tmp);
         const k3 = keepBetween(s.d, s.sel, s.c, k2, min(int(32)), 2399, s.sel2, s.e);
         if k3 == 0 then continue;
-        unpackSel(t6Ext, b, s.sel2, k3, s.f);
+        unpackSel(t6Ext, b, s.sel2, k3, s.f, s.tmp);
         for i in 0..#k3 do sum += s.f[i]: int * s.e[i];
       }
     }
@@ -893,7 +972,7 @@ proc t9PartTask(tid: int) {
     const k = searchBlock(t9PName.aux + t9PName.dir[b].auxOff: int, nbytes, s.len, green, 5, s.rows);
     for i in 0..<k by VEC {
       const n = min(k - i, VEC);
-      unpackSel(t9PPartkey, b, s.rows + i, n, s.a);
+      unpackSel(t9PPartkey, b, s.rows + i, n, s.a, s.tmp);
       for j in 0..#n do listPush(l1, s.a[j]);
     }
     b = take();
@@ -927,8 +1006,8 @@ proc t9PsTask(tid: int) {
       unpack(t9PsPartkey, b, st, n, s.a);
       const k = semi(t9Part, t9Fpart, s.a, n, st, s.pos, s.b);
       if k == 0 then continue;
-      unpackSel(t9PsSuppkey, b, s.pos, k, s.c);
-      unpackSel(t9PsCost, b, s.pos, k, s.d);
+      unpackSel(t9PsSuppkey, b, s.pos, k, s.c, s.tmp);
+      unpackSel(t9PsCost, b, s.pos, k, s.d, s.tmp);
       for i in 0..#k {
         listPush(l1, (s.b[i]: int << 32) | s.c[i]: int);
         listPush(l2, s.d[i]);
@@ -951,11 +1030,11 @@ proc t9LineTask(tid: int) {
       unpack(t9LPartkey, b, st, n, s.a);
       const k = semi(t9Part, t9Fpart, s.a, n, st, s.pos, s.b);
       if k == 0 then continue;
-      unpackSel(t9LSuppkey, b, s.pos, k, s.c);
-      unpackSel(t9LOrderkey, b, s.pos, k, s.d);
-      unpackSel(t9LQty, b, s.pos, k, s.e);
-      unpackSel(t9LExt, b, s.pos, k, s.f);
-      unpackSel(t9LDisc, b, s.pos, k, s.g);
+      unpackSel(t9LSuppkey, b, s.pos, k, s.c, s.tmp);
+      unpackSel(t9LOrderkey, b, s.pos, k, s.d, s.tmp);
+      unpackSel(t9LQty, b, s.pos, k, s.e, s.tmp);
+      unpackSel(t9LExt, b, s.pos, k, s.f, s.tmp);
+      unpackSel(t9LDisc, b, s.pos, k, s.g, s.tmp);
       if special then
         for i in 0..#k {  // les cases des deux tables sont préchargées pour tout le vecteur
           prefetch(t9Ps.cells + (hashKey((s.b[i]: int << 32) | s.c[i]: int): int & t9Ps.mask));
@@ -1203,9 +1282,9 @@ proc t18OrdersTask(tid: int) {  // commandes retenues : client, date, prix
       unpack(t18OOrderkey, b, st, n, s.a);
       const k = semi(t18Big, t18Fbig, s.a, n, st, s.pos, s.b);
       if k == 0 then continue;
-      unpackSel(t18OCustkey, b, s.pos, k, s.c);
-      unpackSel(t18OOrderdate, b, s.pos, k, s.d);
-      unpackSel(t18OTotalprice, b, s.pos, k, s.e);
+      unpackSel(t18OCustkey, b, s.pos, k, s.c, s.tmp);
+      unpackSel(t18OOrderdate, b, s.pos, k, s.d, s.tmp);
+      unpackSel(t18OTotalprice, b, s.pos, k, s.e, s.tmp);
       for i in 0..#k {
         listPush(l1, s.b[i]);
         listPush(l2, s.c[i]);
@@ -1262,7 +1341,7 @@ proc t18SumTask(tid: int) {  // lineitem des commandes retenues : somme des quan
       unpack(t18LOrderkey, b, st, n, s.a);
       const k = semi(t18Big, t18Fbig, s.a, n, st, s.pos, s.b);
       if k == 0 then continue;
-      unpackSel(t18LQty, b, s.pos, k, s.c);
+      unpackSel(t18LQty, b, s.pos, k, s.c, s.tmp);
       for i in 0..#k do mapUpsert(m, s.b[i]).deref().val += s.c[i];
     }
     b = take();
@@ -1595,9 +1674,9 @@ proc csScatterTask(tid: int) {
           unpack(csCounter, b, st, n, s.b);
           k = selBetween(s.b, n, 62, 62, st, s.pos);
           if k == 0 then continue;
-          unpackSel(csDate, b, s.pos, k, s.c);
-          unpackSel(csDch, b, s.pos, k, s.d);
-          unpackSel(csRefresh, b, s.pos, k, s.e);
+          unpackSel(csDate, b, s.pos, k, s.c, s.tmp);
+          unpackSel(csDch, b, s.pos, k, s.d, s.tmp);
+          unpackSel(csRefresh, b, s.pos, k, s.e, s.tmp);
           var k2 = 0;
           for i in 0..#k {
             const j = s.pos[i] - st;
@@ -1721,6 +1800,102 @@ proc c20Run() {
   outText(count: string + "\n");
 }
 
+// ================================================================================================ VK
+// Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
+// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
+// requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
+// Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+record Near {
+  var d: real(32);
+  var id: int(32);
+}
+var vkBase, vkQuery: Col;
+var vkBv, vkQv, vkQn: c_ptr(real(32));  // les vecteurs sont lus en place
+var vkBest: c_ptr(Near);
+var vkNq = 0;
+
+// Produit scalaire de deux vecteurs de VK, en simple précision. Seize voies : la composante k va à l'accumulateur
+// k mod 16 ; puis réduction par moitiés.
+inline proc dot(a: c_ptr(real(32)), b: c_ptr(real(32))): real(32) where !special {
+  var s: 16 * real(32);
+  for k in 0..<VK_DIM by 16 do
+    for param j in 0..15 do s(j) += a[k + j] * b[k + j];
+  for param j in 0..7 do s(j) += s(j + 8);
+  for param j in 0..3 do s(j) += s(j + 4);
+  return (s(0) + s(2)) + (s(1) + s(3));
+}
+inline proc nearBefore(d: real(32), id: int(32), const ref x: Near): bool do
+  return d < x.d || (d == x.d && id < x.id);
+// Insère (d, id) à sa place parmi les dix couples de b.
+inline proc nearInsert(b: c_ptr(Near), d: real(32), id: int(32)) {
+  var j = VK_K - 1;
+  while j > 0 && nearBefore(d, id, b[j - 1]) {
+    b[j] = b[j - 1];
+    j -= 1;
+  }
+  b[j].d = d;
+  b[j].id = id;
+}
+proc nearClear(b: c_ptr(Near), n: int) {
+  for i in 0..#n {
+    b[i].d = inf: real(32);
+    b[i].id = max(int(32));
+  }
+}
+proc vkTask(tid: int) {
+  const mine = vkBest + tid * vkNq * VK_K;
+  nearClear(mine, vkNq * VK_K);
+  const norm = arenaAlloc(arena[tid], 4 * VEC): c_ptr(real(32));
+  var m = take();
+  while m >= 0 {
+    const row = m * VEC, n = min(vkBase.nrows - row, VEC);
+    const v = vkBv + row * VK_DIM;
+    for i in 0..#n do norm[i] = dot(v + i * VK_DIM, v + i * VK_DIM);
+    var t = 0;
+    while t < n {  // tranche de vecteurs qui tient dans le cache de premier niveau
+      const te = min(t + VK_TILE, n);
+      for q in 0..#vkNq {
+        const x = vkQv + q * VK_DIM, xn = vkQn[q], b = mine + q * VK_K;
+        for i in t..<te {
+          const d = xn + norm[i] - 2.0: real(32) * dot(x, v + i * VK_DIM);
+          const id = (row + i): int(32);
+          if nearBefore(d, id, b[VK_K - 1]) then nearInsert(b, d, id);
+        }
+      }
+      t += VK_TILE;
+    }
+    m = take();
+  }
+}
+proc vkOpen() {
+  vkBase = colOpen("base", "vec");
+  vkQuery = colOpen("query", "vec");
+  if vkBase.kind != 3 || vkQuery.kind != 3 || vkBase.auxCount != VK_DIM || vkQuery.auxCount != VK_DIM then die("vecteurs");
+  vkBv = vkBase.data: c_ptr(void): c_ptr(real(32));
+  vkQv = vkQuery.data: c_ptr(void): c_ptr(real(32));
+  vkNq = vkQuery.nrows;
+  vkQn = hugeAlloc(4 * vkNq): c_ptr(real(32));
+  vkBest = hugeAlloc(8 * VK_K * vkNq * NT): c_ptr(Near);
+}
+proc vkRun() {
+  for q in 0..#vkNq do vkQn[q] = dot(vkQv + q * VK_DIM, vkQv + q * VK_DIM);
+  counterSet((vkBase.nrows + VEC - 1) / VEC);
+  coforall tid in 0..#NT do vkTask(tid);
+  var top: c_array(Near, VK_K);
+  const ptop = c_ptrTo(top[0]);
+  for q in 0..#vkNq {  // fusion des dix meilleurs de chaque fil
+    nearClear(ptop, VK_K);
+    for t in 0..#NT {
+      const b = vkBest + (t * vkNq + q) * VK_K;
+      for j in 0..#VK_K do
+        if nearBefore(b[j].d, b[j].id, ptop[VK_K - 1]) then nearInsert(ptop, b[j].d, b[j].id);
+    }
+    for j in 0..#VK_K do
+      if ptop[j].id != max(int(32)) then
+        outText(q: string + "|" + (j + 1): string + "|" + ptop[j].id: string + "|" + (ptop[j].d: int): string + "\n");
+  }
+}
+
 // ================================================================================================ principal
 proc runQuery(q: string) {
   select q {
@@ -1731,6 +1906,7 @@ proc runQuery(q: string) {
     when "ts" do tsRun();
     when "c4" do c4Run();
     when "c20" do c20Run();
+    when "vk" do vkRun();
     otherwise do csRun();
   }
 }
@@ -1756,6 +1932,7 @@ proc main(args: [] string) {
     when "c33" do csOpen(33);
     when "c36" do csOpen(36);
     when "c20" do c20Open();
+    when "vk" do vkOpen();
     otherwise do die("requête inconnue");
   }
   var clock: stopwatch;

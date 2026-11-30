@@ -9,19 +9,22 @@
   celles de `special.chpl` les remplacent quand ce fichier est donné.
 * **Échappatoires** : toutes les données passent par les pointeurs C du langage (`c_ptr`, `deref()`, `c_ptrTo`,
   conversions de pointeurs) et non par ses tableaux ; fonctions du système déclarées (`extern proc` : `posix_memalign`,
-  `madvise`) ; `--fast` (ni bornes, ni pointeurs nuls, ni débordements vérifiés) ; au niveau spécialisé, deux types et
-  trente-trois fonctions de l'en-tête `immintrin.h` de clang déclarés (`extern type`, `extern proc`), sans une ligne de
+  `madvise`) ; `--fast` (ni bornes, ni pointeurs nuls, ni débordements vérifiés) ; au niveau spécialisé, trois types et
+  trente-neuf fonctions de l'en-tête `immintrin.h` de clang déclarés (`extern type`, `extern proc`), sans une ligne de
   C.
 
 | Famille | Point | Ici |
 |---|---|---|
 | Calcul d'expressions | décodage par routines spécialisées par largeur | une procédure à paramètre de compilation (`param W`), les deux formes de la référence ; le groupe est déroulé par `for param` |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par permutation masquée |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | comme la référence (un tuple de seize flottants, indexé par des constantes de compilation) ; le compilateur n'en tire pas les registres de C : VK portable à 2,7 × C, et ni huit voies, ni un tableau, ni la boucle simple (10 s) ne font mieux ; au niveau spécialisé, à parité avec C |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence |
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | comme la référence |
+| Localité | vecteurs lus sans copie, par tranches qui tiennent dans le cache de premier niveau | comme la référence |
 | Agrégation | tableau indexé par les codes de deux petites clés | comme la référence |
 | Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; le parcours des tuples est un itérateur (`iter partsEach`), intégré par le compilateur |
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence (`record` de même disposition) |
@@ -29,6 +32,7 @@
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
 | Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence |
 | Ordre | tri par comparaison d'une partition qui tient dans le cache | comme la référence : `quickSort(first: c_ptr(?T), …)` générique, la comparaison `less` du type est résolue à l'instanciation et intégrée en ligne |
+| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | comme la référence |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | les fils de l'exécutif, créés au démarrage ; une boucle `coforall` par phase, une tâche par fil ; `atomic int` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 
@@ -63,6 +67,8 @@ Mesuré à part, à côté de C : 0,98 fois le temps de son niveau spécialisé 
 | 3. sous-chaînes, 64 positions à la fois | comme la référence ; la boucle large est une procédure à part (`searchWide`) |
 | 4. répartition par tampons de 64 octets, écriture non temporelle | comme la référence ; `_mm_sfence` est déclarée sans corps dans l'en-tête : la barrière est `atomicFence()` |
 | 5. préchargement | comme la référence, par le module `Prefetch` ; le parcours des tuples (`iter partsAhead`) rend avec chaque tuple celui qui est seize places plus loin dans le même morceau |
+| 6. produit scalaire de VK (v7.4) | comme la référence : `_mm512_fmadd_ps`, `_mm512_reduce_add_ps` |
+| 7. somme préfixe des deltas (v7.4) | comme la référence ; le décalage de voies de clang est une macro, hors d'atteinte : une permutation dont le masque met à zéro les premières voies |
 | décodage aux positions retenues | celui du niveau portable : les lectures dispersées de clang sont des macros (leur facteur d'échelle est un immédiat), hors d'atteinte ; T6 est tout de même à hauteur de C |
 
 **Ce que le niveau spécialisé a appris.**

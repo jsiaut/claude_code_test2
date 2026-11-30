@@ -6,7 +6,9 @@
 //   2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
-//   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.chpl, sous special).
+//   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.chpl, sous special) ;
+//   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   7. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 //
 // Le langage n'a ni type vectoriel ni intrinsèque : les types et les fonctions de l'en-tête de clang sont déclarés
 // (extern type, extern proc) et le backend LLVM les met en ligne. Seules les intrinsèques qui sont des fonctions
@@ -25,6 +27,13 @@ module Level {
 
   extern type __m512i;
   extern type __m256i;
+  extern type __m512;
+  extern proc _mm512_setzero_ps(): __m512;
+  extern proc _mm512_loadu_ps(p: c_ptrConst(void)): __m512;
+  extern proc _mm512_fmadd_ps(a: __m512, b: __m512, c: __m512): __m512;
+  extern proc _mm512_reduce_add_ps(a: __m512): real(32);
+  extern proc _mm512_permutexvar_epi32(idx: __m512i, a: __m512i): __m512i;
+  extern proc _mm512_maskz_permutexvar_epi32(k: uint(16), idx: __m512i, a: __m512i): __m512i;
   extern proc _mm512_setzero_si512(): __m512i;
   extern proc _mm512_set1_epi8(x: c_char): __m512i;
   extern proc _mm512_set1_epi32(x: int(32)): __m512i;
@@ -87,16 +96,14 @@ module Level {
     }
   }
 
-  // Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 16.
-  proc unpack(const ref c: Col, b: int, start: int, n: int, outp: c_ptr(int(32))) {
-    const ref e = c.dir[b];
-    const w = e.width: int;
-    const base = _mm512_set1_epi32(e.min: int(32));
+  // Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute min ; écrit des groupes entiers de 16.
+  proc unpackBits(inp: c_ptr(uint), w: int, n: int, min: uint(32), outp: c_ptr(int(32))) {
+    const base = _mm512_set1_epi32(min: int(32));
     if w == 0 {
       for i in 0..<n by 16 do _mm512_storeu_si512((outp + i): c_ptr(void), base);
       return;
     }
-    var p = (blockWords(c, b) + (start / 64) * w): c_ptr(void): bytePtr;
+    var p = inp: c_ptr(void): bytePtr;
     const tab = unpackTab + 128 * w;
     const idx = load512(tab), sh = load512(tab + 64);
     var i = 0;
@@ -121,6 +128,46 @@ module Level {
         p += w;
       }
     }
+  }
+
+  // ---------------------------------------------------------------------------------------------- 7. somme préfixe
+  // Indices qui décalent les voies de 1, 2, 4 et 8 rangs vers le haut, puis seize fois le rang 15.
+  const laneShift = allocate(int(32), 5 * 16, clear=true, alignment=64);
+  for s in 0..3 do
+    for j in 0..15 do laneShift[16 * s + j] = max(j - (1 << s), 0): int(32);
+  for j in 0..15 do laneShift[64 + j] = 15;
+
+  // Deltas : outp porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du
+  // jalon. Seize valeurs à la fois : quatre additions du registre décalé de 1, 2, 4 puis 8 voies (une permutation
+  // dont le masque met à zéro les premières voies), plus la dernière valeur du registre d'avant. Écrit des groupes
+  // entiers de 16.
+  proc prefixSum(outp: c_ptr(int(32)), n: int, first: int(32)) {
+    outp[0] = first;
+    const up1 = load512(laneShift), up2 = load512(laneShift + 16), up4 = load512(laneShift + 32),
+          up8 = load512(laneShift + 48), last = load512(laneShift + 64);
+    var carry = _mm512_setzero_si512();
+    var i = 0;
+    while i < n {
+      var x = load512(outp + i);
+      x = _mm512_add_epi32(x, _mm512_maskz_permutexvar_epi32(0xFFFE, up1, x));
+      x = _mm512_add_epi32(x, _mm512_maskz_permutexvar_epi32(0xFFFC, up2, x));
+      x = _mm512_add_epi32(x, _mm512_maskz_permutexvar_epi32(0xFFF0, up4, x));
+      x = _mm512_add_epi32(x, _mm512_maskz_permutexvar_epi32(0xFF00, up8, x));
+      x = _mm512_add_epi32(x, carry);
+      _mm512_storeu_si512((outp + i): c_ptr(void), x);
+      carry = _mm512_permutexvar_epi32(last, x);
+      i += 16;
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------- 6. produit scalaire
+  // Produit scalaire de deux vecteurs de VK : seize voies dans un registre, multiplication et addition fusionnées.
+  inline proc dot(a: c_ptr(real(32)), b: c_ptr(real(32))): real(32) {
+    var s = _mm512_setzero_ps();
+    for param k in 0..7 do
+      s = _mm512_fmadd_ps(_mm512_loadu_ps((a + 16 * k): c_ptr(void): c_ptrConst(void)),
+                          _mm512_loadu_ps((b + 16 * k): c_ptr(void): c_ptrConst(void)), s);
+    return _mm512_reduce_add_ps(s);
   }
 
   // ---------------------------------------------------------------------------------------------- 1. sélection

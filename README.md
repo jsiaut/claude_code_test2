@@ -250,7 +250,7 @@ tampons hors du tas, pas au langage. Le langage se voit dans la mémoire de dép
 | ada | 3020 | 462 | 0 | 20344 | vérifications coupées : 1 ; conversions non vérifiées (instances) : 27 ; adresses : 44 ; fonctions importées : 48 | 276 |
 | c | 1683 | 187 | 0 | 16859 | sans objet : le langage ne vérifie rien | 94 |
 | c3 | 2177 | 219 | 0 | 14240 | conversions de pointeurs : 13 ; fonctions du système déclarées : 6 | 104 |
-| chapel | 1938 | 301 | 0 | 14521 | pointeurs C : 199 ; déréférencements : 92 ; fonctions du système déclarées : 2 ; types et fonctions de l'en-tête de clang déclarés : 35 | 207 |
+| chapel | 2132 | 335 | 0 | 16220 | pointeurs C : 243 ; déréférencements : 92 ; fonctions du système déclarées : 2 ; types et fonctions de l'en-tête de clang déclarés : 41 | 242 |
 | cpp | 1615 | 189 | 0 | 15496 | reinterpret_cast : 29 | 85 |
 | csharp | 1710 | 227 | 2213 | 16068 | unsafe : 14 ; stackalloc, fixed : 11 ; mémoire native, système : 2 | 161 |
 | d | 1951 | 242 | 0 | 14191 | cast : 158 ; __gshared : 19 ; fonctions du système déclarées : 2 ; IR de LLVM en ligne : 11 | 88 |
