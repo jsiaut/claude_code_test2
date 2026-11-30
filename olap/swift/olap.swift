@@ -1,7 +1,8 @@
 // v7 (docs/V7.md ; olap/SPEC.md) : banc OLAP en Swift, porté de la référence C (olap/c/olap.c), même architecture.
 // Bibliothèque standard, Synchronization (compteur atomique) et Foundation, livrée avec la chaîne : fils, verrous,
 // fonctions du système. Les données passent par des pointeurs non vérifiés et les opérateurs à enveloppe (&+, &*).
-// Le niveau des primitives est dans portable.swift ; les routines de décodage, dans unpack_gen.swift.
+// Les primitives qui ont deux formes sont dans portable.swift ou special.swift (-D SPECIAL) ; les routines de
+// décodage du niveau portable, dans unpack_gen.swift.
 //
 // Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
 //   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
@@ -245,24 +246,6 @@ func dictEntry(_ c: Col, _ code: Int) -> (bytes: UnsafePointer<UInt8>, len: Int)
         return
     }
     unpackWidth(w, blockWords(c, b) + (start / 64) * w, out, n, base)
-}
-// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
-@inline(__always) func unpackSel(_ c: Col, _ b: Int, _ pos: UnsafePointer<Int32>, _ n: Int, _ out: UnsafeMutablePointer<Int32>) {
-    let e = c.dir + b
-    let inp = blockWords(c, b)
-    let w = UInt64(e.pointee.width)
-    let base = Int32(truncatingIfNeeded: e.pointee.min)
-    if w == 0 {
-        for i in 0..<n { out[i] = base }
-        return
-    }
-    let mask = ((1 as UInt64) &<< w) &- 1
-    for i in 0..<n {
-        let at = UInt64(truncatingIfNeeded: pos[i]) &* w
-        let idx = Int(truncatingIfNeeded: at &>> 6), sh = at & 63
-        let v = (inp[idx] &>> sh) | ((inp[idx + 1] &<< 1) &<< (63 &- sh))
-        out[i] = Int32(truncatingIfNeeded: v & mask) &+ base
-    }
 }
 
 // ------------------------------------------------------------------------------------------------ hachage
@@ -619,20 +602,35 @@ func searchBlock(_ buf: UnsafePointer<UInt8>, _ nbytes: Int, _ len: UnsafePointe
     var i = 0
     while i < stop {
         var cand: UInt64 = 0
-        // boucle serrée sur les mots sans candidate
-        while i &+ 8 <= stop {
-            cand = zeroBytes((load64(buf + i) ^ first) | (load64(buf + i + m - 1) ^ last))
+        var step = 8, shift = 3  // un bit candidat par octet du mot : rang du bit / 8
+#if SPECIAL
+        // 64 positions d'un coup, un bit candidat par position ; la boucle ne s'arrête qu'à une candidate
+        while i + SEARCH_STEP + m - 1 <= nbytes {
+            cand = searchCandidates(buf + i, m, needle[0], needle[m - 1])
             if cand != 0 { break }
-            i &+= 8
+            i &+= SEARCH_STEP
         }
-        if cand == 0 {  // fin du bloc : moins de 8 positions, octet par octet
-            for j in i..<stop where buf[j] == needle[0] && buf[j + m - 1] == needle[m - 1] {
-                cand |= (0x80 as UInt64) &<< UInt64(truncatingIfNeeded: 8 * (j - i))
+        if cand != 0 {
+            step = SEARCH_STEP
+            shift = 0
+        }
+#endif
+        if cand == 0 {
+            // boucle serrée sur les mots sans candidate
+            while i &+ 8 <= stop {
+                cand = zeroBytes((load64(buf + i) ^ first) | (load64(buf + i + m - 1) ^ last))
+                if cand != 0 { break }
+                i &+= 8
+            }
+            if cand == 0 {  // fin du bloc : moins de 8 positions, octet par octet
+                for j in i..<stop where buf[j] == needle[0] && buf[j + m - 1] == needle[m - 1] {
+                    cand |= (0x80 as UInt64) &<< UInt64(truncatingIfNeeded: 8 * (j - i))
+                }
             }
         }
-        var next = i + 8
+        var next = i + step
         while cand != 0 {
-            let at = i + (cand.trailingZeroBitCount >> 3)  // un bit candidat par octet du mot : rang du bit / 8
+            let at = i + (cand.trailingZeroBitCount >> shift)
             cand &= cand &- 1
             if memcmp(buf + at + 1, needle + 1, m - 2) != 0 { continue }
             while rowEnd <= at {
@@ -893,6 +891,12 @@ func t9LineTask(_ tid: Int) {
             unpackSel(q.lQty, b, s.pos, k, s.e)
             unpackSel(q.lExt, b, s.pos, k, s.f)
             unpackSel(q.lDisc, b, s.pos, k, s.g)
+#if SPECIAL
+            for i in 0..<k {  // les cases des deux tables sont préchargées pour tout le vecteur
+                prefetch(q.ps.cells + Int(truncatingIfNeeded: hashKey(Int(s.b[i]) << 32 | Int(s.c[i]))) & q.ps.mask)
+                prefetch(q.supp.cells + Int(truncatingIfNeeded: hashKey(Int(s.c[i]))) & q.supp.mask)
+            }
+#endif
             for i in 0..<k {
                 let cost = mapFind(q.ps, Int(s.b[i]) << 32 | Int(s.c[i]))!.pointee.val
                 let nation = mapFind(q.supp, Int(s.c[i]))!.pointee.val
@@ -949,6 +953,9 @@ func t9JoinTask(_ tid: Int) {
         }
         var orders = PartsIter<T9Order>(parts2, nt, k)
         while let o = orders.next() {
+#if SPECIAL
+            if o + AHEAD < orders.end { prefetch(m.cells + Int(truncatingIfNeeded: hashKey(Int(o[AHEAD].okey))) & m.mask) }
+#endif
             guard let c = mapFind(m, Int(o.pointee.okey)) else { continue }
             let year = yearOf(starts, o.pointee.date)
             var j = Int(Int32(truncatingIfNeeded: c.pointee.val))
@@ -1094,7 +1101,12 @@ func t18AggTask(_ tid: Int) {  // une partition : somme par commande ; garde cel
         var m = Map()
         mapInit(&m, a, pow2Start(partsCount(parts, nt, k)))
         var tuples = PartsIter<KeyQty>(parts, nt, k)
-        while let t = tuples.next() { mapUpsert(&m, Int(t.pointee.key)).pointee.val &+= Int(t.pointee.qty) }
+        while let t = tuples.next() {
+#if SPECIAL
+            if t + AHEAD < tuples.end { prefetch(m.cells + Int(truncatingIfNeeded: hashKey(Int(t[AHEAD].key))) & m.mask) }
+#endif
+            mapUpsert(&m, Int(t.pointee.key)).pointee.val &+= Int(t.pointee.qty)
+        }
         for j in 0...m.mask where m.cells[j].key != -1 && m.cells[j].val > 30000 { listPush(&l1, m.cells[j].key) }
     }
     t18.l1[tid] = l1
@@ -1420,6 +1432,9 @@ func c4CountTask(_ tid: Int) {
         mapInit(&m, a, pow2Start(partsCount(parts, nt, k)))
         var tuples = PartsIter<Int>(parts, nt, k)
         while let t = tuples.next() {
+#if SPECIAL
+            if t + AHEAD < tuples.end { prefetch(m.cells + Int(truncatingIfNeeded: hashKey(t[AHEAD])) & m.mask) }
+#endif
             if t.pointee == -1 { minus1 = 1 }  // la valeur qui marque les cases vides est comptée à part
             else { _ = mapUpsert(&m, t.pointee) }
         }
@@ -1531,7 +1546,17 @@ func csAggTask(_ tid: Int) {
         var m = SMap()
         smapInit(&m, a, pow2Start(partsCount(parts, nt, k)), bytes)
         var tuples = PartsIter<STuple>(parts, nt, k)
-        while let t = tuples.next() { smapAdd(&m, t.pointee.hash, t.pointee.ikey, t.pointee.ref, t.pointee.len) }
+        while let t = tuples.next() {
+#if SPECIAL
+            if t + AHEAD < tuples.end {  // à AHEAD tuples : la case et les octets du tuple ; à mi-distance : les octets de la case
+                prefetch(m.cells + Int(truncatingIfNeeded: t[AHEAD].hash) & m.mask)
+                prefetch(bytes + t[AHEAD].ref)
+                let c = m.cells + Int(truncatingIfNeeded: t[AHEAD / 2].hash) & m.mask
+                if c.pointee.hash == t[AHEAD / 2].hash { prefetch(bytes + c.pointee.ref) }
+            }
+#endif
+            smapAdd(&m, t.pointee.hash, t.pointee.ikey, t.pointee.ref, t.pointee.len)
+        }
         for j in 0...m.mask where m.cells[j].hash != 0 {
             let c = m.cells[j]
             topAdd(top, &topN, Top(count: c.count, len: c.len, ikey: c.ikey, ref: c.ref), bytes)

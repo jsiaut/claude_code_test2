@@ -7,4 +7,8 @@ SWIFTC=/opt/swift/usr/bin/swiftc
 $SWIFTC -O -o gen_unpack gen_unpack.swift
 ./gen_unpack > unpack_gen.swift
 rm -f gen_unpack
-$SWIFTC -swift-version 6 -Ounchecked -wmo -target-cpu native -parse-as-library -o olap_p olap.swift portable.swift unpack_gen.swift
+FLAGS="-swift-version 6 -Ounchecked -wmo -target-cpu native -parse-as-library"
+$SWIFTC $FLAGS -o olap_p olap.swift portable.swift unpack_gen.swift
+# Niveau spécialisé : special.swift à la place de portable.swift ; le module Builtin de la chaîne (barrière d'écriture,
+# préchargement) demande une option.
+$SWIFTC $FLAGS -D SPECIAL -enable-experimental-feature BuiltinModule -o olap_s olap.swift special.swift unpack_gen.swift

@@ -6,6 +6,25 @@ let LEVEL = "p"
     unpackPortable(c, b, start, n, out)
 }
 
+// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
+@inline(__always) func unpackSel(_ c: Col, _ b: Int, _ pos: UnsafePointer<Int32>, _ n: Int, _ out: UnsafeMutablePointer<Int32>) {
+    let e = c.dir + b
+    let inp = blockWords(c, b)
+    let w = UInt64(e.pointee.width)
+    let base = Int32(truncatingIfNeeded: e.pointee.min)
+    if w == 0 {
+        for i in 0..<n { out[i] = base }
+        return
+    }
+    let mask = ((1 as UInt64) &<< w) &- 1
+    for i in 0..<n {
+        let at = UInt64(truncatingIfNeeded: pos[i]) &* w
+        let idx = Int(truncatingIfNeeded: at &>> 6), sh = at & 63
+        let v = (inp[idx] &>> sh) | ((inp[idx + 1] &<< 1) &<< (63 &- sh))
+        out[i] = Int32(truncatingIfNeeded: v & mask) &+ base
+    }
+}
+
 // Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.
 @inline(__always) func selBetween(_ v: UnsafePointer<Int32>, _ n: Int, _ lo: Int32, _ hi: Int32, _ base: Int,
                                   _ pos: UnsafeMutablePointer<Int32>) -> Int {

@@ -1,13 +1,20 @@
 # Swift : liste de contrôle ([`SPEC.md`](../SPEC.md), 8)
 
-* **Chaîne** : Swift 6.4.2 (LLVM 21 de la chaîne), `-swift-version 6 -Ounchecked -wmo -target-cpu native`.
+* **Chaîne** : Swift 6.4.2 (LLVM 21 de la chaîne), `-swift-version 6 -Ounchecked -wmo -target-cpu native` ; au
+  niveau spécialisé, en plus : `-D SPECIAL -enable-experimental-feature BuiltinModule`.
 * **Bibliothèques tierces** : aucune (bibliothèque standard, `Synchronization`, et `Foundation`, livrée avec la
   chaîne).
-* **Niveaux** : portable. Le niveau spécialisé n'est pas écrit.
+* **Niveaux** : portable (`portable.swift`) et spécialisé (`special.swift`, compilé à sa place). Tout ce que
+  spécialise la référence l'est : décodage, sélection, agrégation de T1, recherche de sous-chaîne, répartition par
+  tampons et écriture non temporelle, préchargement ; s'y ajoute le décodage aux positions retenues, que le
+  compilateur de la référence vectorise seul et pas celui de Swift.
 * **Échappatoires** : pointeurs non vérifiés partout (`UnsafePointer`, `UnsafeMutablePointer`, mémoire réinterprétée
   par `assumingMemoryBound` et `loadUnaligned`) ; opérateurs à enveloppe (`&+`, `&*`) ; état partagé déclaré
   `nonisolated(unsafe)` ; `-Ounchecked` (ni bornes ni débordements vérifiés) ; fonctions de la bibliothèque C par
-  l'import que fait `Foundation`.
+  l'import que fait `Foundation`. Au niveau spécialisé : types vectoriels de la bibliothèque standard ; dix
+  intrinsèques de clang, par le module `_Builtin_intrinsics.intel` de la chaîne ; deux intrinsèques de LLVM, par le
+  module `Builtin` du compilateur, qu'ouvre une option expérimentale ; conversions de bits entre types de vecteurs
+  (`unsafeBitCast`).
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -50,3 +57,27 @@
   pointeurs non vérifiés et des opérateurs à enveloppe.
 * Le mode Swift 6 refuse tout état global modifiable partagé : il est déclaré `nonisolated(unsafe)`, et les tâches
   sont des fonctions globales qui en prennent une copie à leur entrée.
+
+**Ce que le niveau spécialisé a appris** (30 novembre 2026, v7.2).
+
+* La bibliothèque standard a les types vectoriels de 512 bits, leur arithmétique, leurs décalages par voie et leurs
+  comparaisons ; elle n'a ni masque d'un bit par voie, ni compression, ni permutation d'octets, ni chargement masqué,
+  ni écriture non temporelle. La chaîne livre les intrinsèques de clang (`_Builtin_intrinsics.intel`), mais seules
+  celles que clang écrit comme des fonctions s'importent : les comparaisons vers un masque, les lectures par
+  rassemblement et le préchargement y sont des macros, et la barrière d'écriture (`_mm_sfence`) y est déclarée sans
+  corps, donc sans symbole à l'édition de liens. Le masque s'obtient par la comparaison de la bibliothèque suivie de
+  `_mm512_movepi32_mask` (le compilateur fond les deux en une comparaison vers un masque) ; la barrière et le
+  préchargement, par le module `Builtin` du compilateur, qui donne les intrinsèques de LLVM par leur nom.
+* Ce module `Builtin` ne remplace pas le premier : sa traduction des signatures est incomplète. Celles du
+  rassemblement et de la compression y perdent un paramètre, et ne s'appellent pas.
+* **Les opérations de la bibliothèque ne valent pas toutes une instruction.** Entre deux vecteurs, une comparaison
+  ou une addition a une forme écrite pour chaque type. Avec un opérande scalaire (`x .== c`), dans
+  `replace(with:where:)` et dans les conversions entre types de voies, c'est la forme générique qui sert : une boucle
+  voie par voie, que le compilateur ne revectorise pas toujours. La première écriture de ce niveau, juste, rendait
+  C20 105 fois plus lente que le niveau spécialisé de C, et T1 11,6 fois. Récrites entre deux vecteurs, ou par une
+  intrinsèque, les mêmes opérations redeviennent une instruction.
+* Le décodage aux positions retenues est écrit par vecteurs de huit : rangs, décalages et masques sont calculés par
+  vecteur, les mots lus un rang après l'autre faute de rassemblement ; le compilateur charge d'un coup les deux mots
+  de chaque valeur.
+* Mesuré hors campagne, moyenne géométrique des onze requêtes : 0,99 fois le temps du niveau spécialisé de C à un
+  fil, 0,98 à quatre (de 0,88 à 1,07 selon la requête) ; ce niveau va 1,35 fois plus vite que le niveau portable.
