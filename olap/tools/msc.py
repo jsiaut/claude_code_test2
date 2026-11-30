@@ -1,37 +1,53 @@
-"""Format binaire commun des colonnes de la v7 (docs/V7.md, 5 ; olap/SPEC.md, 2) : écrivain et relecteur.
+"""Format binaire commun des colonnes de la v7 (docs/V7.md, 5 et 29 ; olap/SPEC.md, 2) : écrivain et relecteur.
 
 Un fichier par colonne, petit-boutiste, en blocs de BLOCK lignes décodables séparément :
 
   en-tête, 64 octets :
-     0  char[4]  « MSC1 »
-     4  u32      genre : 0 entiers, 1 chaînes en dictionnaire, 2 chaînes en clair
-     8  u32      type décodé : 0 les valeurs tiennent sur 32 bits signés, 1 sur 64 bits
+     0  char[4]  « MSC2 »
+     4  u32      genre : 0 entiers, 1 chaînes en dictionnaire, 2 chaînes en clair, 3 vecteurs de flottants
+     8  u32      type décodé : 0 les valeurs tiennent sur 32 bits signés, 1 sur 64 bits, 2 flottants de 32 bits
     12  u32      lignes par bloc (65 536)
     16  u64      nombre de lignes
     24  u64      nombre de blocs
     32  u64      position du répertoire des blocs
-    40  u64      position de la zone des valeurs compactées
+    40  u64      position de la zone des valeurs
     48  u64      position de la zone annexe (genre 1 : dictionnaire ; genre 2 : octets des chaînes)
-    56  u64      genre 1 : nombre d'entrées du dictionnaire ; genre 2 : nombre d'octets des chaînes
-  répertoire, 40 octets par bloc :
-     i64 minimum, i64 maximum, u64 position des valeurs du bloc dans leur zone, u64 position des octets du bloc dans
-     la zone annexe (genre 2 ; sinon 0), u32 largeur en bits, u32 nombre de lignes du bloc
-  zone des valeurs : pour chaque bloc, ses valeurs moins son minimum, sur « largeur » bits chacune (0 à 32), mises
-     bout à bout bit de poids faible d'abord dans des mots de 64 bits ; largeur 64 : les valeurs telles quelles. Le
-     dernier groupe de 64 valeurs d'un bloc est complété par des zéros. La zone est suivie de 8 octets nuls.
+    56  u64      genre 1 : nombre d'entrées du dictionnaire ; genre 2 : nombre d'octets des chaînes ; genre 3 :
+                 dimension des vecteurs
+  répertoire, 48 octets par bloc :
+     i64 minimum, i64 maximum, u64 position des données du bloc dans la zone des valeurs, u64 position des octets du
+     bloc dans la zone annexe (genre 2 ; sinon 0), u32 largeur en bits, u32 nombre de lignes du bloc, u32 encodage,
+     u32 paramètre de l'encodage
+  zone des valeurs : les données de chaque bloc, à la suite, par mots de 64 bits ; elle est suivie de 8 octets nuls.
   genre 1 : les valeurs sont les codes ; zone annexe : u32 positions[entrées + 1], puis les octets des entrées, triées.
   genre 2 : les valeurs sont les longueurs ; zone annexe : les octets des chaînes dans l'ordre des lignes, suivis de
      8 octets nuls.
+  genre 3 : la zone des valeurs commence à un multiple de 64 octets et porte les vecteurs, à la suite, en clair.
+
+Un bloc d'entiers, de codes ou de longueurs prend le plus petit de quatre encodages (à égalité, le premier) :
+
+  0  autour du minimum : les valeurs moins le minimum du bloc, sur « largeur » bits chacune (0 à 32), mises bout à bout
+     bit de poids faible d'abord ; un groupe de 64 valeurs occupe « largeur » mots, le dernier groupe est complété par
+     des zéros. Largeur 64 (type 1) : les valeurs telles quelles.
+  1  dictionnaire : i32 valeurs[paramètre], les valeurs distinctes du bloc, triées, complétées à un mot ; puis le rang
+     de chaque valeur dans ce dictionnaire, compacté comme en 0 sur « largeur » bits.
+  2  plages : u32 jalons[32], i32 valeur[paramètre], u32 fin[paramètre], complétés à un mot. La plage r couvre les
+     lignes de fin[r - 1] (0 pour la première) à fin[r] exclue ; jalons[j] est la plage de la ligne 2048 j.
+  3  deltas : i32 premiers[32], i32 plus petit écart, 4 octets nuls ; puis, compacté comme en 0 sur « largeur » bits,
+     l'écart de chaque ligne à la précédente moins le plus petit écart. premiers[j] est la valeur de la ligne 2048 j,
+     dont l'écart n'est pas lu (il est écrit nul).
 
 Le minimum et le maximum d'un bloc (des valeurs, des codes ou des longueurs) servent de carte de zones."""
 import os, struct
 import numpy as np
 
 BLOCK = 65536
-MAGIC = b"MSC1"
-INT, DICT, STR = 0, 1, 2
+STEP = 2048  # lignes entre deux jalons : le vecteur des moteurs
+MAGIC = b"MSC2"
+INT, DICT, STR, VEC = 0, 1, 2, 3
+E_FOR, E_DICT, E_RLE, E_DELTA = 0, 1, 2, 3
 HEADER = struct.Struct("<4sIIIQQQQQQ")
-ENTRY = struct.Struct("<qqQQII")
+ENTRY = struct.Struct("<qqQQIIII")
 
 
 def width_of(span):
@@ -81,6 +97,44 @@ def unpack(words, width, n):
     return out.reshape(-1)[:n]
 
 
+def _words(raw):
+    """Octets complétés à un nombre entier de mots de 64 bits."""
+    return raw + b"\0" * (-len(raw) % 8)
+
+
+def encode(b):
+    """Le plus petit encodage d'un bloc (np.int64) : (encodage, paramètre, largeur, octets), et si le bloc est large."""
+    n = len(b)
+    lo, hi = int(b.min()), int(b.max())
+    w = width_of(hi - lo)
+    if w == 64 or not (-2**31 <= lo and hi < 2**31):
+        return (E_FOR, 0, w, pack(b.astype(np.uint64) if w == 64 else (b - lo).astype(np.uint64), w).tobytes()), True
+    cands = [(E_FOR, 0, w, pack((b - lo).astype(np.uint64), w).tobytes())]
+    # dictionnaire
+    d, codes = np.unique(b, return_inverse=True)
+    wd = int(len(d) - 1).bit_length()
+    cands.append((E_DICT, len(d), wd, _words(d.astype("<i4").tobytes()) + pack(codes.astype(np.uint64), wd).tobytes()))
+    # plages
+    ends = np.append(np.flatnonzero(np.diff(b) != 0) + 1, n)
+    marks = np.searchsorted(ends, np.arange(BLOCK // STEP) * STEP, side="right")
+    cands.append((E_RLE, len(ends), w, _words(marks.astype("<u4").tobytes() + b[ends - 1].astype("<i4").tobytes()
+                                               + ends.astype("<u4").tobytes())))
+    # deltas : l'écart des lignes multiples de STEP n'est pas lu
+    dl = np.zeros(n, np.int64)
+    dl[1:] = np.diff(b)
+    read = np.ones(n, bool)
+    read[::STEP] = False
+    dmin = int(dl[read].min()) if read.any() else 0
+    st = np.where(read, dl - dmin, 0)
+    wl = width_of(int(st.max()))
+    if wl <= 32 and -2**31 <= dmin < 2**31:
+        first = np.zeros(BLOCK // STEP, np.int64)
+        first[:(n + STEP - 1) // STEP] = b[::STEP]
+        cands.append((E_DELTA, 0, wl, first.astype("<i4").tobytes() + struct.pack("<iI", dmin, 0)
+                      + pack(st.astype(np.uint64), wl).tobytes()))
+    return min(cands, key=lambda c: (len(c[3]), c[0])), False
+
+
 class Writer:
     """Écrit une colonne au fil de l'eau : append() autant de fois qu'il faut, puis close()."""
 
@@ -109,20 +163,18 @@ class Writer:
             used = int(v.sum())
             self.aux.write(buf[:used])
             self.pending_bytes = [buf[used:]]
-        lens = v
         for a in range(0, len(v), BLOCK):
-            b = v[a:a + BLOCK]
-            lo, hi = int(b.min()), int(b.max())
-            w = width_of(hi - lo)
-            if w == 64 or not (-2**31 <= lo and hi < 2**31):
-                self.wide = True
-            words = pack(b.astype(np.uint64) if w == 64 else (b - lo).astype(np.uint64), w)
-            self.data.write(words.tobytes())
-            self.entries.append((lo, hi, self.data_off, self.aux_off, w, len(b)))
-            self.data_off += words.nbytes
-            self.nrows += len(b)
-            if self.kind == STR:
-                self.aux_off += int(lens[a:a + BLOCK].sum())
+            self._block(v[a:a + BLOCK])
+
+    def _block(self, b):
+        (enc, par, w, raw), wide = encode(b)
+        self.wide |= wide
+        self.data.write(raw)
+        self.entries.append((int(b.min()), int(b.max()), self.data_off, self.aux_off, w, len(b), enc, par))
+        self.data_off += len(raw)
+        self.nrows += len(b)
+        if self.kind == STR:
+            self.aux_off += int(b.sum())
 
     def close(self):
         if len(self.pending):
@@ -133,17 +185,7 @@ class Writer:
                 assert len(buf) == int(last.sum()), (len(buf), int(last.sum()))
                 self.aux.write(buf)
                 self.pending_bytes = []
-            lo, hi = int(last.min()), int(last.max())
-            w = width_of(hi - lo)
-            if w == 64 or not (-2**31 <= lo and hi < 2**31):
-                self.wide = True
-            words = pack(last.astype(np.uint64) if w == 64 else (last - lo).astype(np.uint64), w)
-            self.data.write(words.tobytes())
-            self.entries.append((lo, hi, self.data_off, self.aux_off, w, len(last)))
-            self.data_off += words.nbytes
-            self.nrows += len(last)
-            if self.kind == STR:
-                self.aux_off += int(last.sum())
+            self._block(last)
         self.data.close()
         aux_count = 0
         if self.kind == STR:
@@ -179,6 +221,23 @@ class Writer:
         return self.nrows
 
 
+def write_vectors(path, m):
+    """Écrit une colonne de vecteurs (genre 3) : matrice (lignes, dimension) de flottants de 32 bits ; rend ses lignes."""
+    m = np.ascontiguousarray(m, "<f4")
+    n, dim = m.shape
+    nblocks = (n + BLOCK - 1) // BLOCK
+    off_dir = HEADER.size
+    off_data = (off_dir + ENTRY.size * nblocks + 63) // 64 * 64
+    with open(path, "wb") as f:
+        f.write(HEADER.pack(MAGIC, VEC, 2, BLOCK, n, nblocks, off_dir, off_data, off_data + 4 * n * dim + 8, dim))
+        for b in range(nblocks):
+            f.write(ENTRY.pack(0, 0, 4 * dim * b * BLOCK, 0, 32, min(BLOCK, n - b * BLOCK), E_FOR, 0))
+        f.write(b"\0" * (off_data - f.tell()))
+        f.write(m.tobytes())
+        f.write(b"\0" * 8)
+    return n
+
+
 class Reader:
     """Relecteur d'une colonne (contrôles et essais ; les implémentations du banc ont le leur)."""
 
@@ -190,13 +249,46 @@ class Reader:
         raw = self.m[self.off_dir:self.off_dir + ENTRY.size * self.nblocks].tobytes()
         self.entries = [ENTRY.unpack_from(raw, i * ENTRY.size) for i in range(self.nblocks)]
 
+    def _bits(self, pos, w, n):
+        """n valeurs de w bits compactées à partir de l'octet pos de la zone des valeurs (np.int64)."""
+        nwords = n if w == 64 else (n + 63) // 64 * w
+        return unpack(np.frombuffer(self.m[pos:pos + 8 * nwords].tobytes(), np.uint64), w, n).astype(np.int64)
+
+    def _ints(self, pos, n, dtype):
+        return np.frombuffer(self.m[pos:pos + 4 * n].tobytes(), dtype).astype(np.int64)
+
     def block_values(self, b):
         """Valeurs décodées du bloc b (entiers, codes ou longueurs) : np.int64."""
-        lo, hi, off, aux, w, n = self.entries[b]
-        nwords = n if w == 64 else (n + 63) // 64 * w
-        words = np.frombuffer(self.m[self.off_data + off:self.off_data + off + 8 * nwords].tobytes(), np.uint64)
-        v = unpack(words, w, n)
-        return v.astype(np.int64) if w == 64 else v.astype(np.int64) + lo
+        lo, hi, off, aux, w, n, enc, par = self.entries[b]
+        pos = self.off_data + off
+        if enc == E_FOR:
+            v = self._bits(pos, w, n)
+            return v if w == 64 else v + lo
+        if enc == E_DICT:
+            return self._ints(pos, par, "<i4")[self._bits(pos + (4 * par + 7) // 8 * 8, w, n)]
+        if enc == E_RLE:
+            k = BLOCK // STEP
+            val, end = self._ints(pos + 4 * k, par, "<i4"), self._ints(pos + 4 * k + 4 * par, par, "<u4")
+            v = np.repeat(val, np.diff(end, prepend=0))
+            marks = self._ints(pos, k, "<u4")  # contrôle des jalons : la plage de chaque ligne multiple de STEP
+            rows = np.arange(0, n, STEP)
+            assert np.array_equal(marks[:len(rows)], np.searchsorted(end, rows, side="right")), "jalons de plages"
+            return v
+        assert enc == E_DELTA
+        k = BLOCK // STEP
+        first = self._ints(pos, k, "<i4")
+        dmin = int(self._ints(pos + 4 * k, 1, "<i4")[0])
+        v = self._bits(pos + 4 * k + 8, w, n) + dmin
+        v[::STEP] = first[:(n + STEP - 1) // STEP]
+        for a in range(0, n, STEP):  # somme préfixe par vecteur, à partir de son jalon
+            v[a:a + STEP] = np.cumsum(v[a:a + STEP])
+        return v
+
+    def vectors(self):
+        """Genre 3 : les vecteurs, en une matrice (lignes, dimension) de flottants de 32 bits."""
+        assert self.kind == VEC and self.off_data % 64 == 0
+        return np.frombuffer(self.m[self.off_data:self.off_data + 4 * self.nrows * self.aux_count], "<f4").reshape(
+            self.nrows, self.aux_count)
 
     def values(self):
         return np.concatenate([self.block_values(b) for b in range(self.nblocks)]) if self.nblocks else np.zeros(0, np.int64)

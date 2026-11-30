@@ -1,7 +1,7 @@
 | Implémentation | Lignes de code, écrites à la main | dont niveau spécialisé (fichiers à part) | Lignes engendrées | Octets compressés | Échappatoires (occurrences) | Primitives vectorielles explicites |
 |---|---:|---:|---:|---:|---|---:|
 | ada | 2734 | 407 | 0 | 18062 | vérifications coupées : 1 ; conversions non vérifiées (instances) : 23 ; adresses : 39 ; fonctions importées : 41 | 266 |
-| c | 1527 | 169 | 0 | 15186 | sans objet : le langage ne vérifie rien | 75 |
+| c | 1683 | 187 | 0 | 16859 | sans objet : le langage ne vérifie rien | 94 |
 | c3 | 2177 | 219 | 0 | 14240 | conversions de pointeurs : 13 ; fonctions du système déclarées : 6 | 104 |
 | chapel | 1938 | 301 | 0 | 14521 | pointeurs C : 199 ; déréférencements : 92 ; fonctions du système déclarées : 2 ; types et fonctions de l'en-tête de clang déclarés : 35 | 207 |
 | cpp | 1453 | 171 | 0 | 13812 | reinterpret_cast : 22 | 66 |

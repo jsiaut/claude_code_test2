@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""Données de la v7 dans le format commun (docs/V7.md, 5) : TPC-H et le sous-ensemble de ClickBench.
+"""Données de la v7 dans le format commun (docs/V7.md, 5 et 29) : TPC-H, le sous-ensemble de ClickBench, SIFT1M.
 
 Usage : make_data.py tpch <échelle> <répertoire>     ex. tpch 10 /opt/olap/data/sf10
         make_data.py hits <partitions> <répertoire>  ex. hits 0,5,...,95 /opt/olap/data/hits20 ; « small » : 20 000
                                                      lignes de chacune des vingt partitions, à partir de la 600 000e
                                                      (la partition 0 y a des lignes du compteur 62, que lit C36)
+        make_data.py sift <full|small> <répertoire>  ex. sift full /opt/olap/data/sift ; « small » : les 10 000
+                                                     premiers vecteurs de base
         make_data.py verify <répertoire>             relit chaque colonne par le relecteur de msc.py et la compare,
-                                                     ligne à ligne, à sa source (base DuckDB ou partitions Parquet)
+                                                     ligne à ligne, à sa source (base DuckDB, partitions Parquet ou
+                                                     fichier de SIFT1M)
 
 TPC-H vient du générateur de DuckDB (extension tpch), dans une base gardée à côté des colonnes (tpch.duckdb : c'est
 aussi le stockage du repère DuckDB). ClickBench vient de ses partitions Parquet, téléchargées dans
-<répertoire>/parquet et vérifiées par leur empreinte (olap/data/hits.sha256). Seules les colonnes que lisent les dix
-requêtes sont écrites. Chaque répertoire reçoit un manifeste (manifest.json) : lignes, genre, taille et empreinte de
-chaque colonne. Demande l'environnement Python de olap/tools/requirements.txt (duckdb, pyarrow, numpy)."""
+<répertoire>/parquet et vérifiées par leur empreinte (olap/data/hits.sha256). SIFT1M vient du fichier que distribue
+ann-benchmarks, téléchargé dans <répertoire>/src (ou pris dans ../sift/src s'il y est) et vérifié par son empreinte
+(olap/data/sift.sha256) : un million de vecteurs de base, et les cent premiers vecteurs de requête. Seules les colonnes
+que lisent les requêtes sont écrites. Chaque répertoire reçoit un manifeste (manifest.json) : lignes, genre, taille,
+encodages et empreinte de chaque colonne. Demande l'environnement Python de olap/tools/requirements.txt."""
 import hashlib, json, os, subprocess, sys, time
 import numpy as np
 import duckdb
@@ -27,6 +32,9 @@ BATCH = 16 * msc.BLOCK
 URL = "https://datasets.clickhouse.com/hits_compatible/athena_partitioned/hits_{}.parquet"
 PARTS = list(range(0, 100, 5))
 SMALL_ROWS, SMALL_FROM = 20000, 600000
+SIFT_URL = "https://ann-benchmarks.com/sift-128-euclidean.hdf5"
+SIFT_FILE = "sift-128-euclidean.hdf5"
+SIFT_QUERIES, SIFT_SMALL = 100, 10000  # requêtes gardées ; vecteurs de base de la petite échelle
 
 # colonne -> expression SQL (entiers : valeur exacte ; montants en centièmes ; dates en jours depuis 1970-01-01)
 cents = lambda c: f"({c} * 100)::BIGINT"  # noqa: E731
@@ -90,6 +98,8 @@ def write_table(batches, columns, out, kinds, dictionaries):
         r = msc.Reader(p)
         man[c] = {"kind": ("int", "dict", "str")[kinds[c]], "type": ("i32", "i64")[r.vtype], "rows": rows,
                   "blocks": r.nblocks, "bytes": os.path.getsize(p), "widths": sorted({e[4] for e in r.entries}),
+                  "encodings": {name: sum(e[6] == k for e in r.entries)
+                                for k, name in enumerate(("for", "dict", "rle", "delta")) if any(e[6] == k for e in r.entries)},
                   "sha256": sha256(p)}
         if kinds[c] != msc.INT:
             man[c]["string_bytes" if kinds[c] == msc.STR else "dict_entries"] = r.aux_count
@@ -123,7 +133,7 @@ def tpch(scale, out):
         con.execute(f"CALL dbgen(sf={scale})")
         con.execute("CHECKPOINT")
         print(f"dbgen, échelle {scale} : {time.time() - t:.0f} s", flush=True)
-    manifest = {"source": f"dbgen de DuckDB {duckdb.__version__}, échelle {scale}", "tables": {}}
+    manifest = {"format": msc.MAGIC.decode(), "source": f"dbgen de DuckDB {duckdb.__version__}, échelle {scale}", "tables": {}}
     for table, cols, kinds, dicts, reader in tpch_tables(con):
         t = time.time()
         manifest["tables"][table] = write_table(reader, cols, os.path.join(out, table), kinds, dicts)
@@ -159,9 +169,51 @@ def hits_batches(parts, out, small):
 
 def hits(parts, out, small=False):
     man = write_table(hits_batches(parts, out, small), HITS, os.path.join(out, "hits"), HITS_KINDS, {})
-    manifest = {"source": "ClickBench, hits_compatible/athena_partitioned, partitions " + ",".join(map(str, parts))
+    manifest = {"format": msc.MAGIC.decode(),
+                "source": "ClickBench, hits_compatible/athena_partitioned, partitions " + ",".join(map(str, parts))
                           + (f" ({SMALL_ROWS} lignes de chacune à partir de la ligne {SMALL_FROM})" if small else ""),
                 "tables": {"hits": man}}
+    json.dump(manifest, open(os.path.join(out, "manifest.json"), "w"), indent=1, sort_keys=True)
+
+
+def sift_source(out):
+    """Le fichier de SIFT1M (téléchargé au besoin, vérifié par son empreinte) ; rend (base, requêtes, voisins)."""
+    import h5py
+    want = open(os.path.join(HERE, "..", "data", "sift.sha256")).read().split()[0]
+    path = next((p for p in (os.path.join(out, "src", SIFT_FILE), os.path.join(out, "..", "sift", "src", SIFT_FILE))
+                 if os.path.exists(p)), None)
+    if path is None:
+        path = os.path.join(out, "src", SIFT_FILE)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", path + ".part", SIFT_URL], check=True)
+        os.replace(path + ".part", path)
+    got = sha256(path)
+    if got != want:
+        raise SystemExit(f"{path} : empreinte {got}, attendue {want}")
+    f = h5py.File(path, "r")
+    small = os.path.exists(os.path.join(out, "manifest.json")) and "premiers vecteurs" in json.load(
+        open(os.path.join(out, "manifest.json")))["source"]
+    base = f["train"][:SIFT_SMALL] if small else f["train"][:]
+    return base, f["test"][:SIFT_QUERIES], (None if small else f["neighbors"][:SIFT_QUERIES])
+
+
+def sift(scale, out):
+    os.makedirs(out, exist_ok=True)
+    small = scale == "small"
+    json.dump({"format": msc.MAGIC.decode(), "source": f"SIFT1M ({SIFT_FILE} d'ann-benchmarks)"
+               + (f", {SIFT_SMALL} premiers vecteurs de base" if small else ""), "tables": {}},
+              open(os.path.join(out, "manifest.json"), "w"))
+    base, query, _ = sift_source(out)
+    if not (np.array_equal(base, np.round(base)) and np.array_equal(query, np.round(query)) and base.min() >= 0):
+        raise SystemExit("SIFT1M : composantes non entières")
+    manifest = json.load(open(os.path.join(out, "manifest.json")))
+    for table, m in (("base", base), ("query", query)):
+        os.makedirs(os.path.join(out, table), exist_ok=True)
+        p = os.path.join(out, table, "vec.msc")
+        rows = msc.write_vectors(p, m)
+        manifest["tables"][table] = {"vec": {"kind": "vec", "type": "f32", "rows": rows, "dimension": int(m.shape[1]),
+                                             "bytes": os.path.getsize(p), "sha256": sha256(p)}}
+        print(f"{table} : {rows} vecteurs de {m.shape[1]} composantes", flush=True)
     json.dump(manifest, open(os.path.join(out, "manifest.json"), "w"), indent=1, sort_keys=True)
 
 
@@ -219,7 +271,13 @@ def verify_table(batches, columns, out, kinds):
 
 def verify(out):
     src = json.load(open(os.path.join(out, "manifest.json")))["source"]
-    if src.startswith("dbgen"):
+    if src.startswith("SIFT1M"):
+        base, query, _ = sift_source(out)
+        for table, m in (("base", base), ("query", query)):
+            if not np.array_equal(msc.Reader(os.path.join(out, table, "vec.msc")).vectors(), m):
+                raise SystemExit(f"{out}/{table} : les vecteurs relus diffèrent de leur source")
+            print(f"{table} : {len(m)} vecteurs identiques à la source", flush=True)
+    elif src.startswith("dbgen"):
         con = duckdb.connect(os.path.join(out, "tpch.duckdb"), read_only=True)
         for table, cols, kinds, _, reader in tpch_tables(con):
             print(f"{table} : {len(cols)} colonnes, {verify_table(reader, cols, os.path.join(out, table), kinds)} lignes "
@@ -235,6 +293,8 @@ if __name__ == "__main__":
         verify(sys.argv[2])
     elif len(sys.argv) == 4 and sys.argv[1] == "tpch":
         tpch(float(sys.argv[2]), sys.argv[3])
+    elif len(sys.argv) == 4 and sys.argv[1] == "sift" and sys.argv[2] in ("full", "small"):
+        sift(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 4 and sys.argv[1] == "hits":
         out = sys.argv[3]
         hits(PARTS, out, small=True) if sys.argv[2] == "small" else hits([int(x) for x in sys.argv[2].split(",")], out)

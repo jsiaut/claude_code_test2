@@ -5,7 +5,9 @@ données, paramètres, primitives, table de hachage, plan physique de chaque req
 est [`docs/V7.md`](../docs/V7.md). L'implémentation de référence est [`c/olap.c`](c/olap.c) : en cas de doute, elle
 fait foi. État : gelé le 28 novembre 2026, après la validation de la référence C contre DuckDB et ClickHouse ;
 précisé le même jour par les six premiers portages (réglages libres, compilateur, marges), sans changement de plan ;
-étendu le 29 novembre par une onzième requête, TS, un tri ([`docs/V7.md`](../docs/V7.md), 23).*
+étendu le 29 novembre par une onzième requête, TS, un tri ([`docs/V7.md`](../docs/V7.md), 23) ; étendu le 30
+novembre par une douzième, VK, les dix plus proches voisins, et par le format MSC2, à quatre encodages
+([`docs/V7.md`](../docs/V7.md), 29).*
 
 ## 1. Contrat d'une implémentation
 
@@ -13,8 +15,9 @@ précisé le même jour par les six premiers portages (réglages libres, compila
 olap <requête> <fils> <répétitions> <répertoire des données> [--print]
 ```
 
-* `requête` : `t1`, `t6`, `t9`, `t18`, `ts` (TPC-H ; le répertoire contient `lineitem/`, `orders/`, …) ou `c4`, `c12`,
-  `c16`, `c20`, `c33`, `c36` (ClickBench ; le répertoire contient `hits/`).
+* `requête` : `t1`, `t6`, `t9`, `t18`, `ts` (TPC-H ; le répertoire contient `lineitem/`, `orders/`, …), `c4`, `c12`,
+  `c16`, `c20`, `c33`, `c36` (ClickBench ; le répertoire contient `hits/`) ou `vk` (SIFT1M ; le répertoire contient
+  `base/` et `query/`).
 * Le processus charge en mémoire les colonnes que lit la requête (4.6), crée ses fils, puis exécute la requête
   `répétitions` fois. Chaque exécution part des octets du format et fabrique toutes ses structures ; la mémoire des
   arènes peut être gardée d'une exécution à l'autre. La mesure écarte les premières exécutions (échauffement).
@@ -26,33 +29,47 @@ olap <requête> <fils> <répétitions> <répertoire des données> [--print]
 
 ## 2. Format des colonnes
 
-Un fichier par colonne (`<table>/<colonne>.msc`), petit-boutiste, en blocs de 65 536 lignes décodables séparément.
+MSC2. Un fichier par colonne (`<table>/<colonne>.msc`), petit-boutiste, en blocs de 65 536 lignes décodables séparément.
 
 | Position | Type | Contenu |
 |---|---|---|
-| 0 | 4 octets | `MSC1` |
-| 4 | u32 | genre : 0 entiers, 1 chaînes en dictionnaire, 2 chaînes en clair |
-| 8 | u32 | type décodé : 0 si toutes les valeurs tiennent sur 32 bits signés, 1 sinon |
+| 0 | 4 octets | `MSC2` |
+| 4 | u32 | genre : 0 entiers, 1 chaînes en dictionnaire, 2 chaînes en clair, 3 vecteurs de flottants |
+| 8 | u32 | type décodé : 0 si toutes les valeurs tiennent sur 32 bits signés, 1 sinon, 2 flottants de 32 bits |
 | 12 | u32 | lignes par bloc : 65 536 |
 | 16 | u64 | nombre de lignes |
 | 24 | u64 | nombre de blocs |
 | 32 | u64 | position du répertoire des blocs |
 | 40 | u64 | position de la zone des valeurs |
 | 48 | u64 | position de la zone annexe |
-| 56 | u64 | genre 1 : entrées du dictionnaire ; genre 2 : octets des chaînes |
+| 56 | u64 | genre 1 : entrées du dictionnaire ; genre 2 : octets des chaînes ; genre 3 : dimension des vecteurs |
 
-* **Répertoire** : 40 octets par bloc : `i64` minimum, `i64` maximum, `u64` position des valeurs du bloc dans leur
-  zone, `u64` position des octets du bloc dans la zone annexe (genre 2), `u32` largeur en bits, `u32` lignes du bloc.
-* **Zone des valeurs** : pour chaque bloc, ses valeurs moins son minimum, sur `largeur` bits chacune (0 à 32), mises
-  bout à bout, bit de poids faible d'abord, dans des mots de 64 bits. Un groupe de 64 valeurs occupe donc `largeur`
-  mots ; le dernier groupe d'un bloc est complété par des zéros. Largeur 0 : toutes les valeurs valent le minimum.
-  Largeur 64 : les valeurs telles quelles, une par mot (colonnes de type 1). La zone est suivie de 8 octets nuls.
+* **Répertoire** : 48 octets par bloc : `i64` minimum, `i64` maximum, `u64` position des données du bloc dans la zone
+  des valeurs, `u64` position des octets du bloc dans la zone annexe (genre 2), `u32` largeur en bits, `u32` lignes du
+  bloc, `u32` encodage, `u32` paramètre de l'encodage.
+* **Zone des valeurs** : les données de chaque bloc, à la suite, par mots de 64 bits. Elle est suivie de 8 octets nuls.
+* **Encodages.** Chaque bloc d'entiers, de codes ou de longueurs prend le plus petit des quatre ; à égalité, le premier
+  de la liste.
+  * **0, autour du minimum** : les valeurs moins le minimum du bloc, sur `largeur` bits chacune (0 à 32), mises bout à
+    bout, bit de poids faible d'abord. Un groupe de 64 valeurs occupe donc `largeur` mots ; le dernier groupe d'un bloc
+    est complété par des zéros. Largeur 0 : toutes les valeurs valent le minimum. Largeur 64 (type 1) : les valeurs
+    telles quelles, une par mot ; ces blocs n'ont que cet encodage.
+  * **1, dictionnaire** : `i32 valeurs[paramètre]`, les valeurs distinctes du bloc, triées, complétées à un mot ; puis
+    le rang de chaque valeur dans ce dictionnaire, compacté comme en 0 sur `largeur` bits, sans minimum.
+  * **2, plages** : `u32 jalons[32]`, `i32 valeur[paramètre]`, `u32 fin[paramètre]`, complétés à un mot. La plage `r`
+    couvre les lignes de `fin[r − 1]` (0 pour la première) à `fin[r]` exclue ; `jalons[j]` est la plage de la ligne
+    `2048 j`.
+  * **3, deltas** : `i32 premiers[32]`, `i32` plus petit écart, 4 octets nuls ; puis, compacté comme en 0 sur `largeur`
+    bits, l'écart de chaque ligne à la précédente moins le plus petit écart. `premiers[j]` est la valeur de la ligne
+    `2048 j`, dont l'écart n'est pas lu (il est écrit nul).
 * **Genre 1** : les valeurs sont des codes ; la zone annexe porte `u32 positions[entrées + 1]`, puis les octets des
   entrées, triées.
 * **Genre 2** : les valeurs sont les longueurs ; la zone annexe porte les octets des chaînes dans l'ordre des lignes,
-  suivis de 8 octets nuls. La position d'une chaîne est la position des octets de son bloc plus la somme des
-  longueurs qui la précèdent dans le bloc.
-* **Cartes de zones** : le minimum et le maximum d'un bloc (valeurs, codes ou longueurs).
+  suivis de 8 octets nuls. La position d'une chaîne est la position des octets de son bloc plus la somme des longueurs
+  qui la précèdent dans le bloc.
+* **Genre 3** : la zone des valeurs commence à un multiple de 64 octets et porte les vecteurs, à la suite, en clair :
+  `dimension` flottants de 32 bits par ligne.
+* **Cartes de zones** : le minimum et le maximum d'un bloc (valeurs, codes ou longueurs), quel que soit son encodage.
 * **Unités** : clés et compteurs tels quels ; montants de TPC-H en centièmes (`l_quantity` compris : 1700 pour 17) ;
   `l_discount` et `l_tax` en centièmes (0 à 10) ; dates en jours depuis le 1er janvier 1970.
 
@@ -61,7 +78,12 @@ Colonnes : `lineitem` (`l_orderkey`, `l_partkey`, `l_suppkey`, `l_quantity`, `l_
 `o_totalprice`), `part` (`p_partkey`, `p_name` en clair), `partsupp` (`ps_partkey`, `ps_suppkey`, `ps_supplycost`),
 `supplier` (`s_suppkey`, `s_nationkey`), `nation` (`n_nationkey`, `n_name` en dictionnaire), `customer` (`c_custkey`,
 `c_name` en clair), `hits` (`UserID` sur 64 bits, `SearchPhrase` et `URL` en clair, `CounterID`, `EventDate`,
-`DontCountHits`, `IsRefresh`).
+`DontCountHits`, `IsRefresh`), `base` et `query` (`vec` : les vecteurs de SIFT1M, 128 composantes).
+
+Sur les données du banc, le choix par taille retient les deltas pour les clés triées (`l_orderkey`, `o_orderkey`,
+`ps_partkey`, `p_partkey`, `c_custkey`, `s_suppkey`), le dictionnaire pour `l_quantity` et pour la plupart des blocs de
+longueurs de `URL` et de `SearchPhrase`, les plages pour une part des blocs de `CounterID`, d'`EventDate`, de
+`DontCountHits`, d'`IsRefresh` et des longueurs de `SearchPhrase`.
 
 ## 3. Paramètres
 
@@ -75,27 +97,41 @@ Colonnes : `lineitem` (`l_orderkey`, `l_partkey`, `l_suppkey`, `l_quantity`, `l_
 | Filtre de Bloom | 16 bits par clé au moins, deux bits par clé dans un même mot de 64 bits |
 | Bloc d'arène | 32 Mio |
 | Mémoire | zones alignées sur 2 Mio, en pages larges |
+| Lignes entre deux jalons d'un bloc en plages ou en deltas | 2 048 : le vecteur |
+| VK : voisins gardés par requête | 10 |
+| VK : vecteurs de base d'une tranche | 64 (32 Kio) |
+| VK : voies du produit scalaire | 16 |
 
 Mesurés sur la référence C avant le gel : 256 à 4 096 partitions (T18 gagne 12 % de 256 à 1 024, le reste ne bouge
-pas) ; vecteurs de 1 024 à 4 096 lignes (aucun effet mesurable) ; pages larges (4.6).
+pas) ; vecteurs de 1 024 à 4 096 lignes (aucun effet mesurable) ; pages larges (4.6). Pour VK, le 30 novembre :
+tranches de 16, 32 ou 64 vecteurs de base, même temps ; de 128 ou sans tranche, 25 % de plus.
 
 ## 4. Primitives
 
 ### 4.1 Décodage
 
-* `unpack(colonne, bloc, début, n)` : n valeurs de 32 bits à partir de la ligne `début` du bloc (multiple de 64). Le
-  décodage travaille par groupes de 64 valeurs, dont les positions dans leurs `largeur` mots sont des constantes. Une
-  routine par largeur, engendrée par le mécanisme du langage (macro, générique, calcul à la compilation). Un langage
-  sans tel mécanisme écrit la boucle générale : c'est un manque.
-* L'écriture du corps de ces routines est libre : c'est du réglage. La référence lit un mot par valeur quand la
-  largeur divise 64 et, sinon, combine toujours deux mots, le groupe étant déroulé en entier : son compilateur
-  vectorise ces deux formes (de 0,1 à 0,8 ns par valeur), pas celle qui teste si la valeur chevauche deux mots
-  (jusqu'à 1,6 ns). Un langage dont le compilateur ne vectorise ni ne déroule ces boucles (Go, Java, C#) engendre le
-  texte des routines par un programme, livré avec son produit : les 64 affectations d'un groupe, à positions
-  constantes.
+* `unpack_bits(mots, largeur, n, base)` : n valeurs de `largeur` bits compactées à partir d'un mot, chacune augmentée de
+  `base`. Le décodage travaille par groupes de 64 valeurs, dont les positions dans leurs `largeur` mots sont des
+  constantes. Une routine par largeur, engendrée par le mécanisme du langage (macro, générique, calcul à la
+  compilation). Un langage sans tel mécanisme écrit la boucle générale : c'est un manque.
+* L'écriture du corps de ces routines est libre : c'est du réglage. La référence lit un mot par valeur quand la largeur
+  divise 64 et, sinon, combine toujours deux mots, le groupe étant déroulé en entier : son compilateur vectorise ces
+  deux formes (de 0,1 à 0,8 ns par valeur), pas celle qui teste si la valeur chevauche deux mots (jusqu'à 1,6 ns). Un
+  langage dont le compilateur ne vectorise ni ne déroule ces boucles (Go, Java, C#) engendre le texte des routines par
+  un programme, livré avec son produit : les 64 affectations d'un groupe, à positions constantes.
+* `unpack(colonne, bloc, début, n)` : n valeurs de 32 bits à partir de la ligne `début` du bloc, multiple de 64, et de
+  2 048 si le bloc est en plages ou en deltas. Selon l'encodage du bloc :
+  * autour du minimum : `unpack_bits`, la base étant le minimum ;
+  * dictionnaire : `unpack_bits` des rangs, sans base, puis chaque rang est remplacé par sa valeur ;
+  * plages : à partir de la plage que donne le jalon de `début`, chaque plage remplit ses lignes ;
+  * deltas : par vecteur de 2 048 lignes, `unpack_bits` des écarts, la base étant le plus petit écart, puis somme
+    préfixe à partir de la valeur du jalon.
 * `unpack_sel(colonne, bloc, positions, n)` : les valeurs aux positions données (lignes dans le bloc), dans l'ordre.
-  Boucle générale : la valeur de la ligne p occupe les bits `p × largeur` et suivants.
-* Colonnes sur 64 bits : aucune copie, le vecteur est la zone des valeurs.
+  Autour du minimum, boucle générale : la valeur de la ligne p occupe les bits `p × largeur` et suivants. Dictionnaire :
+  les rangs par la même boucle, puis leurs valeurs. Plages et deltas : le vecteur de 2 048 lignes qui porte la position
+  est décodé en entier dans un vecteur de travail du fil, et la valeur y est prise ; il n'est redécodé que quand la
+  position change de vecteur.
+* Colonnes sur 64 bits et vecteurs de flottants : aucune copie, la requête lit la zone des valeurs.
 
 ### 4.2 Hachage
 
@@ -186,6 +222,22 @@ dans cet ordre. Le tri est écrit dans chaque langage, sans tri de bibliothèque
   des deux parts est triée par un appel, la plus grande par le tour suivant ;
 * tri par insertion à 24 éléments ou moins.
 
+### 4.9 Produit scalaire, dix meilleurs
+
+VK calcule en simple précision, sur des vecteurs de 128 composantes.
+
+* **Produit scalaire** : seize voies. Seize accumulateurs partent de zéro ; la composante `k` des deux vecteurs
+  ajoute son produit à l'accumulateur `k mod 16` ; puis réduction par moitiés : les accumulateurs `j` et `j + 8`
+  s'additionnent, puis `j` et `j + 4`, `j` et `j + 2`, `0` et `1`. Au niveau portable, la source l'écrit ainsi, sans
+  type vectoriel : c'est la forme qu'un compilateur vectorise sans avoir le droit de réordonner des additions
+  flottantes, et les options de construction ne changent pas. Un portage dont le compilateur ne garde pas seize
+  accumulateurs en registres peut en prendre huit ou quatre, et le consigne. Les composantes de SIFT1M sont des
+  entiers de 0 à 218 : toute somme partielle est un entier exact, quels que soient l'ordre des additions et la
+  fusion ou non de la multiplication et de l'addition.
+* **Dix meilleurs** : un tableau de dix couples (distance, identifiant), trié par distance croissante puis identifiant
+  croissant, qui part de dix couples (infini, plus grand entier). Un candidat qui précède le dernier est inséré à sa
+  place par décalage.
+
 ## 5. Plans physiques
 
 « Parcours » : phase parallèle sur les blocs, vecteur par vecteur. « Sonde » : filtre de Bloom, puis table.
@@ -267,6 +319,21 @@ d'ordre de Q18, appliquée à toute la table.
 
 Parcours de `hits` : longueurs de `URL` ; recherche de « google » dans les octets du bloc ; compte des lignes.
 
+### VK — les dix plus proches voisins
+
+Pour chaque vecteur de `query`, les dix vecteurs de `base` les plus proches en distance euclidienne au carré, les
+ex æquo départagés par l'identifiant croissant ; l'identifiant d'un vecteur est son rang dans sa table, à partir de 0.
+Parcours exhaustif, sans index. Ce n'est une requête ni de TPC-H ni de ClickBench.
+
+1. Le fil principal calcule la norme au carré de chaque vecteur de requête (4.9).
+2. Parcours de `base` par morceaux de 2 048 vecteurs, pris par le compteur partagé. Par morceau : la norme au carré
+   de chaque vecteur ; puis, par tranche de 64 vecteurs du morceau, pour chaque requête, pour chaque vecteur de la
+   tranche : le produit scalaire de la requête et du vecteur, la distance `norme de la requête + norme du vecteur −
+   2 × produit`, et l'insertion dans les dix meilleurs de la requête, propres au fil, si le couple (distance,
+   identifiant) précède leur dernier. La tranche tient dans le cache de premier niveau, où elle est relue pour
+   chaque requête.
+3. Fusion : pour chaque requête, les dix meilleurs de tous les fils.
+
 ### Ce que les plans ne font pas
 
 Ils n'exploitent ni la densité des clés de TPC-H (aucun adressage direct par la clé) ni l'ordre de `lineitem` par
@@ -289,10 +356,12 @@ Une ligne par ligne de résultat, champs séparés par `|`, fin de ligne `\n`, o
 | C12, C33, C36 | chaîne, compte | compte décroissant, puis chaîne ; 10 lignes |
 | C16 | `UserID`, chaîne, compte | compte décroissant, `UserID`, chaîne ; 10 lignes |
 | C20 | nombre de lignes | |
+| VK | requête, rang (de 1 à 10), identifiant du voisin, distance au carré | requête, puis rang ; 10 lignes par requête |
 
 Les chaînes se comparent octet par octet. Les résultats de référence sont dans [`expected/`](expected) : calculés par
 DuckDB sous cette forme et recoupés par ClickHouse ([`tools/engines.py`](tools/engines.py)). Les moyennes de Q1 se
-déduisent de ses sommes et de son compte.
+déduisent de ses sommes et de son compte. Les distances de VK sont des entiers ; à pleine échelle, elles sont aussi
+celles des voisins fournis avec SIFT1M.
 
 ## 7. Niveaux et règles
 
@@ -304,10 +373,13 @@ déduisent de ses sommes et de son compte.
   d'octets et décalages variables) ; la sélection (compression des positions retenues) ; l'agrégation de T1 (sommes
   masquées par groupe) ; la recherche de sous-chaîne (64 positions à la fois) ; la répartition (un tampon de 64 octets
   par partition, vidé par une écriture non temporelle) ; le préchargement des cases et des octets à venir dans les
-  agrégations et les jointures par partition. Le tri de TS (4.8) n'est pas spécialisé : à ce niveau, TS prend la
-  répartition du niveau et garde son tri. Une implémentation spécialise ce que son langage permet d'écrire ; là
-  où le compilateur ne vectorise pas de lui-même, elle écrit aussi en SIMD explicite les expressions et les
-  hachages par vecteur, que la référence laisse à son compilateur aux deux niveaux.
+  agrégations et les jointures par partition ; le produit scalaire de VK (seize voies dans un registre,
+  multiplication et addition fusionnées) ; la somme préfixe des blocs en deltas (seize valeurs à la fois, par
+  décalages de voies : 5 à 6 % de moins sur T18). Le tri de TS (4.8) n'est pas spécialisé : à ce niveau, TS prend la
+  répartition du niveau et garde son tri. Le remplissage des plages ne l'est pas non plus : écrit par registres
+  entiers, il rend 2 % au plus et demande une marge à chaque vecteur de travail. Une implémentation spécialise ce
+  que son langage permet d'écrire ; là où le compilateur ne vectorise pas de lui-même, elle écrit aussi en SIMD
+  explicite les expressions et les hachages par vecteur, que la référence laisse à son compilateur aux deux niveaux.
 * **Compilateur.** Un langage qui en a plusieurs est mesuré avec celui de la référence quand il le partage (C et C++
   par clang) ; l'autre se construit par `MS_CC=gcc` et se mesure à part.
 * **Marge de lecture.** Une implémentation peut charger chaque colonne avec 64 octets nuls de marge et donner 16
@@ -327,11 +399,14 @@ la référence », ou ce que le langage empêche et ce qui est fait à la place.
 |---|---|---|
 | Calcul d'expressions | décodage par routines spécialisées par largeur | toutes |
 | Calcul d'expressions | décodage aux seules positions retenues | T6, T9, T18, C36 |
+| Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | toutes sauf C4 et VK |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | VK |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | T1, T6, T9 |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | T9, C20 |
 | Localité | cartes de zones : blocs sautés, filtres évités | T1, T6, C36 |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | C4, C16, C12, C33, C36 |
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | toutes |
+| Localité | vecteurs lus sans copie, par tranches qui tiennent dans le cache de premier niveau | VK |
 | Agrégation | tableau indexé par les codes de deux petites clés | T1 |
 | Agrégation | répartition puis table par partition, qui tient dans le cache | T18, C4, C12, C16, C33, C36 |
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | toutes sauf T1, T6, C20 |
@@ -339,5 +414,6 @@ la référence », ou ce que le langage empêche et ce qui est fait à la place.
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | T9 |
 | Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | TS |
 | Ordre | tri par comparaison d'une partition qui tient dans le cache | TS |
+| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | VK |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | toutes |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | toutes |

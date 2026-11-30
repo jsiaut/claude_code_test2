@@ -3,7 +3,7 @@
 // (-DSPECIAL) remplace des primitives par celles de olap_special.h.
 //
 // Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-//   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+//   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench) vk (SIFT1M)
 //   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 //              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 #define _GNU_SOURCE
@@ -32,11 +32,13 @@
 #endif
 enum {
   BLOCK = 65536,           // lignes d'un bloc : un morceau
+  STEP = 2048,             // lignes entre deux jalons du format (blocs en plages ou en deltas)
   NPART = 1 << PBITS,      // partitions des grandes tables
   MAXT = 64,               // fils au plus
   ARENA_BLOCK = 32 << 20,  // octets d'un bloc d'arène
   HUGE_PAGE = 1 << 21,     // octets d'une page large
 };
+_Static_assert(VEC % STEP == 0, "un vecteur commence sur un jalon du format");
 #define K1 0x9E3779B97F4A7C15ull
 #define K2 0xC2B2AE3D27D4EB4Full
 
@@ -124,7 +126,8 @@ static inline int64_t take(Counter *c) {
 }
 
 // ------------------------------------------------------------------------------------------------ colonnes
-typedef struct { int64_t min, max; uint64_t data_off, aux_off; uint32_t width, count; } Entry;
+typedef struct { int64_t min, max; uint64_t data_off, aux_off; uint32_t width, count, enc, par; } Entry;  // 48 octets
+enum { ENC_FOR, ENC_DICT, ENC_RLE, ENC_DELTA };  // encodage d'un bloc : autour du minimum, dictionnaire, plages, deltas
 typedef struct {
   const uint8_t *base; uint64_t size; uint32_t kind, vtype; uint64_t nrows, nblocks, aux_count;
   const Entry *dir; const uint64_t *data; const uint8_t *aux;
@@ -149,7 +152,7 @@ static Col col_open(const char *table, const char *name) {
   }
   c.base = base;
   close(fd);
-  if (memcmp(c.base, "MSC1", 4)) die("format");
+  if (memcmp(c.base, "MSC2", 4)) die("format");
   uint32_t h32[3];
   uint64_t h64[6];
   memcpy(h32, c.base + 4, 12);
@@ -206,20 +209,17 @@ static const UnpackFn UNPACK_FN[33] = {
     unpack_18, unpack_19, unpack_20, unpack_21, unpack_22, unpack_23, unpack_24, unpack_25, unpack_26,
     unpack_27, unpack_28, unpack_29, unpack_30, unpack_31, unpack_32};
 
-// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64.
-[[maybe_unused]] static inline void unpack_portable(const Col *c, uint64_t b, uint32_t start, uint32_t n, int32_t *out) {
-  const Entry *e = &c->dir[b];
-  if (e->width == 0) {
-    for (uint32_t i = 0; i < n; i++) out[i] = (int32_t)e->min;
+// Décode n valeurs de w bits, compactées à partir du mot in, et leur ajoute base ; écrit des groupes entiers de 64.
+[[maybe_unused]] static inline void unpack_bits_portable(const uint64_t *in, uint32_t w, uint32_t n, uint32_t base,
+                                                         int32_t *out) {
+  if (w == 0) {
+    for (uint32_t i = 0; i < n; i++) out[i] = (int32_t)base;
     return;
   }
-  UNPACK_FN[e->width](block_words(c, b) + (uint64_t)(start / 64) * e->width, out, n, (uint32_t)e->min);
+  UNPACK_FN[w](in, out, n, base);
 }
-// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
-static inline void unpack_sel(const Col *c, uint64_t b, const int32_t *pos, uint32_t n, int32_t *out) {
-  const Entry *e = &c->dir[b];
-  const uint64_t *in = block_words(c, b);
-  const uint32_t w = e->width, base = (uint32_t)e->min;
+// Les mêmes valeurs aux positions pos (rangs à partir du mot in), dans l'ordre : out[i] est celle de pos[i].
+static inline void sel_bits(const uint64_t *in, uint32_t w, uint32_t base, const int32_t *pos, uint32_t n, int32_t *out) {
   if (w == 0) {
     for (uint32_t i = 0; i < n; i++) out[i] = (int32_t)base;
     return;
@@ -354,12 +354,31 @@ static inline void smap_add(SMap *m, uint64_t hash, int64_t ikey, uint64_t ref, 
 // ------------------------------------------------------------------------------------------------ deux niveaux
 // Les primitives qui suivent ont une forme portable, ici, et une forme spécialisée, dans olap_special.h.
 typedef struct { int64_t qty, base, disc_price, charge, disc, count, pad[2]; } Agg1;  // un groupe de T1
+enum { VK_DIM = 128 };  // composantes d'un vecteur de VK
 
 #ifdef SPECIAL
 #include "olap_special.h"
 #else
 #define PREFETCH(p)
-#define unpack unpack_portable
+#define unpack_bits unpack_bits_portable
+
+// Deltas : out porte les écarts d'un vecteur ; il reçoit ses valeurs, la première étant celle du jalon.
+static inline void prefix_sum(int32_t *out, uint32_t n, int32_t first) {
+  uint32_t v = (uint32_t)first;
+  out[0] = first;
+  for (uint32_t i = 1; i < n; i++) { v += (uint32_t)out[i]; out[i] = (int32_t)v; }
+}
+
+// Produit scalaire de deux vecteurs de VK, en simple précision. Seize voies : la composante k va à l'accumulateur
+// k mod 16. C'est la forme qu'un compilateur vectorise sans avoir le droit de réordonner des additions flottantes.
+static inline float dot(const float *restrict a, const float *restrict b) {
+  float s[16] = {0};
+  for (uint32_t k = 0; k < VK_DIM; k += 16)
+    for (uint32_t j = 0; j < 16; j++) s[j] += a[k + j] * b[k + j];
+  for (uint32_t h = 8; h >= 1; h /= 2)  // réduction par moitiés : les voies j et j + h s'additionnent
+    for (uint32_t j = 0; j < h; j++) s[j] += s[j + h];
+  return s[0];
+}
 
 // Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.
 static inline uint32_t sel_between(const int32_t *v, uint32_t n, int32_t lo, int32_t hi, uint32_t base, int32_t *pos) {
@@ -395,6 +414,75 @@ static inline void t1_aggregate(Agg1 *agg, const int32_t *grp, const int32_t *qt
 }
 
 #endif
+
+// ------------------------------------------------------------------------------------------------ encodages
+// Dictionnaire : chaque code devient sa valeur.
+static inline void dict_map(const int32_t *dict, int32_t *out, uint32_t n) {
+  for (uint32_t i = 0; i < n; i++) out[i] = dict[(uint32_t)out[i]];
+}
+// Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon.
+static inline void fill_runs(const uint32_t *marks, const int32_t *val, const uint32_t *end, uint32_t start, uint32_t n,
+                             int32_t *out) {
+  const uint32_t stop = start + n;
+  for (uint32_t r = marks[start / STEP], row = start; row < stop; r++) {
+    const uint32_t e = end[r] < stop ? end[r] : stop;
+    const int32_t v = val[r];
+    for (; row < e; row++) out[row - start] = v;
+  }
+}
+// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de STEP si le bloc est en plages ou en
+// deltas). Hors plages, écrit des groupes entiers de 64.
+static inline void unpack(const Col *c, uint64_t b, uint32_t start, uint32_t n, int32_t *out) {
+  const Entry *e = &c->dir[b];
+  const uint64_t *in = block_words(c, b);
+  const uint32_t w = e->width;
+  switch (e->enc) {
+  case ENC_FOR:
+    unpack_bits(in + (uint64_t)(start / 64) * w, w, n, (uint32_t)e->min, out);
+    break;
+  case ENC_DICT:  // le dictionnaire, complété à un mot, puis les codes
+    unpack_bits(in + (e->par + 1) / 2 + (uint64_t)(start / 64) * w, w, n, 0, out);
+    dict_map((const int32_t *)in, out, n);
+    break;
+  case ENC_RLE: {  // jalons, valeurs, fins
+    const uint32_t *marks = (const uint32_t *)in;
+    fill_runs(marks, (const int32_t *)(marks + BLOCK / STEP), marks + BLOCK / STEP + e->par, start, n, out);
+    break;
+  }
+  default: {  // ENC_DELTA : premières valeurs des vecteurs, plus petit écart, puis les écarts
+    const int32_t *first = (const int32_t *)in;
+    const uint32_t dmin = (uint32_t)first[BLOCK / STEP];
+    in += (BLOCK / STEP + 2) / 2;
+    for (uint32_t o = 0; o < n; o += STEP) {  // vecteur par vecteur : chacun repart de son jalon
+      const uint32_t m = n - o < STEP ? n - o : STEP;
+      unpack_bits(in + (uint64_t)((start + o) / 64) * w, w, m, dmin, out + o);
+      prefix_sum(out + o, m, first[(start + o) / STEP]);
+    }
+  }
+  }
+}
+// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
+// Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp.
+static inline void unpack_sel(const Col *c, uint64_t b, const int32_t *pos, uint32_t n, int32_t *out, int32_t *tmp) {
+  const Entry *e = &c->dir[b];
+  const uint64_t *in = block_words(c, b);
+  if (e->enc == ENC_FOR) {
+    sel_bits(in, e->width, (uint32_t)e->min, pos, n, out);
+  } else if (e->enc == ENC_DICT) {
+    sel_bits(in + (e->par + 1) / 2, e->width, 0, pos, n, out);
+    dict_map((const int32_t *)in, out, n);
+  } else {
+    uint32_t cur = UINT32_MAX;
+    for (uint32_t i = 0; i < n; i++) {
+      const uint32_t p = (uint32_t)pos[i], v = p / STEP;
+      if (v != cur) {
+        cur = v;
+        unpack(c, b, v * STEP, e->count - v * STEP < STEP ? e->count - v * STEP : STEP, tmp);
+      }
+      out[i] = tmp[p % STEP];
+    }
+  }
+}
 
 #if !defined(SPECIAL) || defined(NO_SWWC)
 // Partitions. Tampons d'un fil : pour chaque partition, une liste de morceaux de CHUNK octets pris dans son arène.
@@ -442,7 +530,7 @@ static uint64_t parts_count(const Parts *p, int nt, uint32_t k) {
 
 // ------------------------------------------------------------------------------------------------ état des fils
 typedef struct {
-  int32_t a[VEC], b[VEC], c[VEC], d[VEC], e[VEC], f[VEC], g[VEC], sel[VEC], sel2[VEC], sel3[VEC], pos[VEC];
+  int32_t a[VEC], b[VEC], c[VEC], d[VEC], e[VEC], f[VEC], g[VEC], sel[VEC], sel2[VEC], sel3[VEC], pos[VEC], tmp[STEP];
   int64_t x[VEC], y[VEC];
   uint64_t h[VEC];
   int32_t len[BLOCK], rows[BLOCK];
@@ -670,13 +758,13 @@ static void t6_task(int tid) {
       unpack(&t6.ship, b, st, n, s->a);
       const uint32_t k = sel_between(s->a, n, t6.lo, t6.hi - 1, st, s->pos);
       if (!k) continue;
-      unpack_sel(&t6.disc, b, s->pos, k, s->b);
+      unpack_sel(&t6.disc, b, s->pos, k, s->b, s->tmp);
       const uint32_t k2 = keep_between(s->b, s->pos, s->b, k, 5, 7, s->sel, s->c);
       if (!k2) continue;
-      unpack_sel(&t6.qty, b, s->sel, k2, s->d);
+      unpack_sel(&t6.qty, b, s->sel, k2, s->d, s->tmp);
       const uint32_t k3 = keep_between(s->d, s->sel, s->c, k2, INT32_MIN, 2399, s->sel2, s->e);
       if (!k3) continue;
-      unpack_sel(&t6.ext, b, s->sel2, k3, s->f);
+      unpack_sel(&t6.ext, b, s->sel2, k3, s->f, s->tmp);
       for (uint32_t i = 0; i < k3; i++) sum += (int64_t)s->f[i] * s->e[i];
     }
   }
@@ -721,7 +809,7 @@ static void t9_part_task(int tid) {
                                     (const uint8_t *)"green", 5, s->rows);
     for (uint32_t i = 0; i < k; i += VEC) {
       const uint32_t n = k - i < VEC ? k - i : VEC;
-      unpack_sel(&t9.p_partkey, (uint64_t)b, s->rows + i, n, s->a);
+      unpack_sel(&t9.p_partkey, (uint64_t)b, s->rows + i, n, s->a, s->tmp);
       for (uint32_t j = 0; j < n; j++) list_push(&t9.l1[tid], s->a[j]);
     }
   }
@@ -746,8 +834,8 @@ static void t9_ps_task(int tid) {
       unpack(&t9.ps_partkey, (uint64_t)b, st, n, s->a);
       const uint32_t k = t9_semi(s->a, n, st, s->pos, s->b);
       if (!k) continue;
-      unpack_sel(&t9.ps_suppkey, (uint64_t)b, s->pos, k, s->c);
-      unpack_sel(&t9.ps_cost, (uint64_t)b, s->pos, k, s->d);
+      unpack_sel(&t9.ps_suppkey, (uint64_t)b, s->pos, k, s->c, s->tmp);
+      unpack_sel(&t9.ps_cost, (uint64_t)b, s->pos, k, s->d, s->tmp);
       for (uint32_t i = 0; i < k; i++) {
         list_push(&t9.l1[tid], (int64_t)s->b[i] << 32 | s->c[i]);
         list_push(&t9.l2[tid], s->d[i]);
@@ -766,11 +854,11 @@ static void t9_line_task(int tid) {
       unpack(&t9.l_partkey, (uint64_t)b, st, n, s->a);
       const uint32_t k = t9_semi(s->a, n, st, s->pos, s->b);
       if (!k) continue;
-      unpack_sel(&t9.l_suppkey, (uint64_t)b, s->pos, k, s->c);
-      unpack_sel(&t9.l_orderkey, (uint64_t)b, s->pos, k, s->d);
-      unpack_sel(&t9.l_qty, (uint64_t)b, s->pos, k, s->e);
-      unpack_sel(&t9.l_ext, (uint64_t)b, s->pos, k, s->f);
-      unpack_sel(&t9.l_disc, (uint64_t)b, s->pos, k, s->g);
+      unpack_sel(&t9.l_suppkey, (uint64_t)b, s->pos, k, s->c, s->tmp);
+      unpack_sel(&t9.l_orderkey, (uint64_t)b, s->pos, k, s->d, s->tmp);
+      unpack_sel(&t9.l_qty, (uint64_t)b, s->pos, k, s->e, s->tmp);
+      unpack_sel(&t9.l_ext, (uint64_t)b, s->pos, k, s->f, s->tmp);
+      unpack_sel(&t9.l_disc, (uint64_t)b, s->pos, k, s->g, s->tmp);
 #ifdef SPECIAL
       for (uint32_t i = 0; i < k; i++) {  // les cases des deux tables sont préchargées pour tout le vecteur
         PREFETCH(&t9.ps.cells[hash64((uint64_t)((int64_t)s->b[i] << 32 | s->c[i])) & t9.ps.mask]);
@@ -998,9 +1086,9 @@ static void t18_orders_task(int tid) {  // commandes retenues : client, date, pr
         if (bloom_test(&t18.fbig, h) && map_find_h(&t18.big, s->a[i], h)) { s->pos[k] = (int32_t)(st + i); s->b[k++] = s->a[i]; }
       }
       if (!k) continue;
-      unpack_sel(&t18.o_custkey, (uint64_t)b, s->pos, k, s->c);
-      unpack_sel(&t18.o_orderdate, (uint64_t)b, s->pos, k, s->d);
-      unpack_sel(&t18.o_totalprice, (uint64_t)b, s->pos, k, s->e);
+      unpack_sel(&t18.o_custkey, (uint64_t)b, s->pos, k, s->c, s->tmp);
+      unpack_sel(&t18.o_orderdate, (uint64_t)b, s->pos, k, s->d, s->tmp);
+      unpack_sel(&t18.o_totalprice, (uint64_t)b, s->pos, k, s->e, s->tmp);
       for (uint32_t i = 0; i < k; i++) {
         list_push(&t18.l1[tid], s->b[i]); list_push(&t18.l2[tid], s->c[i]);
         list_push(&t18.l3[tid], s->d[i]); list_push(&t18.l4[tid], s->e[i]);
@@ -1043,7 +1131,7 @@ static void t18_sum_task(int tid) {  // lineitem des commandes retenues : somme 
         if (bloom_test(&t18.fbig, h) && map_find_h(&t18.big, s->a[i], h)) { s->pos[k] = (int32_t)(st + i); s->b[k++] = s->a[i]; }
       }
       if (!k) continue;
-      unpack_sel(&t18.l_qty, (uint64_t)b, s->pos, k, s->c);
+      unpack_sel(&t18.l_qty, (uint64_t)b, s->pos, k, s->c, s->tmp);
       for (uint32_t i = 0; i < k; i++) { int fresh; map_upsert(m, s->b[i], &fresh)->val += s->c[i]; }
     }
   }
@@ -1338,9 +1426,9 @@ static void cs_scatter_task(int tid) {
         unpack(&cs.counter, (uint64_t)b, st, n, s->b);
         k = sel_between(s->b, n, 62, 62, st, s->pos);
         if (!k) continue;
-        unpack_sel(&cs.date, (uint64_t)b, s->pos, k, s->c);
-        unpack_sel(&cs.dch, (uint64_t)b, s->pos, k, s->d);
-        unpack_sel(&cs.refresh, (uint64_t)b, s->pos, k, s->e);
+        unpack_sel(&cs.date, (uint64_t)b, s->pos, k, s->c, s->tmp);
+        unpack_sel(&cs.dch, (uint64_t)b, s->pos, k, s->d, s->tmp);
+        unpack_sel(&cs.refresh, (uint64_t)b, s->pos, k, s->e, s->tmp);
         uint32_t k2 = 0;
         for (uint32_t i = 0; i < k; i++) {
           const uint32_t j = (uint32_t)s->pos[i] - st;
@@ -1450,6 +1538,75 @@ static double now(void) {
   clock_gettime(CLOCK_MONOTONIC, &t);
   return (double)t.tv_sec + 1e-9 * (double)t.tv_nsec;
 }
+// ================================================================================================ VK
+// Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
+// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, pour chaque requête, le produit scalaire avec
+// chaque vecteur du morceau ; distance = norme de la requête + norme du vecteur - 2 x produit. Chaque fil garde, par
+// requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+enum { VK_K = 10 };
+#ifndef VK_TILE
+#define VK_TILE 64  /* vecteurs de base d'une tranche : 32 Kio */
+#endif
+typedef struct { float d; int32_t id; } Near;
+static struct { Col base, query; const float *bv, *qv; uint32_t nq; float *qn; Near *best; Counter ctr; } vk;
+
+static inline int near_before(float d, int32_t id, const Near *x) { return d < x->d || (d == x->d && id < x->id); }
+static inline void near_insert(Near *b, float d, int32_t id) {
+  int j = VK_K - 1;
+  for (; j > 0 && near_before(d, id, &b[j - 1]); j--) b[j] = b[j - 1];
+  b[j].d = d; b[j].id = id;
+}
+static void vk_task(int tid) {
+  Near *best = vk.best + (size_t)tid * vk.nq * VK_K;
+  for (uint32_t i = 0; i < vk.nq * VK_K; i++) { best[i].d = __builtin_inff(); best[i].id = INT32_MAX; }
+  float *norm = arena_alloc(&arena[tid], VEC * sizeof(float));
+  for (int64_t m; (m = take(&vk.ctr)) >= 0;) {
+    const uint64_t row = (uint64_t)m * VEC;
+    const uint32_t n = vk.base.nrows - row < VEC ? (uint32_t)(vk.base.nrows - row) : VEC;
+    const float *v = vk.bv + row * VK_DIM;
+    for (uint32_t i = 0; i < n; i++) norm[i] = dot(v + (size_t)i * VK_DIM, v + (size_t)i * VK_DIM);
+    for (uint32_t t = 0; t < n; t += VK_TILE) {  // tranche de vecteurs qui tient dans le cache de premier niveau
+      const uint32_t te = t + VK_TILE < n ? t + VK_TILE : n;
+      for (uint32_t q = 0; q < vk.nq; q++) {
+        const float *qv = vk.qv + (size_t)q * VK_DIM;
+        const float qn = vk.qn[q];
+        Near *b = best + (size_t)q * VK_K;
+        for (uint32_t i = t; i < te; i++) {
+          const float d = qn + norm[i] - 2.0f * dot(qv, v + (size_t)i * VK_DIM);
+          if (near_before(d, (int32_t)(row + i), &b[VK_K - 1])) near_insert(b, d, (int32_t)(row + i));
+        }
+      }
+    }
+  }
+}
+static void vk_open(void) {
+  vk.base = col_open("base", "vec");
+  vk.query = col_open("query", "vec");
+  if (vk.base.kind != 3 || vk.query.kind != 3 || vk.base.aux_count != VK_DIM || vk.query.aux_count != VK_DIM)
+    die("vecteurs");
+  vk.bv = (const float *)vk.base.data;
+  vk.qv = (const float *)vk.query.data;
+  vk.nq = (uint32_t)vk.query.nrows;
+  vk.qn = huge_alloc(vk.nq * sizeof(float));
+  vk.best = huge_alloc((size_t)NT * vk.nq * VK_K * sizeof(Near));
+}
+static void vk_run(void) {
+  for (uint32_t q = 0; q < vk.nq; q++) vk.qn[q] = dot(vk.qv + (size_t)q * VK_DIM, vk.qv + (size_t)q * VK_DIM);
+  counter_set(&vk.ctr, (vk.base.nrows + VEC - 1) / VEC);
+  run(vk_task);
+  for (uint32_t q = 0; q < vk.nq; q++) {  // fusion des dix meilleurs de chaque fil
+    Near top[VK_K];
+    for (int j = 0; j < VK_K; j++) { top[j].d = __builtin_inff(); top[j].id = INT32_MAX; }
+    for (int t = 0; t < NT; t++) {
+      const Near *b = vk.best + ((size_t)t * vk.nq + q) * VK_K;
+      for (int j = 0; j < VK_K; j++)
+        if (near_before(b[j].d, b[j].id, &top[VK_K - 1])) near_insert(top, b[j].d, b[j].id);
+    }
+    for (int j = 0; j < VK_K; j++)
+      if (top[j].id != INT32_MAX) out("%u|%d|%d|%lld\n", q, j + 1, top[j].id, (long long)top[j].d);
+  }
+}
+
 int main(int argc, char **argv) {
   if (argc < 5) die("usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]");
   const char *q = argv[1];
@@ -1475,6 +1632,7 @@ int main(int argc, char **argv) {
   else if (!strcmp(q, "c33")) { cs_open(33); runq = cs_run; }
   else if (!strcmp(q, "c36")) { cs_open(36); runq = cs_run; }
   else if (!strcmp(q, "c20")) { c20_open(); runq = c20_run; }
+  else if (!strcmp(q, "vk")) { vk_open(); runq = vk_run; }
   else die("requête inconnue");
   pool_start(NT);
 #ifdef SPECIAL

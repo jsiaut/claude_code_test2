@@ -6,7 +6,9 @@
 //   2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
-//   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.c, sous SPECIAL).
+//   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.c, sous SPECIAL) ;
+//   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   7. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 #include <immintrin.h>
 
 #ifdef NO_PREFETCH
@@ -36,15 +38,13 @@ static void unpack_tables(void) {
     }
   }
 }
-static inline void unpack_special(const Col *c, uint64_t b, uint32_t start, uint32_t n, int32_t *out) {
-  const Entry *e = &c->dir[b];
-  const uint32_t w = e->width;
-  const __m512i base = _mm512_set1_epi32((int32_t)e->min);
+static inline void unpack_bits_special(const uint64_t *in, uint32_t w, uint32_t n, uint32_t min, int32_t *out) {
+  const __m512i base = _mm512_set1_epi32((int32_t)min);
   if (w == 0) {
     for (uint32_t i = 0; i < n; i += 16) _mm512_storeu_si512(out + i, base);
     return;
   }
-  const uint8_t *p = (const uint8_t *)(block_words(c, b) + (uint64_t)(start / 64) * w);
+  const uint8_t *p = (const uint8_t *)in;
   const __m512i idx = _mm512_load_si512(unpack_tab[w].idx);
   if (w <= 25) {
     const __m512i sh = _mm512_loadu_si512(unpack_tab[w].sh32), mask = _mm512_set1_epi32((int32_t)((1u << w) - 1));
@@ -63,7 +63,7 @@ static inline void unpack_special(const Col *c, uint64_t b, uint32_t start, uint
     }
   }
 }
-#define unpack unpack_special
+#define unpack_bits unpack_bits_special
 
 // ------------------------------------------------------------------------------------------------ 1. sélection
 // Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises.
@@ -142,6 +142,33 @@ static inline void t1_aggregate(Agg1 *agg, const int32_t *grp, const int32_t *qt
 static inline uint64_t search_candidates(const uint8_t *p, uint32_t m, uint8_t c0, uint8_t c1) {
   const __m512i a = _mm512_loadu_si512(p), b = _mm512_loadu_si512(p + m - 1);
   return _mm512_cmpeq_epi8_mask(a, _mm512_set1_epi8((char)c0)) & _mm512_cmpeq_epi8_mask(b, _mm512_set1_epi8((char)c1));
+}
+
+// ------------------------------------------------------------------------------------------------ 7. somme préfixe
+// Deltas : out porte les écarts d'un vecteur ; il reçoit ses valeurs, la première étant celle du jalon. Seize valeurs
+// à la fois : quatre additions du registre décalé de 1, 2, 4 puis 8 voies, plus la dernière valeur du registre
+// d'avant. Écrit des groupes entiers de 16.
+static inline void prefix_sum(int32_t *out, uint32_t n, int32_t first) {
+  out[0] = first;
+  const __m512i zero = _mm512_setzero_si512(), last = _mm512_set1_epi32(15);
+  __m512i carry = zero;
+  for (uint32_t i = 0; i < n; i += 16) {
+    __m512i x = _mm512_loadu_si512(out + i);
+    x = _mm512_add_epi32(x, _mm512_alignr_epi32(x, zero, 15));
+    x = _mm512_add_epi32(x, _mm512_alignr_epi32(x, zero, 14));
+    x = _mm512_add_epi32(x, _mm512_alignr_epi32(x, zero, 12));
+    x = _mm512_add_epi32(x, _mm512_alignr_epi32(x, zero, 8));
+    x = _mm512_add_epi32(x, carry);
+    _mm512_storeu_si512(out + i, x);
+    carry = _mm512_permutexvar_epi32(last, x);
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ 6. produit scalaire
+static inline float dot(const float *a, const float *b) {
+  __m512 s = _mm512_setzero_ps();
+  for (uint32_t k = 0; k < VK_DIM; k += 16) s = _mm512_fmadd_ps(_mm512_loadu_ps(a + k), _mm512_loadu_ps(b + k), s);
+  return _mm512_reduce_add_ps(s);
 }
 
 // ------------------------------------------------------------------------------------------------ 4. répartition

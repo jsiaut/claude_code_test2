@@ -311,17 +311,19 @@ step_chapel() {
 
 # ---------------------------------------------------------------------------------------------------- banc OLAP
 # Outils du banc (environnement Python : DuckDB, pyarrow, numpy), ClickHouse (binaire officiel), puis les données
-# (docs/V7.md, 5) : TPC-H aux échelles 10 et 0,1 par le générateur de DuckDB, vingt partitions de ClickBench
-# (téléchargées : 2,7 Gio, empreintes dans olap/data/hits.sha256) et leur extrait, écrits dans le format commun, puis
-# chargés dans le stockage de chaque moteur. Chaque partie déjà en place est sautée.
+# (docs/V7.md, 5 et 29) : TPC-H aux échelles 10 et 0,1 par le générateur de DuckDB, vingt partitions de ClickBench
+# (téléchargées : 2,7 Gio, empreintes dans olap/data/hits.sha256) et leur extrait, SIFT1M (téléchargé : 525 Mo,
+# empreinte dans olap/data/sift.sha256) et ses 10 000 premiers vecteurs, écrits dans le format commun, puis chargés
+# dans le stockage de chaque moteur. Chaque partie déjà en place au format courant (MSC2) est sautée.
 step_olap() {
   py=/opt/olap-venv/bin/python
   d=/opt/olap/data
-  if [ ! -x $py ]; then
+  if [ ! -x $py ] || ! $py -c "import duckdb, pyarrow, numpy, h5py, faiss" 2> /dev/null; then
     say "outils du banc OLAP (/opt/olap-venv)"
-    python3 -m venv /opt/olap-venv
+    [ -x $py ] || python3 -m venv /opt/olap-venv
     /opt/olap-venv/bin/pip install -q -r "$ROOT/olap/tools/requirements.txt"
   fi
+  fresh() { grep -q '"format": "MSC2"' "$d/$1/manifest.json" 2> /dev/null; }  # données au format courant ?
   if ! has "26.11.5.8" /opt/clickhouse/usr/bin/clickhouse --version; then
     say "ClickHouse 26.11.5.8"
     fetch https://packages.clickhouse.com/tgz/stable/clickhouse-common-static-26.11.5.8-amd64.tgz \
@@ -329,19 +331,21 @@ step_olap() {
     untar clickhouse-common-static-26.11.5.8-amd64.tgz /opt/clickhouse
   fi
   mkdir -p $d
-  [ -f $d/sf10/manifest.json ] || { say "TPC-H, échelle 10"; $py "$ROOT/olap/tools/make_data.py" tpch 10 $d/sf10; }
-  [ -f $d/sf01/manifest.json ] || { say "TPC-H, échelle 0,1"; $py "$ROOT/olap/tools/make_data.py" tpch 0.1 $d/sf01; }
-  if [ ! -f $d/hits20/manifest.json ]; then
+  fresh sf10 || { say "TPC-H, échelle 10"; $py "$ROOT/olap/tools/make_data.py" tpch 10 $d/sf10; }
+  fresh sf01 || { say "TPC-H, échelle 0,1"; $py "$ROOT/olap/tools/make_data.py" tpch 0.1 $d/sf01; }
+  if ! fresh hits20; then
     say "ClickBench, vingt partitions"
     $py "$ROOT/olap/tools/make_data.py" hits 0,5,10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95 $d/hits20
   fi
-  if [ ! -f $d/hits_small/manifest.json ]; then
+  if ! fresh hits_small; then
     say "ClickBench, extrait"
     mkdir -p $d/hits_small
     [ -e $d/hits_small/parquet ] || ln -s ../hits20/parquet $d/hits_small/parquet  # les mêmes partitions
     $py "$ROOT/olap/tools/make_data.py" hits small $d/hits_small
   fi
-  for t in tpch:sf10 tpch:sf01 hits:hits20 hits:hits_small; do  # stockage de DuckDB et de ClickHouse
+  fresh sift || { say "SIFT1M"; $py "$ROOT/olap/tools/make_data.py" sift full $d/sift; }
+  fresh sift_small || { say "SIFT1M, extrait"; $py "$ROOT/olap/tools/make_data.py" sift small $d/sift_small; }
+  for t in tpch:sf10 tpch:sf01 hits:hits20 hits:hits_small sift:sift sift:sift_small; do  # stockage de DuckDB et de ClickHouse
     [ -d $d/${t#*:}/clickhouse ] || { say "moteurs : ${t#*:}"; $py "$ROOT/olap/tools/engines.py" load ${t%:*} $d/${t#*:}; }
   done
 }

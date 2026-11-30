@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Mesure du banc OLAP (docs/V7.md, 9 et 11) : étalonnage, puis passes ; un processus par cellule, ordre tiré au hasard.
+"""Mesure du banc OLAP (docs/V7.md, 9, 11 et 29) : étalonnage, puis passes ; un processus par cellule, ordre tiré au
+hasard.
 
 Usage : campaign.py run <répertoire de la campagne> [--passes=3] [--impls=c,duckdb,clickhouse] [--threads=1,4]
                         [--queries=t1,...] [--machine=<numéro>]
@@ -8,7 +9,7 @@ Usage : campaign.py run <répertoire de la campagne> [--passes=3] [--impls=c,duc
 Une cellule est une implémentation, un niveau, un nombre de fils et une requête. Les implémentations sont les
 répertoires de olap/ qui ont un build.sh ; chacune est construite, depuis les fichiers suivis par git, avant de
 mesurer. Les moteurs de référence (duckdb, clickhouse) sont des cellules comme les autres, sans niveau, mesurées par
-engines.py ; leurs résultats sont vérifiés à part (engines.py expected).
+engines.py ; leurs résultats sont vérifiés à part (engines.py expected). FAISS n'est mesuré que sur VK.
 
 Étalonnage : chaque cellule est exécutée une fois (après un échauffement) ; son résultat est vérifié et sa durée fixe
 le nombre de répétitions (environ 3 s par processus, de 5 à 100) et l'échauffement (une exécution ; au moins trois et
@@ -19,6 +20,8 @@ Passe : toutes les cellules, groupe par groupe ; un groupe est une requête à u
 puis celui des cellules du groupe, sont tirés au hasard (graine : le numéro de la passe). Chaque cellule est un
 processus : échauffement, répétitions ; son temps est la médiane des répétitions, son résultat doit être celui de
 olap/expected à chaque exécution. Un processus dont le vol de temps de l'hyperviseur dépasse 5 % est refait une fois.
+Chaque ligne garde aussi le temps de la première exécution du processus (first), sa durée entière (wall) et la somme
+de ses exécutions (exec) : le froid et le démarrage se lisent à côté de la note.
 « run » complète la campagne jusqu'au nombre de passes demandé : relancé, il reprend où il s'était arrêté.
 
 Sorties dans le répertoire de la campagne : raw.jsonl (une ligne par processus : temps, empreinte du résultat,
@@ -31,11 +34,14 @@ OLAP = os.path.dirname(HERE)
 ROOT = os.path.dirname(OLAP)
 DATA = os.environ.get("OLAP_DATA", "/opt/olap/data")
 PY = os.environ.get("OLAP_PYTHON", "/opt/olap-venv/bin/python")
-DIRS = {"t": "sf10", "c": "hits20"}
-QUERIES = ["t1", "t6", "t9", "t18", "ts", "c4", "c12", "c16", "c20", "c33", "c36"]
-ROWS = {"t": 59986052, "c": 20000000}  # lignes de la table de faits : le débit est en lignes par seconde
+DIRS = {"t": "sf10", "c": "hits20", "v": "sift"}
+KINDS = {"t": "tpch", "c": "hits", "v": "sift"}
+QUERIES = ["t1", "t6", "t9", "t18", "ts", "c4", "c12", "c16", "c20", "c33", "c36", "vk"]
+# lignes de la table de faits : le débit est en lignes par seconde ; pour VK, couples (requête, vecteur) évalués
+ROWS = {"t": 59986052, "c": 20000000, "v": 100000000}
 LEVELS = {"p": "portable", "s": "spécialisé"}
-ENGINES = ("duckdb", "clickhouse")
+ENGINES = ("duckdb", "clickhouse", "faiss")
+ONLY = {"faiss": ("vk",)}  # un repère qui ne sait qu'une requête
 JIT = ("java", "csharp", "julia")  # compilation en cours d'exécution : échauffement plus long
 TARGET, STEAL_MAX = 3.0, 0.05
 
@@ -80,15 +86,15 @@ def run_cell(impl, level, nt, q, warm, reps, want):
     """Le processus d'une cellule : temps des répétitions (échauffement écarté), validité du résultat, mémoire de pointe."""
     d = os.path.join(DATA, DIRS[q[0]])
     if impl in ENGINES:
-        cmd = [PY, os.path.join(HERE, "engines.py"), "time", "tpch" if q[0] == "t" else "hits", d, str(nt), str(reps), q,
+        cmd = [PY, os.path.join(HERE, "engines.py"), "time", KINDS[q[0]], d, str(nt), str(reps), q,
                f"--engine={impl}", f"--warmup={warm}"]
     else:
         cmd = [os.path.join(OLAP, impl, "olap_" + level), q, str(nt), str(warm + reps), d]
-    s0 = steal()
+    s0, t0 = steal(), time.perf_counter()
     code, out, err, rss = launch(cmd)
-    s1 = steal()
+    s1, wall = steal(), time.perf_counter() - t0
     rec = {"impl": impl, "level": level, "threads": nt, "query": q, "warmups": warm, "returncode": code, "maxrss_kb": rss,
-           "steal": round((s1[0] - s0[0]) / max(1, s1[1] - s0[1]), 4), "times": [], "ok": False}
+           "steal": round((s1[0] - s0[0]) / max(1, s1[1] - s0[1]), 4), "times": [], "ok": False, "wall": round(wall, 6)}
     if code != 0:
         rec["error"] = err[-500:]
     elif impl in ENGINES:
@@ -99,6 +105,8 @@ def run_cell(impl, level, nt, q, warm, reps, want):
         sums = sorted({x[6] for x in lines})
         rec.update(times=[float(x[5]) for x in lines[warm:]], sums=sums,
                    ok=len(lines) == warm + reps and sums == [want] and all(x[2] == level for x in lines))
+        if lines:  # le froid : la première exécution du processus ; exec : toutes ses exécutions
+            rec.update(first=float(lines[0][5]), exec=round(sum(float(x[5]) for x in lines), 6))
     rec["median"] = statistics.median(rec["times"]) if rec["times"] else None
     return rec
 
@@ -144,7 +152,7 @@ def run(out):
     stamp = {"machine": opt("machine", "?"), "boot_id": open("/proc/sys/kernel/random/boot_id").read().strip(), "cpu": model}
     levels = build(out, impls)
     want = {q: fnv1a(open(os.path.join(OLAP, "expected", "full", q + ".txt"), "rb").read()) for q in queries}
-    cells = [(i, lv, nt, q) for q in queries for nt in threads for i in impls for lv in levels[i]]
+    cells = [(i, lv, nt, q) for q in queries for nt in threads for i in impls for lv in levels[i] if q in ONLY.get(i, (q,))]
 
     # étalonnage : validation et nombre de répétitions
     cp = os.path.join(out, "calib.json")
@@ -177,7 +185,7 @@ def run(out):
         rng.shuffle(groups)
         t_pass = time.time()
         for gi, (q, nt) in enumerate(groups):
-            group = [(i, lv) for i in impls for lv in levels[i]]
+            group = [(i, lv) for i in impls for lv in levels[i] if q in ONLY.get(i, (q,))]
             rng.shuffle(group)
             for i, lv in group:
                 if (ps, i, lv, nt, q) in done:
