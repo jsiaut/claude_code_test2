@@ -1,7 +1,8 @@
 {-# LANGUAGE BangPatterns, MagicHash, UnboxedTuples #-}
--- v7 (docs/V7.md ; olap/SPEC.md) : banc OLAP en Haskell, porté de la référence C (olap/c/olap.c), même architecture.
--- Niveau portable : aucune vectorisation explicite, aucune construction propre à une famille de processeurs.
--- Paquets livrés avec GHC seulement (base, bytestring).
+-- v7 (docs/V7.md ; olap/SPEC.md) : banc OLAP en Haskell, porté de la référence C (olap/c/olap.c), même architecture,
+-- aux deux niveaux. Ce que le niveau spécialisé ajoute est dans le module Level : Portable.hs (rien : aucune
+-- vectorisation explicite, aucune construction propre à une famille de processeurs) ou Special.hs, selon ce que
+-- build.sh compile sous ce nom. Paquets livrés avec GHC seulement (base, bytestring).
 --
 -- Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
 --   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
@@ -31,6 +32,7 @@ import Foreign.Storable
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Exts
 import GHC.IO (IO (..))
+import Level
 import System.Environment (getArgs)
 import System.Exit
 import System.IO
@@ -705,9 +707,17 @@ partsCount base nt k = goT 0 0
           goC t tsize next (n + used `div` tsize)
 
 -- Parcours des tuples (de tsize octets) de la partition k dans les tampons de tous les fils ; un entier accompagne
--- le parcours et en ressort.
-partsFold :: P -> Int -> Int -> Int -> Int -> (Int -> P -> IO Int) -> IO Int
-partsFold base nt k tsize acc0 body = goT 0 acc0
+-- le parcours et en ressort. Au niveau spécialisé, ahead reçoit le tuple qui sera lu aheadTuples tuples plus tard,
+-- pour précharger ce qu'il touchera.
+aheadTuples :: Int
+aheadTuples = 16
+
+noAhead :: P -> IO ()
+noAhead _ = return ()
+{-# INLINE noAhead #-}
+
+partsFold :: P -> Int -> Int -> Int -> Int -> (P -> IO ()) -> (Int -> P -> IO Int) -> IO Int
+partsFold base nt k tsize acc0 ahead body = goT 0 acc0
   where
     goT !t !acc
       | t >= nt = return acc
@@ -721,12 +731,27 @@ partsFold base nt k tsize acc0 body = goT 0 acc0
           goC t next acc'
     goP !p !e !acc
       | p >= e = return acc
-      | otherwise = body acc p >>= goP (p `plusPtr` tsize) e
+      | otherwise = do
+          let far = p `plusPtr` (aheadTuples * tsize)
+          when (special && far < e) (ahead far)
+          body acc p >>= goP (p `plusPtr` tsize) e
 {-# INLINE partsFold #-}
 
 partsEach :: P -> Int -> Int -> Int -> (P -> IO ()) -> IO ()
-partsEach base nt k tsize body = void (partsFold base nt k tsize 0 (\acc p -> body p >> return acc))
+partsEach base nt k tsize body = void (partsFold base nt k tsize 0 noAhead (\acc p -> body p >> return acc))
 {-# INLINE partsEach #-}
+
+partsEachAhead :: P -> Int -> Int -> Int -> (P -> IO ()) -> (P -> IO ()) -> IO ()
+partsEachAhead base nt k tsize ahead body = void (partsFold base nt k tsize 0 ahead (\acc p -> body p >> return acc))
+{-# INLINE partsEachAhead #-}
+
+-- Précharge la case où commence la sonde d'une clé dans une table.
+prefetchCell :: P -> Int -> IO ()
+prefetchCell m key = do
+  cells <- rp m 0
+  mask <- ri m 8
+  prefetch (cells `plusPtr` (16 * slot (hashInt key) mask))
+{-# INLINE prefetchCell #-}
 
 -- Liste d'entiers de 64 bits dans une arène. Structure de 32 octets : valeurs, nombre, capacité, arène.
 listInit :: P -> P -> IO ()
@@ -800,20 +825,25 @@ zeroBytes x = complement (((x .&. low) + low) .|. x) .&. 0x8080808080808080
 {-# INLINE zeroBytes #-}
 
 searchBlock :: P -> Int -> Ptr Int32 -> P -> Int -> Ptr Int32 -> IO Int
-searchBlock buf nbytes len needle m rows = do
+searchBlock buf nbytes len needle m rows = withSkipBuffer $ \skipBuf -> do
   n0 <- r8 needle 0
   n1 <- r8 needle (m - 1)
   rowEnd0 <- if nbytes /= 0 then fromIntegral <$> peekElemOff len 0 else return 0
   let first = 0x0101010101010101 * fromIntegral n0 :: Word64
       lastB = 0x0101010101010101 * fromIntegral n1 :: Word64
       stop = if nbytes >= m then nbytes - m + 1 else 0  -- positions de départ possibles : [0, stop)
-      -- boucle serrée sur les mots sans candidate
+      -- niveau spécialisé : les positions sans candidate sont sautées par registres entiers, jusqu'au mot où est la
+      -- première candidate ; la suite est la même aux deux niveaux
       scan !i !r !k !rowEnd
+        | special = searchSkip buf i m nbytes n0 n1 skipBuf >>= \j -> scanW j r k rowEnd
+        | otherwise = scanW i r k rowEnd
+      -- boucle serrée sur les mots sans candidate
+      scanW !i !r !k !rowEnd
         | i + 8 <= stop = do
             a <- r64 buf i
             b <- r64 buf (i + m - 1)
             let cand = zeroBytes ((a `xor` first) .|. (b `xor` lastB))
-            if cand == 0 then scan (i + 8) r k rowEnd else check i (i + 8) cand r k rowEnd
+            if cand == 0 then scanW (i + 8) r k rowEnd else check i (i + 8) cand r k rowEnd
         | i < stop = tailCand i i 0 >>= \cand -> check i (i + 8) cand r k rowEnd
         | otherwise = return k
       -- fin du bloc : moins de 8 positions, octet par octet
@@ -1097,6 +1127,11 @@ t9Open env = do
               unpackSel lQty b (sPos s) k (sE s)
               unpackSel lExt b (sPos s) k (sF s)
               unpackSel lDisc b (sPos s) k (sG s)
+              when special $ forN k $ \i -> do  -- les cases des deux tables sont préchargées pour tout le vecteur
+                pk <- peekElemOff (sB s) i
+                sk <- fromIntegral <$> peekElemOff (sC s) i
+                prefetchCell ps ((fromIntegral pk `unsafeShiftL` 32) .|. sk)
+                prefetchCell supp sk
               forN k $ \i -> do
                 pk <- peekElemOff (sB s) i
                 sk <- fromIntegral <$> peekElemOff (sC s) i
@@ -1139,7 +1174,7 @@ t9Open env = do
             next <- arenaAlloc a (n * 4)
             -- commande -> rang de son dernier tuple ; next chaîne les tuples d'une même commande
             mapInit m a (pow2For n)
-            _ <- partsFold (eParts env) nt k 16 0 $ \i t -> do
+            _ <- partsFold (eParts env) nt k 16 0 noAhead $ \i t -> do
               okey <- r32 t 0
               before <- ri m 16
               c <- mapUpsert m okey
@@ -1150,7 +1185,7 @@ t9Open env = do
               w32 next (4 * i) prev
               wi c 8 i
               return (i + 1)
-            partsEach (eParts2 env) nt k 8 $ \o -> do
+            partsEachAhead (eParts2 env) nt k 8 (\far -> r32 far 0 >>= prefetchCell m) $ \o -> do
               okey <- r32 o 0
               c <- mapFind m okey
               when (c /= nullPtr) $ do
@@ -1300,7 +1335,7 @@ t18Open env = do
         forMorsels env $ \k -> do
           n <- partsCount (eParts env) nt k
           mapInit m a (pow2Start n)
-          partsEach (eParts env) nt k 8 $ \t -> do
+          partsEachAhead (eParts env) nt k 8 (\far -> r32 far 0 >>= prefetchCell m) $ \t -> do
             key <- r32 t 0
             qty <- r32 t 4
             c <- mapUpsert m key
@@ -1562,7 +1597,7 @@ tsOpen env = do
           n <- partsCount (eParts env) nt k
           when (n > 0) $ do
             tu <- arenaAlloc a (16 * n)
-            _ <- partsFold (eParts env) nt k 16 0 $ \w t -> do
+            _ <- partsFold (eParts env) nt k 16 0 noAhead $ \w t -> do
               ri t 0 >>= wi tu w
               ri t 8 >>= wi tu (w + 8)
               return (w + 16)
@@ -1631,7 +1666,7 @@ c4Open env = do
         forMorsels env $ \k -> do
           n <- partsCount (eParts env) nt k
           mapInit m a (pow2Start n)
-          partsEach (eParts env) nt k 8 $ \t -> do
+          partsEachAhead (eParts env) nt k 8 (\far -> ri far 0 >>= prefetchCell m) $ \t -> do
             key <- ri t 0
             -- la valeur qui marque les cases vides est comptée à part
             if key == -1 then wi res 8 1 else void (mapUpsert m key)
@@ -1751,7 +1786,18 @@ csOpen mode env = do
         forMorsels env $ \k -> do
           n <- partsCount (eParts env) nt k
           smapInit m a (pow2Start n) bytes
-          partsEach (eParts env) nt k 32 $ \t -> do
+          -- à aheadTuples tuples : la case et les octets du tuple ; à mi-distance : les octets de la case
+          let ahead far = do
+                cells <- rp m 0
+                mask <- ri m 8
+                hf <- r64 far 0
+                prefetch (cells `plusPtr` (32 * slot hf mask))
+                ri far 16 >>= \ref -> prefetch (bytes `plusPtr` ref)
+                hm <- r64 far (-32 * (aheadTuples `div` 2))
+                let c = cells `plusPtr` (32 * slot hm mask)
+                hc <- r64 c 0
+                when (hc == hm) (ri c 16 >>= \ref -> prefetch (bytes `plusPtr` ref))
+          partsEachAhead (eParts env) nt k 32 ahead $ \t -> do
             h <- r64 t 0
             ik <- ri t 8
             r <- ri t 16
@@ -1860,7 +1906,7 @@ main = do
       runQuery
       t1 <- getMonotonicTimeNSec
       text <- B.concat . reverse <$> readIORef res
-      printf "RESULT;%s;p;%d;%d;%.6f;%016x\n" query nt r (fromIntegral (t1 - t0) * 1e-9 :: Double) (fnv1a text)
+      printf "RESULT;%s;%s;%d;%d;%.6f;%016x\n" query levelName nt r (fromIntegral (t1 - t0) * 1e-9 :: Double) (fnv1a text)
       when (printResult && r == reps - 1) (B.putStr text)
       hFlush stdout
     putMVar finished ()

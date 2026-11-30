@@ -1,12 +1,18 @@
 # Haskell : liste de contrôle ([`SPEC.md`](../SPEC.md), 8)
 
-* **Chaîne** : GHC 9.14.1, backend LLVM (`-fllvm`, LLVM 18), `-O2 -mbmi2 -threaded`.
+* **Chaîne** : GHC 9.14.1, backend LLVM (`-fllvm`, LLVM 18), `-O2 -mbmi2 -threaded` ; au niveau spécialisé, en
+  plus : `-mavx512f -optlc=-mattr=+avx512bw,+avx512dq,+avx512vl`.
 * **Bibliothèques tierces** : aucune (`base` et `bytestring`, livrés avec GHC).
-* **Niveaux** : portable. Le niveau spécialisé n'est pas écrit.
+* **Niveaux** : portable (`Portable.hs`) et spécialisé (`Special.hs`), compilés l'un ou l'autre sous le nom
+  `Level`. **Le niveau spécialisé est réduit** : les primitives vectorielles de GHC s'arrêtent à l'arithmétique.
+  Spécialisés : la recherche de sous-chaîne (64 positions à la fois) et le préchargement. Non spécialisés, faute de
+  primitives : le décodage (pas de permutation ni de décalage), la sélection (pas de compression), l'agrégation de
+  T1 (pas de masque) et la répartition (pas d'écriture non temporelle).
 * **Échappatoires** : toute la mémoire des données est hors du tas du ramasse-miettes, lue et écrite par adresse
   (`Ptr`, `peekByteOff`, `pokeByteOff`, `peekElemOff`) ; fonctions de la bibliothèque C importées
   (`foreign import ccall unsafe` : `posix_memalign`, `madvise`, `memcmp`, `memset`, `memcpy`) ; primitives non
-  boxées (`MagicHash`) pour le compteur atomique et la comparaison sans branchement.
+  boxées (`MagicHash`) pour le compteur atomique et la comparaison sans branchement. Au niveau spécialisé : les
+  primitives vectorielles de GHC sur 64 octets (`Word8X64#`) et son préchargement (`prefetchAddr3#`).
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -51,3 +57,21 @@
   travail part d'un fil léger épinglé sur le premier cœur.
 * Sans réglage de la langue du système, la sortie standard refuse les caractères accentués : le programme qui
   engendre les routines fixe son encodage.
+
+**Ce que le niveau spécialisé a appris** (30 novembre 2026, v7.2).
+
+* GHC 9.14 a les vecteurs jusqu'à 512 bits, avec pour toute opération : lire, écrire, diffuser une valeur, bâtir et
+  défaire un vecteur, ajouter, soustraire, multiplier, diviser, prendre le reste. Ni comparaison, ni masque, ni
+  opération sur les bits, ni décalage, ni permutation, ni compression, ni réduction d'un vecteur à un entier ; pas
+  d'écriture non temporelle. Quatre des six spécialisations de la référence ne s'écrivent pas.
+* **Une comparaison s'obtient par un quotient.** `x = c` si et seulement si `(255 - (x - c)) quot 255` vaut 1 : écrit
+  ainsi sur 64 octets, LLVM en fait une comparaison vectorielle (`vpcmpeqb` vers un masque), et le produit de deux
+  résultats un « et ». C'est ce qui permet la recherche de sous-chaîne à 64 positions par pas ; les candidates
+  passent par un tampon de 64 octets, relu en huit mots, faute de réduction. Cela ne vaut qu'avec le backend LLVM.
+* Le saut des positions sans candidate rend la main à la boucle par mots de 8 octets, la même aux deux niveaux.
+  C20 gagne 14 à 17 % et pas plus : le reste de la requête est le décodage des longueurs, resté scalaire.
+* Le préchargement (`prefetchAddr3#`) gagne 4 à 10 % sur les agrégations par partition (C12, C16, C33).
+* `-mavx512f` ne suffit pas aux vecteurs d'octets de 512 bits : GHC ne connaît pas l'option qui les ouvre, et il
+  faut la passer à LLVM (`-optlc`).
+* Mesuré hors campagne, moyenne géométrique des onze requêtes : ce niveau va 1,04 fois plus vite que le niveau
+  portable ; il est à 1,47 fois le temps du niveau spécialisé de C à un fil, 1,44 à quatre.
