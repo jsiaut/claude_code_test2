@@ -8,7 +8,9 @@
 //   2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
-//   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.swift, sous SPECIAL).
+//   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.swift, sous SPECIAL) ;
+//   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   7. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 //
 // Les types vectoriels de la bibliothèque standard (SIMD16<Int32>, SIMD8<Int>, SIMD64<UInt8>) donnent l'arithmétique,
 // les décalages par voie et les comparaisons, entre deux vecteurs : avec un opérande scalaire, ses opérateurs passent
@@ -73,17 +75,16 @@ nonisolated(unsafe) let unpackTab: UnsafeMutablePointer<UnpackEntry> = {  // bâ
     return t
 }()
 
-// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 16.
-@inline(__always) func unpack(_ c: Col, _ b: Int, _ start: Int, _ n: Int, _ out: UnsafeMutablePointer<Int32>) {
-    let e = c.dir + b
-    let w = Int(e.pointee.width)
-    let base = SIMD16<Int32>(repeating: Int32(truncatingIfNeeded: e.pointee.min))
+// Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute min ; écrit des groupes entiers de 16.
+@inline(__always) func unpackValues(_ inp: UnsafePointer<UInt64>, _ w: Int, _ n: Int, _ min: Int32,
+                                    _ out: UnsafeMutablePointer<Int32>) {
+    let base = SIMD16<Int32>(repeating: min)
     let o = UnsafeMutableRawPointer(out)
     if w == 0 {
         for i in stride(from: 0, to: n, by: 16) { o.storeBytes(of: base, toByteOffset: 4 * i, as: SIMD16<Int32>.self) }
         return
     }
-    var p = UnsafeRawPointer(blockWords(c, b) + (start / 64) * w)
+    var p = UnsafeRawPointer(inp)
     let t = unpackTab + w
     let idx = unsafeBitCast(t.pointee.idx, to: __m512i.self)
     if w <= 25 {
@@ -106,14 +107,12 @@ nonisolated(unsafe) let unpackTab: UnsafeMutablePointer<UnpackEntry> = {  // bâ
     }
 }
 
-// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
-// Huit positions à la fois : rangs, décalages et masques sont calculés par vecteur ; les deux mots où tient chaque
-// valeur sont lus un rang après l'autre, la bibliothèque n'ayant pas de lecture par rassemblement.
-@inline(__always) func unpackSel(_ c: Col, _ b: Int, _ pos: UnsafePointer<Int32>, _ n: Int, _ out: UnsafeMutablePointer<Int32>) {
-    let e = c.dir + b
-    let inp = blockWords(c, b)
-    let w = UInt64(e.pointee.width)
-    let base = Int32(truncatingIfNeeded: e.pointee.min)
+// Les mêmes valeurs aux positions pos (rangs à partir du mot inp), dans l'ordre : out[i] est celle de pos[i]. Huit
+// positions à la fois : rangs, décalages et masques sont calculés par vecteur ; les deux mots où tient chaque valeur
+// sont lus un rang après l'autre, la bibliothèque n'ayant pas de lecture par rassemblement.
+@inline(__always) func selValues(_ inp: UnsafePointer<UInt64>, _ width: Int, _ base: Int32, _ pos: UnsafePointer<Int32>,
+                                 _ n: Int, _ out: UnsafeMutablePointer<Int32>) {
+    let w = UInt64(truncatingIfNeeded: width)
     if w == 0 {
         for i in 0..<n { out[i] = base }
         return
@@ -142,6 +141,37 @@ nonisolated(unsafe) let unpackTab: UnsafeMutablePointer<UnpackEntry> = {  // bâ
         out[i] = Int32(truncatingIfNeeded: v & mask) &+ base
         i &+= 1
     }
+}
+
+// ------------------------------------------------------------------------------------------------ 7. somme préfixe
+// Deltas : out porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du jalon.
+// Seize valeurs à la fois : quatre additions du registre décalé de 1, 2, 4 puis 8 voies (une permutation dont le
+// masque met à zéro les premières voies), plus la dernière valeur du registre d'avant. Écrit des groupes entiers de 16.
+@inline(__always) func prefixSum(_ out: UnsafeMutablePointer<Int32>, _ n: Int, _ first: Int32) {
+    out[0] = first
+    let iota = SIMD16<Int32>(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
+    func up(_ k: Int32) -> __m512i { unsafeBitCast(iota &- SIMD16<Int32>(repeating: k), to: __m512i.self) }
+    let up1 = up(1), up2 = up(2), up4 = up(4), up8 = up(8), last = unsafeBitCast(SIMD16<Int32>(repeating: 15), to: __m512i.self)
+    var carry = _mm512_setzero_si512()
+    let o = UnsafeMutableRawPointer(out)
+    for i in stride(from: 0, to: n, by: 16) {
+        var x = _mm512_loadu_si512(o + 4 * i)
+        x = _mm512_add_epi32(x, _mm512_maskz_permutexvar_epi32(0xFFFE, up1, x))
+        x = _mm512_add_epi32(x, _mm512_maskz_permutexvar_epi32(0xFFFC, up2, x))
+        x = _mm512_add_epi32(x, _mm512_maskz_permutexvar_epi32(0xFFF0, up4, x))
+        x = _mm512_add_epi32(x, _mm512_maskz_permutexvar_epi32(0xFF00, up8, x))
+        x = _mm512_add_epi32(x, carry)
+        _mm512_storeu_si512(o + 4 * i, x)
+        carry = _mm512_permutexvar_epi32(last, x)
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ 6. produit scalaire
+// Produit scalaire de deux vecteurs de VK : seize voies dans un registre, multiplication et addition fusionnées.
+@inline(__always) func dot(_ a: UnsafePointer<Float>, _ b: UnsafePointer<Float>) -> Float {
+    var s = _mm512_setzero_ps()
+    for k in stride(from: 0, to: VK_DIM, by: 16) { s = _mm512_fmadd_ps(_mm512_loadu_ps(a + k), _mm512_loadu_ps(b + k), s) }
+    return _mm512_reduce_add_ps(s)
 }
 
 // ------------------------------------------------------------------------------------------------ 1. sélection

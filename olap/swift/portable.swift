@@ -2,16 +2,20 @@
 // aucune construction propre à une famille de processeurs.
 let LEVEL = "p"
 
-@inline(__always) func unpack(_ c: Col, _ b: Int, _ start: Int, _ n: Int, _ out: UnsafeMutablePointer<Int32>) {
-    unpackPortable(c, b, start, n, out)
+// Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute base ; écrit des groupes entiers de 64.
+@inline(__always) func unpackValues(_ inp: UnsafePointer<UInt64>, _ w: Int, _ n: Int, _ base: Int32,
+                                    _ out: UnsafeMutablePointer<Int32>) {
+    if w == 0 {
+        for i in 0..<n { out[i] = base }
+        return
+    }
+    unpackWidth(w, inp, out, n, base)
 }
 
-// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
-@inline(__always) func unpackSel(_ c: Col, _ b: Int, _ pos: UnsafePointer<Int32>, _ n: Int, _ out: UnsafeMutablePointer<Int32>) {
-    let e = c.dir + b
-    let inp = blockWords(c, b)
-    let w = UInt64(e.pointee.width)
-    let base = Int32(truncatingIfNeeded: e.pointee.min)
+// Les mêmes valeurs aux positions pos (rangs à partir du mot inp), dans l'ordre : out[i] est celle de pos[i].
+@inline(__always) func selValues(_ inp: UnsafePointer<UInt64>, _ width: Int, _ base: Int32, _ pos: UnsafePointer<Int32>,
+                                 _ n: Int, _ out: UnsafeMutablePointer<Int32>) {
+    let w = UInt64(truncatingIfNeeded: width)
     if w == 0 {
         for i in 0..<n { out[i] = base }
         return
@@ -23,6 +27,35 @@ let LEVEL = "p"
         let v = (inp[idx] &>> sh) | ((inp[idx + 1] &<< 1) &<< (63 &- sh))
         out[i] = Int32(truncatingIfNeeded: v & mask) &+ base
     }
+}
+
+// Deltas : out porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du jalon.
+@inline(__always) func prefixSum(_ out: UnsafeMutablePointer<Int32>, _ n: Int, _ first: Int32) {
+    var v = first
+    out[0] = first
+    for i in 1..<n {
+        v &+= out[i]
+        out[i] = v
+    }
+}
+
+// Produit scalaire de deux vecteurs de VK, en simple précision. Seize voies : la composante k va à l'accumulateur
+// k mod 16 ; puis réduction par moitiés. addingProduct demande la multiplication et l'addition fusionnées, que le
+// langage ne fait pas de lui-même. Le compilateur n'en tire que des registres de 128 bits à deux voies (1,7 s à un
+// fil pour VK) ; huit voies, des variables locales ou des pointeurs avancés ne font pas mieux.
+@inline(__always) func dot(_ a: UnsafePointer<Float>, _ b: UnsafePointer<Float>) -> Float {
+    var s = InlineArray<16, Float>(repeating: 0)
+    var k = 0
+    while k < VK_DIM {
+        for j in 0..<16 { s[j] = s[j].addingProduct(a[k &+ j], b[k &+ j]) }
+        k &+= 16
+    }
+    var h = 8
+    while h >= 1 {
+        for j in 0..<h { s[j] += s[j &+ h] }
+        h /= 2
+    }
+    return s[0]
 }
 
 // Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.

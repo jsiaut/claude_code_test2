@@ -5,7 +5,7 @@
 // décodage du niveau portable, dans unpack_gen.swift.
 //
 // Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-//   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+//   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench) vk (SIFT1M)
 //   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 //              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 import Foundation
@@ -15,6 +15,11 @@ let PBITS = 10               // bits de partition
 let VEC = 2048               // lignes d'un vecteur
 let CHUNK = 16384            // octets utiles d'un morceau de tampon de partition
 let BLOCK = 65536            // lignes d'un bloc : un morceau
+let STEP = 2048              // lignes entre deux jalons du format ; VEC en est un multiple
+let ENC_FOR: UInt32 = 0, ENC_DICT: UInt32 = 1, ENC_RLE: UInt32 = 2  // encodages ; 3 : deltas
+let VK_DIM = 128             // VK : composantes d'un vecteur
+let VK_K = 10                // VK : voisins gardés
+let VK_TILE = 64             // VK : vecteurs d'une tranche
 let NPART = 1 << PBITS       // partitions des grandes tables
 let MAXT = 64                // fils au plus
 let ARENA_BLOCK = 32 << 20   // octets d'un bloc d'arène
@@ -155,7 +160,8 @@ struct Entry {
     var min: Int64, max: Int64
     var dataOff: UInt64, auxOff: UInt64
     var width: UInt32, count: UInt32
-}
+    var enc: UInt32, par: UInt32
+}  // 48 octets
 struct Col {
     var base: UnsafePointer<UInt8>! = nil
     var size = 0
@@ -187,7 +193,7 @@ func colOpen(_ table: String, _ name: String) -> Col {
         off += r
     }
     close(fd)
-    if memcmp(base, "MSC1", 4) != 0 { die("format") }
+    if memcmp(base, "MSC2", 4) != 0 { die("format") }
     func h32(_ i: Int) -> UInt32 { base.loadUnaligned(fromByteOffset: 4 + 4 * i, as: UInt32.self) }
     func h64(_ i: Int) -> Int { Int(base.loadUnaligned(fromByteOffset: 16 + 8 * i, as: UInt64.self)) }
     c.kind = h32(0)
@@ -236,16 +242,75 @@ func dictEntry(_ c: Col, _ code: Int) -> (bytes: UnsafePointer<UInt8>, len: Int)
         }
     }
 }
-// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64.
-@inline(__always) func unpackPortable(_ c: Col, _ b: Int, _ start: Int, _ n: Int, _ out: UnsafeMutablePointer<Int32>) {
-    let e = c.dir + b
-    let w = Int(e.pointee.width)
-    let base = Int32(truncatingIfNeeded: e.pointee.min)
-    if w == 0 {
-        for i in 0..<n { out[i] = base }
-        return
+// Dictionnaire : chaque code devient sa valeur.
+@inline(__always) func dictMap(_ dict: UnsafePointer<Int32>, _ out: UnsafeMutablePointer<Int32>, _ n: Int) {
+    for i in 0..<n { out[i] = dict[Int(UInt32(bitPattern: out[i]))] }
+}
+// Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon.
+func fillRuns(_ marks: UnsafePointer<UInt32>, _ val: UnsafePointer<Int32>, _ end: UnsafePointer<UInt32>, _ start: Int,
+              _ n: Int, _ out: UnsafeMutablePointer<Int32>) {
+    let stop = start + n
+    var r = Int(marks[start / STEP]), row = start
+    while row < stop {
+        let e = min(Int(end[r]), stop), v = val[r]
+        for i in row..<e { out[i &- start] = v }
+        row = e
+        r &+= 1
     }
-    unpackWidth(w, blockWords(c, b) + (start / 64) * w, out, n, base)
+}
+// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de STEP si le bloc est en plages ou en
+// deltas). Hors plages, écrit des groupes entiers (de 64 valeurs au niveau portable, de 16 au niveau spécialisé).
+func unpack(_ c: Col, _ b: Int, _ start: Int, _ n: Int, _ out: UnsafeMutablePointer<Int32>) {
+    let e = c.dir + b
+    let inp = blockWords(c, b)
+    let w = Int(e.pointee.width), par = Int(e.pointee.par)
+    switch e.pointee.enc {
+    case ENC_FOR:
+        unpackValues(inp + (start / 64) * w, w, n, Int32(truncatingIfNeeded: e.pointee.min), out)
+    case ENC_DICT:  // le dictionnaire, complété à un mot, puis les codes
+        unpackValues(inp + (par + 1) / 2 + (start / 64) * w, w, n, 0, out)
+        dictMap(UnsafeRawPointer(inp).assumingMemoryBound(to: Int32.self), out, n)
+    case ENC_RLE:  // jalons, valeurs, fins
+        let marks = UnsafeRawPointer(inp).assumingMemoryBound(to: UInt32.self)
+        fillRuns(marks, UnsafeRawPointer(marks + BLOCK / STEP).assumingMemoryBound(to: Int32.self),
+                 marks + BLOCK / STEP + par, start, n, out)
+    default:  // deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts
+        let first = UnsafeRawPointer(inp).assumingMemoryBound(to: Int32.self)
+        let dmin = first[BLOCK / STEP]
+        let deltas = inp + (BLOCK / STEP + 2) / 2
+        var o = 0
+        while o < n {  // vecteur par vecteur : chacun repart de son jalon
+            let m = min(n - o, STEP)
+            unpackValues(deltas + ((start + o) / 64) * w, w, m, dmin, out + o)
+            prefixSum(out + o, m, first[(start + o) / STEP])
+            o += STEP
+        }
+    }
+}
+// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
+// Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp.
+func unpackSel(_ c: Col, _ b: Int, _ pos: UnsafePointer<Int32>, _ n: Int, _ out: UnsafeMutablePointer<Int32>,
+               _ tmp: UnsafeMutablePointer<Int32>) {
+    let e = c.dir + b
+    let inp = blockWords(c, b)
+    let w = Int(e.pointee.width)
+    if e.pointee.enc == ENC_FOR {
+        selValues(inp, w, Int32(truncatingIfNeeded: e.pointee.min), pos, n, out)
+    } else if e.pointee.enc == ENC_DICT {
+        selValues(inp + (Int(e.pointee.par) + 1) / 2, w, 0, pos, n, out)
+        dictMap(UnsafeRawPointer(inp).assumingMemoryBound(to: Int32.self), out, n)
+    } else {
+        let count = Int(e.pointee.count)
+        var cur = -1
+        for i in 0..<n {
+            let p = Int(pos[i]), v = p / STEP
+            if v != cur {
+                cur = v
+                unpack(c, b, v * STEP, min(count - v * STEP, STEP), tmp)
+            }
+            out[i] = tmp[p - v * STEP]
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ hachage
@@ -499,10 +564,10 @@ struct Scratch {
     let a, b, c, d, e, f, g, sel, sel2, sel3, pos: UnsafeMutablePointer<Int32>
     let x, y: UnsafeMutablePointer<Int>
     let h: UnsafeMutablePointer<UInt64>
-    let len, rows: UnsafeMutablePointer<Int32>
+    let len, rows, tmp: UnsafeMutablePointer<Int32>
 
     init() {
-        let m = hugeAlloc(11 * 4 * VEC + 3 * 8 * VEC + 2 * 4 * BLOCK)
+        let m = hugeAlloc(11 * 4 * VEC + 3 * 8 * VEC + 2 * 4 * BLOCK + 4 * STEP)
         func ints(_ i: Int) -> UnsafeMutablePointer<Int32> { (m + 4 * VEC * i).assumingMemoryBound(to: Int32.self) }
         a = ints(0); b = ints(1); c = ints(2); d = ints(3); e = ints(4); f = ints(5); g = ints(6)
         sel = ints(7); sel2 = ints(8); sel3 = ints(9); pos = ints(10)
@@ -511,6 +576,7 @@ struct Scratch {
         h = (m + 4 * VEC * 15).assumingMemoryBound(to: UInt64.self)
         len = ints(17)
         rows = (m + 4 * VEC * 17 + 4 * BLOCK).assumingMemoryBound(to: Int32.self)
+        tmp = (m + 4 * VEC * 17 + 8 * BLOCK).assumingMemoryBound(to: Int32.self)
     }
 }
 nonisolated(unsafe) var NT = 1
@@ -771,13 +837,13 @@ func t6Task(_ tid: Int) {
             unpack(q.ship, b, st, n, s.a)
             let k = selBetween(s.a, n, q.lo, q.hi - 1, st, s.pos)
             if k == 0 { continue }
-            unpackSel(q.disc, b, s.pos, k, s.b)
+            unpackSel(q.disc, b, s.pos, k, s.b, s.tmp)
             let k2 = keepBetween(s.b, s.pos, s.b, k, 5, 7, s.sel, s.c)
             if k2 == 0 { continue }
-            unpackSel(q.qty, b, s.sel, k2, s.d)
+            unpackSel(q.qty, b, s.sel, k2, s.d, s.tmp)
             let k3 = keepBetween(s.d, s.sel, s.c, k2, Int32.min, 2399, s.sel2, s.e)
             if k3 == 0 { continue }
-            unpackSel(q.ext, b, s.sel2, k3, s.f)
+            unpackSel(q.ext, b, s.sel2, k3, s.f, s.tmp)
             for i in 0..<k3 { sum &+= Int(s.f[i]) &* Int(s.e[i]) }
         }
     }
@@ -831,7 +897,7 @@ func t9PartTask(_ tid: Int) {
         let k = searchBlock(q.pName.aux + Int(q.pName.dir[b].auxOff), nbytes, s.len, GREEN.utf8Start, 5, s.rows)
         for i in stride(from: 0, to: k, by: VEC) {
             let n = min(k - i, VEC)
-            unpackSel(q.pPartkey, b, s.rows + i, n, s.a)
+            unpackSel(q.pPartkey, b, s.rows + i, n, s.a, s.tmp)
             for j in 0..<n { listPush(&l1, Int(s.a[j])) }
         }
     }
@@ -863,8 +929,8 @@ func t9PsTask(_ tid: Int) {
             unpack(q.psPartkey, b, st, n, s.a)
             let k = t9Semi(q.part, q.fpart, s.a, n, st, s.pos, s.b)
             if k == 0 { continue }
-            unpackSel(q.psSuppkey, b, s.pos, k, s.c)
-            unpackSel(q.psCost, b, s.pos, k, s.d)
+            unpackSel(q.psSuppkey, b, s.pos, k, s.c, s.tmp)
+            unpackSel(q.psCost, b, s.pos, k, s.d, s.tmp)
             for i in 0..<k {
                 listPush(&l1, Int(s.b[i]) << 32 | Int(s.c[i]))
                 listPush(&l2, Int(s.d[i]))
@@ -886,11 +952,11 @@ func t9LineTask(_ tid: Int) {
             unpack(q.lPartkey, b, st, n, s.a)
             let k = t9Semi(q.part, q.fpart, s.a, n, st, s.pos, s.b)
             if k == 0 { continue }
-            unpackSel(q.lSuppkey, b, s.pos, k, s.c)
-            unpackSel(q.lOrderkey, b, s.pos, k, s.d)
-            unpackSel(q.lQty, b, s.pos, k, s.e)
-            unpackSel(q.lExt, b, s.pos, k, s.f)
-            unpackSel(q.lDisc, b, s.pos, k, s.g)
+            unpackSel(q.lSuppkey, b, s.pos, k, s.c, s.tmp)
+            unpackSel(q.lOrderkey, b, s.pos, k, s.d, s.tmp)
+            unpackSel(q.lQty, b, s.pos, k, s.e, s.tmp)
+            unpackSel(q.lExt, b, s.pos, k, s.f, s.tmp)
+            unpackSel(q.lDisc, b, s.pos, k, s.g, s.tmp)
 #if SPECIAL
             for i in 0..<k {  // les cases des deux tables sont préchargées pour tout le vecteur
                 prefetch(q.ps.cells + Int(truncatingIfNeeded: hashKey(Int(s.b[i]) << 32 | Int(s.c[i]))) & q.ps.mask)
@@ -1123,9 +1189,9 @@ func t18OrdersTask(_ tid: Int) {  // commandes retenues : client, date, prix
             unpack(q.oOrderkey, b, st, n, s.a)
             let k = t9Semi(q.big, q.fbig, s.a, n, st, s.pos, s.b)
             if k == 0 { continue }
-            unpackSel(q.oCustkey, b, s.pos, k, s.c)
-            unpackSel(q.oOrderdate, b, s.pos, k, s.d)
-            unpackSel(q.oTotalprice, b, s.pos, k, s.e)
+            unpackSel(q.oCustkey, b, s.pos, k, s.c, s.tmp)
+            unpackSel(q.oOrderdate, b, s.pos, k, s.d, s.tmp)
+            unpackSel(q.oTotalprice, b, s.pos, k, s.e, s.tmp)
             for i in 0..<k {
                 listPush(&l1, Int(s.b[i])); listPush(&l2, Int(s.c[i]))
                 listPush(&l3, Int(s.d[i])); listPush(&l4, Int(s.e[i]))
@@ -1170,7 +1236,7 @@ func t18SumTask(_ tid: Int) {  // lineitem des commandes retenues : somme des qu
             unpack(q.lOrderkey, b, st, n, s.a)
             let k = t9Semi(q.big, q.fbig, s.a, n, st, s.pos, s.b)
             if k == 0 { continue }
-            unpackSel(q.lQty, b, s.pos, k, s.c)
+            unpackSel(q.lQty, b, s.pos, k, s.c, s.tmp)
             for i in 0..<k { mapUpsert(&m, Int(s.b[i])).pointee.val &+= Int(s.c[i]) }
         }
     }
@@ -1500,9 +1566,9 @@ func csScatterTask(_ tid: Int) {
                 unpack(q.counter, b, st, n, s.b)
                 k = selBetween(s.b, n, 62, 62, st, s.pos)
                 if k == 0 { continue }
-                unpackSel(q.date, b, s.pos, k, s.c)
-                unpackSel(q.dch, b, s.pos, k, s.d)
-                unpackSel(q.refresh, b, s.pos, k, s.e)
+                unpackSel(q.date, b, s.pos, k, s.c, s.tmp)
+                unpackSel(q.dch, b, s.pos, k, s.d, s.tmp)
+                unpackSel(q.refresh, b, s.pos, k, s.e, s.tmp)
                 var k2 = 0
                 for i in 0..<k {
                     let j = Int(s.pos[i]) &- st
@@ -1621,6 +1687,88 @@ func c20Run() {
     out("\(count)\n")
 }
 
+// ================================================================================================ VK
+// Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
+// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
+// requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
+// Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+struct Near {
+    var d: Float, id: Int32
+}
+let NO_NEAR = Near(d: .infinity, id: .max)
+@inline(__always) func nearBefore(_ d: Float, _ id: Int32, _ x: Near) -> Bool { d < x.d || (d == x.d && id < x.id) }
+// Insère (d, id) à sa place parmi les dix couples de b.
+@inline(__always) func nearInsert(_ b: UnsafeMutablePointer<Near>, _ d: Float, _ id: Int32) {
+    var j = VK_K - 1
+    while j > 0 && nearBefore(d, id, b[j - 1]) {
+        b[j] = b[j - 1]
+        j &-= 1
+    }
+    b[j] = Near(d: d, id: id)
+}
+struct VKState {
+    var base = Col(), query = Col()
+    var bv: UnsafePointer<Float>! = nil, qv: UnsafePointer<Float>! = nil  // les vecteurs, lus en place
+    var qn: UnsafeMutablePointer<Float>! = nil
+    var best: UnsafeMutablePointer<Near>! = nil
+    var nq = 0
+}
+nonisolated(unsafe) var vk = VKState()
+
+func vkTask(_ tid: Int) {
+    let q = vk
+    let mine = q.best + tid * q.nq * VK_K
+    for i in 0..<q.nq * VK_K { mine[i] = NO_NEAR }
+    let norm = arenaNew(arena + tid, VEC, Float.self)
+    while true {
+        let m = take()
+        if m < 0 { break }
+        let row = m * VEC
+        let n = min(q.base.nrows - row, VEC)
+        let v = q.bv + row * VK_DIM
+        for i in 0..<n { norm[i] = dot(v + i * VK_DIM, v + i * VK_DIM) }
+        var t = 0
+        while t < n {  // tranche de vecteurs qui tient dans le cache de premier niveau
+            let te = min(t + VK_TILE, n)
+            for qi in 0..<q.nq {
+                let x = q.qv + qi * VK_DIM, xn = q.qn[qi], b = mine + qi * VK_K
+                for i in t..<te {
+                    let d = xn + norm[i] - 2 * dot(x, v + i * VK_DIM)
+                    let id = Int32(truncatingIfNeeded: row &+ i)
+                    if nearBefore(d, id, b[VK_K - 1]) { nearInsert(b, d, id) }
+                }
+            }
+            t += VK_TILE
+        }
+    }
+}
+func vkOpen() {
+    vk.base = colOpen("base", "vec")
+    vk.query = colOpen("query", "vec")
+    if vk.base.kind != 3 || vk.query.kind != 3 || vk.base.auxCount != VK_DIM || vk.query.auxCount != VK_DIM { die("vecteurs") }
+    vk.bv = UnsafeRawPointer(vk.base.data).assumingMemoryBound(to: Float.self)
+    vk.qv = UnsafeRawPointer(vk.query.data).assumingMemoryBound(to: Float.self)
+    vk.nq = vk.query.nrows
+    vk.qn = hugeAlloc(4 * vk.nq).assumingMemoryBound(to: Float.self)
+    vk.best = hugeAlloc(8 * VK_K * vk.nq * NT).assumingMemoryBound(to: Near.self)
+}
+func vkRun() {
+    let q = vk
+    for i in 0..<q.nq { q.qn[i] = dot(q.qv + i * VK_DIM, q.qv + i * VK_DIM) }
+    counterSet((q.base.nrows + VEC - 1) / VEC)
+    run(vkTask)
+    let top = UnsafeMutablePointer<Near>.allocate(capacity: VK_K)
+    for qi in 0..<q.nq {  // fusion des dix meilleurs de chaque fil
+        for j in 0..<VK_K { top[j] = NO_NEAR }
+        for t in 0..<NT {
+            let b = q.best + (t * q.nq + qi) * VK_K
+            for j in 0..<VK_K where nearBefore(b[j].d, b[j].id, top[VK_K - 1]) { nearInsert(top, b[j].d, b[j].id) }
+        }
+        for j in 0..<VK_K where top[j].id != .max { out("\(qi)|\(j + 1)|\(top[j].id)|\(Int(top[j].d))\n") }
+    }
+    top.deallocate()
+}
+
 // ================================================================================================ principal
 func now() -> Double {
     var t = timespec()
@@ -1653,6 +1801,7 @@ func now() -> Double {
         case "c33": csOpen(33); runQuery = csRun
         case "c36": csOpen(36); runQuery = csRun
         case "c20": c20Open(); runQuery = c20Run
+        case "vk": vkOpen(); runQuery = vkRun
         default: die("requête inconnue")
         }
         poolStart(NT)
