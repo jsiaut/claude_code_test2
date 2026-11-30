@@ -7,7 +7,9 @@
 //  1. sélection : comparaison de 16 valeurs et compression des positions retenues ;
 //  2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
 //  3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
-//  4. expressions de T1 et hachage des clés, huit lignes à la fois : le compilateur ne vectorise pas de lui-même.
+//  4. expressions de T1 et hachage des clés, huit lignes à la fois : le compilateur ne vectorise pas de lui-même ;
+//  5. produits scalaires de VK, par tranche : seize voies dans un registre, multiplication et addition fusionnées ;
+//  6. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 //
 // Le paquet n'offre ni écriture non temporelle ni préchargement : la répartition et les sondes restent celles du
 // niveau portable. Ce sont deux manques.
@@ -56,11 +58,10 @@ var unpackTabs = func() (t [33]unpackTab) {
 	return
 }()
 
-// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 16.
-func unpack(c *Col, b, start, n int, out []int32) {
-	e := &c.dir[b]
-	w := int(e.width)
-	base := archsimd.BroadcastInt32x16(int32(e.min))
+// Décode n valeurs de w bits, compactées à partir du premier mot de in, et leur ajoute min ; écrit des groupes
+// entiers de 16.
+func unpackBits(in []uint64, w, n int, min uint32, out []int32) {
+	base := archsimd.BroadcastInt32x16(int32(min))
 	if w == 0 {
 		for i := 0; i < n; i += 16 {
 			base.Store(out[i:])
@@ -68,7 +69,7 @@ func unpack(c *Col, b, start, n int, out []int32) {
 		archsimd.ClearAVXUpperBits()
 		return
 	}
-	p := unsafe.Pointer(&c.words(b)[start/64*w])
+	p := unsafe.Pointer(&in[0])
 	t := &unpackTabs[w]
 	idx := archsimd.LoadUint8x64Array(&t.idx)
 	if w <= 25 {
@@ -80,7 +81,7 @@ func unpack(c *Col, b, start, n int, out []int32) {
 		}
 	} else {
 		sh, mask := archsimd.LoadUint64x8Array(&t.sh64), archsimd.BroadcastUint64x8(1<<w-1)
-		base8 := archsimd.BroadcastInt32x8(int32(e.min))
+		base8 := archsimd.BroadcastInt32x8(int32(min))
 		for i := 0; i < n; i += 8 {
 			x := archsimd.LoadUint8x64Array((*[64]uint8)(p)).Permute(idx).AsUint64x8()
 			x.ShiftRight(sh).And(mask).TruncToUint32().AsInt32x8().Add(base8).Store(out[i:])
@@ -232,6 +233,86 @@ func hashLongs(v []int64, h []uint64) {
 	}
 	for ; i < len(v); i++ {
 		h[i] = hash64(uint64(v[i]))
+	}
+	archsimd.ClearAVXUpperBits()
+}
+
+// ------------------------------------------------------------------------------------------------ 5. produit scalaire
+
+// Produit scalaire de deux vecteurs de VK, pour les normes : seize voies dans un registre, multiplication et
+// addition fusionnées. Réduction par moitiés dans les registres, puis par la mémoire : le code scalaire du
+// compilateur, en SSE, ne doit pas s'exécuter tant que les moitiés hautes des registres sont en usage.
+func dot(a, b *[vkDim]float32) float32 {
+	var s archsimd.Float32x16
+	for k := 0; k < vkDim; k += 16 {
+		s = archsimd.LoadFloat32x16(a[k:k+16]).MulAdd(archsimd.LoadFloat32x16(b[k:k+16]), s)
+	}
+	s8 := s.GetLo().Add(s.GetHi())
+	var t [4]float32
+	s8.GetLo().Add(s8.GetHi()).StoreArray(&t)
+	archsimd.ClearAVXUpperBits()
+	return (t[0] + t[2]) + (t[1] + t[3])
+}
+
+// Produits scalaires de x et de chaque vecteur d'une tranche. La requête reste dans huit registres ; chaque produit
+// est réduit sans quitter les registres, et sa voie basse est écrite avec trois voies de plus, que l'écriture
+// suivante recouvre : out a cette marge.
+func dots(x *[vkDim]float32, v [][vkDim]float32, out []float32) {
+	x0, x1 := archsimd.LoadFloat32x16(x[0:16]), archsimd.LoadFloat32x16(x[16:32])
+	x2, x3 := archsimd.LoadFloat32x16(x[32:48]), archsimd.LoadFloat32x16(x[48:64])
+	x4, x5 := archsimd.LoadFloat32x16(x[64:80]), archsimd.LoadFloat32x16(x[80:96])
+	x6, x7 := archsimd.LoadFloat32x16(x[96:112]), archsimd.LoadFloat32x16(x[112:128])
+	for i := range v {
+		a := &v[i]
+		s := x0.Mul(archsimd.LoadFloat32x16(a[0:16]))
+		s = x1.MulAdd(archsimd.LoadFloat32x16(a[16:32]), s)
+		s = x2.MulAdd(archsimd.LoadFloat32x16(a[32:48]), s)
+		s = x3.MulAdd(archsimd.LoadFloat32x16(a[48:64]), s)
+		s = x4.MulAdd(archsimd.LoadFloat32x16(a[64:80]), s)
+		s = x5.MulAdd(archsimd.LoadFloat32x16(a[80:96]), s)
+		s = x6.MulAdd(archsimd.LoadFloat32x16(a[96:112]), s)
+		s = x7.MulAdd(archsimd.LoadFloat32x16(a[112:128]), s)
+		s8 := s.GetLo().Add(s.GetHi())
+		s4 := s8.GetLo().Add(s8.GetHi())
+		s2 := s4.ConcatAddPairs(s4) // les quatre dernières voies par paires voisines : les sommes sont exactes
+		s2.ConcatAddPairs(s2).Store(out[i : i+4])
+	}
+	archsimd.ClearAVXUpperBits()
+}
+
+// ------------------------------------------------------------------------------------------------ 6. somme préfixe
+
+// Indices qui décalent les voies de 1, 2, 4 et 8 rangs vers le haut ; 16 désigne une voie nulle.
+var laneShift = func() (t [4][16]uint32) {
+	for s := range t {
+		for j := range 16 {
+			t[s][j] = 16
+			if j >= 1<<s {
+				t[s][j] = uint32(j - 1<<s)
+			}
+		}
+	}
+	return
+}()
+
+// Deltas : out porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du jalon.
+// Seize valeurs à la fois : quatre additions du registre décalé de 1, 2, 4 puis 8 voies, plus la dernière valeur du
+// registre d'avant. Écrit des groupes entiers de 16.
+func prefixSum(out []int32, n int, first int32) {
+	out[0] = first
+	var zero, carry archsimd.Int32x16
+	s1, s2 := archsimd.LoadUint32x16Array(&laneShift[0]), archsimd.LoadUint32x16Array(&laneShift[1])
+	s4, s8 := archsimd.LoadUint32x16Array(&laneShift[2]), archsimd.LoadUint32x16Array(&laneShift[3])
+	last := archsimd.BroadcastUint32x16(15)
+	for i := 0; i < n; i += 16 {
+		x := archsimd.LoadInt32x16(out[i : i+16])
+		x = x.Add(x.ConcatPermute(zero, s1))
+		x = x.Add(x.ConcatPermute(zero, s2))
+		x = x.Add(x.ConcatPermute(zero, s4))
+		x = x.Add(x.ConcatPermute(zero, s8))
+		x = x.Add(carry)
+		x.Store(out[i : i+16])
+		carry = x.Permute(last)
 	}
 	archsimd.ClearAVXUpperBits()
 }

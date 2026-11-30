@@ -13,7 +13,47 @@ const (
 
 func searchCandidates(p []byte, m int, c0, c1 byte) uint64 { return 0 }
 
-func unpack(c *Col, b, start, n int, out []int32) { unpackPortable(c, b, start, n, out) }
+func unpackBits(in []uint64, w, n int, base uint32, out []int32) {
+	unpackBitsPortable(in, w, n, base, out)
+}
+
+// Deltas : out porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du jalon.
+func prefixSum(out []int32, n int, first int32) {
+	out = out[:n]
+	v := first
+	out[0] = first
+	for i := 1; i < len(out); i++ {
+		v += out[i]
+		out[i] = v
+	}
+}
+
+// Produit scalaire de deux vecteurs de VK, en simple précision. Huit voies : la composante k va à l'accumulateur
+// k mod 8. Le compilateur ne vectorise pas et ne fusionne pas la multiplication et l'addition en simple précision.
+func dot(a, b *[vkDim]float32) float32 {
+	var s0, s1, s2, s3, s4, s5, s6, s7 float32
+	for k := 0; k < vkDim; k += 8 {
+		x, y := (*[8]float32)(a[k:]), (*[8]float32)(b[k:])
+		s0 += x[0] * y[0]
+		s1 += x[1] * y[1]
+		s2 += x[2] * y[2]
+		s3 += x[3] * y[3]
+		s4 += x[4] * y[4]
+		s5 += x[5] * y[5]
+		s6 += x[6] * y[6]
+		s7 += x[7] * y[7]
+	}
+	// réduction par moitiés : les voies j et j + 4, puis j et j + 2, puis 0 et 1
+	return ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7))
+}
+
+// Produits scalaires de x et de chaque vecteur d'une tranche.
+func dots(x *[vkDim]float32, v [][vkDim]float32, out []float32) {
+	out = out[:len(v)]
+	for i := range v {
+		out[i] = dot(x, &v[i])
+	}
+}
 
 // 1 si x est entre lo et lo + span (bornes comprises), 0 sinon ; sans branchement : la distance à lo, non signée,
 // est retranchée de span, et la retenue donne la réponse.

@@ -12,11 +12,14 @@
 |---|---|---|
 | Calcul d'expressions | décodage par routines spécialisées par largeur | routines engendrées par un programme (`gen_unpack.go` écrit `unpack_gen.go`) : le langage n'a pas de généricité sur les constantes ; chaque routine est la suite des 64 affectations d'un groupe, à positions constantes |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par `archsimd` (`ConcatPermute`) |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires : le compilateur ne vectorise pas et ne fusionne pas la multiplication et l'addition en simple précision (VK portable à 7 × C) ; au niveau spécialisé, `archsimd`, par tranche : la réduction reste dans les registres, le code scalaire du compilateur (SSE) ne devant pas s'exécuter tant que les moitiés hautes des registres sont en usage |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; le compilateur ne vectorise pas : ces boucles restent scalaires au niveau portable |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence (tranches sur la mémoire chargée) |
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | comme la référence : `mmap` anonyme aligné sur 2 Mio, puis `madvise` ; rien de tout cela n'est dans le tas du ramasse-miettes |
+| Localité | vecteurs lus sans copie, par tranches qui tiennent dans le cache de premier niveau | comme la référence ; les produits d'une tranche sont calculés d'abord, puis comparés : une primitive par tranche |
 | Agrégation | tableau indexé par les codes de deux petites clés | comme la référence |
 | Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; tuples typés par généricité (`push[T]`, `tuples[T]`) |
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
@@ -24,6 +27,7 @@
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
 | Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence |
 | Ordre | tri par comparaison d'une partition qui tient dans le cache | tri écrit pour le type du tuple (`tsSort`) : une comparaison passée à une fonction générique ne serait pas intégrée en ligne ; il passe par une tranche, bornes vérifiées (par pointeurs `unsafe`, le gain n'est pas mesurable) |
+| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | comme la référence |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | goroutines persistantes, bloquées sur un canal entre deux phases ; `sync.WaitGroup` ; `atomic.Uint64` ; `GOMAXPROCS` vaut le nombre de fils |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 

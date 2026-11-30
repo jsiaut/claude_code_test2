@@ -28,6 +28,10 @@ const (
 	VEC        = 2048       // lignes d'un vecteur
 	CHUNK      = 16384      // octets utiles d'un morceau de tampon de partition
 	BLOCK      = 65536      // lignes d'un bloc : un morceau
+	STEP       = 2048       // lignes entre deux jalons du format (blocs en plages ou en deltas) ; VEC en est un multiple
+	vkDim      = 128        // VK : composantes d'un vecteur
+	vkK        = 10         // VK : voisins gardés
+	vkTile     = 64         // VK : vecteurs d'une tranche
 	NPART      = 1 << PBITS // partitions des grandes tables
 	MAXT       = 64         // fils au plus
 	arenaBlock = 32 << 20   // octets d'un bloc d'arène
@@ -155,8 +159,17 @@ type Entry struct {
 	min, max        int64
 	dataOff, auxOff uint64
 	width, count    uint32
-}
+	enc, par        uint32
+} // 48 octets
+
+const (
+	encFOR  = iota // autour du minimum
+	encDict        // dictionnaire
+	encRLE         // plages ; 3 : deltas
+)
+
 type Col struct {
+	kind                     uint32
 	nrows, nblocks, auxCount uint64
 	dir                      []Entry
 	data                     []uint64 // la zone des valeurs, jusqu'à la fin du fichier
@@ -183,7 +196,7 @@ func colOpen(table, name string) Col {
 		off += n
 	}
 	f.Close()
-	if string(base[:4]) != "MSC1" {
+	if string(base[:4]) != "MSC2" {
 		die("format")
 	}
 	u32 := func(i int) uint32 { return *(*uint32)(unsafe.Pointer(&base[i])) }
@@ -191,7 +204,7 @@ func colOpen(table, name string) Col {
 	if u32(12) != BLOCK {
 		die("taille de bloc")
 	}
-	c := Col{nrows: u64(16), nblocks: u64(24), auxCount: u64(56)}
+	c := Col{kind: u32(4), nrows: u64(16), nblocks: u64(24), auxCount: u64(56)}
 	c.dir = unsafe.Slice((*Entry)(unsafe.Pointer(&base[u64(32)])), c.nblocks)
 	c.data = unsafe.Slice((*uint64)(unsafe.Pointer(&base[u64(40)])), (uint64(size)+64-u64(40))/8)
 	c.aux = base[u64(48):]
@@ -207,24 +220,21 @@ func (c *Col) dict(code uint32) []byte {
 
 // ------------------------------------------------------------------------------------------------ décodage
 
-// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) par la routine de la largeur du bloc
-// (unpack_gen.go) ; écrit des groupes entiers de 64.
-func unpackPortable(c *Col, b, start, n int, out []int32) {
-	e := &c.dir[b]
-	if e.width == 0 {
+// Décode n valeurs de w bits, compactées à partir du premier mot de in, par la routine de cette largeur
+// (unpack_gen.go), et leur ajoute base ; écrit des groupes entiers de 64.
+func unpackBitsPortable(in []uint64, w, n int, base uint32, out []int32) {
+	if w == 0 {
 		out = out[:n]
 		for i := range out {
-			out[i] = int32(e.min)
+			out[i] = int32(base)
 		}
 		return
 	}
-	unpackFn[e.width](c.words(b)[start/64*int(e.width):], out[:(n+63)&^63], uint32(e.min))
+	unpackFn[w](in, out[:(n+63)&^63], base)
 }
 
-// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
-func unpackSel(c *Col, b int, pos []int32, out []int32) {
-	e := &c.dir[b]
-	w, base := uint64(e.width), uint32(e.min)
+// Les mêmes valeurs aux positions pos (rangs à partir du mot in), dans l'ordre : out[i] est celle de pos[i].
+func selBits(in unsafe.Pointer, w uint64, base uint32, pos []int32, out []int32) {
 	out = out[:len(pos)]
 	if w == 0 {
 		for i := range out {
@@ -232,13 +242,88 @@ func unpackSel(c *Col, b int, pos []int32, out []int32) {
 		}
 		return
 	}
-	in := unsafe.Pointer(&c.words(b)[0])
 	mask := uint64(1)<<w - 1
 	for i, p := range pos {
 		bit := uint64(p) * w
 		word := (*[2]uint64)(unsafe.Add(in, bit>>6<<3))
 		sh := bit & 63
 		out[i] = int32(uint32((word[0]>>sh|word[1]<<1<<(63-sh))&mask) + base)
+	}
+}
+
+// Dictionnaire : chaque code devient sa valeur.
+func dictMap(dict unsafe.Pointer, out []int32) {
+	for i, x := range out {
+		out[i] = *(*int32)(unsafe.Add(dict, uintptr(uint32(x))*4))
+	}
+}
+
+// Plages : les lignes du bloc à partir de start, autant que out en porte, remplies plage par plage à partir de celle
+// du jalon.
+func fillRuns(marks []uint32, val []int32, end []uint32, start int, out []int32) {
+	stop := start + len(out)
+	for r, row := int(marks[start/STEP]), start; row < stop; r++ {
+		e, v := min(int(end[r]), stop), val[r]
+		run := out[row-start : e-start]
+		for i := range run {
+			run[i] = v
+		}
+		row = e
+	}
+}
+
+// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de STEP si le bloc est en plages ou en
+// deltas). Hors plages, écrit des groupes entiers (de 64 valeurs au niveau portable, de 16 au niveau spécialisé).
+func unpack(c *Col, b, start, n int, out []int32) {
+	e := &c.dir[b]
+	in := c.words(b)
+	w := int(e.width)
+	switch e.enc {
+	case encFOR:
+		unpackBits(in[start/64*w:], w, n, uint32(e.min), out)
+	case encDict: // le dictionnaire, complété à un mot, puis les codes
+		unpackBits(in[(int(e.par)+1)/2+start/64*w:], w, n, 0, out)
+		dictMap(unsafe.Pointer(&in[0]), out[:n])
+	case encRLE: // jalons, valeurs, fins
+		p := unsafe.Pointer(&in[0])
+		marks := unsafe.Slice((*uint32)(p), BLOCK/STEP)
+		val := unsafe.Slice((*int32)(unsafe.Add(p, 4*(BLOCK/STEP))), e.par)
+		end := unsafe.Slice((*uint32)(unsafe.Add(p, 4*(BLOCK/STEP+int(e.par)))), e.par)
+		fillRuns(marks, val, end, start, out[:n])
+	default: // deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts
+		first := unsafe.Slice((*int32)(unsafe.Pointer(&in[0])), BLOCK/STEP+1)
+		dmin := uint32(first[BLOCK/STEP])
+		in = in[(BLOCK/STEP+2)/2:]
+		for o := 0; o < n; o += STEP { // vecteur par vecteur : chacun repart de son jalon
+			m := min(n-o, STEP)
+			unpackBits(in[(start+o)/64*w:], w, m, dmin, out[o:])
+			prefixSum(out[o:], m, first[(start+o)/STEP])
+		}
+	}
+}
+
+// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
+// Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp.
+func unpackSel(c *Col, b int, pos []int32, out []int32, tmp []int32) {
+	e := &c.dir[b]
+	in := c.words(b)
+	switch e.enc {
+	case encFOR:
+		selBits(unsafe.Pointer(&in[0]), uint64(e.width), uint32(e.min), pos, out)
+	case encDict:
+		selBits(unsafe.Pointer(&in[(e.par+1)/2]), uint64(e.width), 0, pos, out)
+		dictMap(unsafe.Pointer(&in[0]), out[:len(pos)])
+	default:
+		out, tmp = out[:len(pos)], tmp[:STEP]
+		cur := -1
+		for i, p := range pos {
+			v := int(uint32(p) / STEP)
+			if v != cur {
+				cur = v
+				unpack(c, b, v*STEP, min(int(e.count)-v*STEP, STEP), tmp)
+			}
+			out[i] = tmp[uint32(p)%STEP]
+		}
 	}
 }
 
@@ -507,6 +592,7 @@ func tuples[T any](c *PChunk) []T {
 // Les vecteurs de 32 bits ont 16 cases de marge : le niveau spécialisé y écrit des pas entiers de 16 voies.
 type Scratch struct {
 	a, b, c, d, e, f, g, sel, sel2, pos [VEC + 16]int32
+	tmp                                 [STEP + 16]int32
 	x, y                                [VEC]int64
 	h                                   [VEC]uint64
 	len, rows                           [BLOCK]int32
@@ -809,17 +895,17 @@ func (q *T6) run() {
 				if k == 0 {
 					continue
 				}
-				unpackSel(&q.disc, b, s.pos[:k], s.b[:])
+				unpackSel(&q.disc, b, s.pos[:k], s.b[:], s.tmp[:])
 				k2 := keepBetween(s.b[:k], s.pos[:], s.b[:], 5, 7, s.sel[:], s.c[:])
 				if k2 == 0 {
 					continue
 				}
-				unpackSel(&q.qty, b, s.sel[:k2], s.d[:])
+				unpackSel(&q.qty, b, s.sel[:k2], s.d[:], s.tmp[:])
 				k3 := keepBetween(s.d[:k2], s.sel[:], s.c[:], math.MinInt32, 2399, s.sel2[:], s.e[:])
 				if k3 == 0 {
 					continue
 				}
-				unpackSel(&q.ext, b, s.sel2[:k3], s.f[:])
+				unpackSel(&q.ext, b, s.sel2[:k3], s.f[:], s.tmp[:])
 				price, disc := s.f[:k3], s.e[:k3]
 				for i := range price {
 					sum += int64(price[i]) * int64(disc[i])
@@ -888,7 +974,7 @@ func (q *T9) partTask(tid int) {
 		k := searchBlock(q.pName.aux[q.pName.dir[b].auxOff:], nbytes, s.len[:], "green", s.rows[:])
 		for i := 0; i < k; i += VEC {
 			n := min(k-i, VEC)
-			unpackSel(&q.pPartkey, b, s.rows[i:i+n], s.a[:])
+			unpackSel(&q.pPartkey, b, s.rows[i:i+n], s.a[:], s.tmp[:])
 			for _, key := range s.a[:n] {
 				l.push(int64(key))
 			}
@@ -908,8 +994,8 @@ func (q *T9) psTask(tid int) {
 			if k == 0 {
 				continue
 			}
-			unpackSel(&q.psSuppkey, b, s.pos[:k], s.c[:])
-			unpackSel(&q.psCost, b, s.pos[:k], s.d[:])
+			unpackSel(&q.psSuppkey, b, s.pos[:k], s.c[:], s.tmp[:])
+			unpackSel(&q.psCost, b, s.pos[:k], s.d[:], s.tmp[:])
 			for i := range k {
 				l1.push(int64(s.b[i])<<32 | int64(s.c[i]))
 				l2.push(int64(s.d[i]))
@@ -929,11 +1015,11 @@ func (q *T9) lineTask(tid int) {
 			if k == 0 {
 				continue
 			}
-			unpackSel(&q.lSuppkey, b, s.pos[:k], s.c[:])
-			unpackSel(&q.lOrderkey, b, s.pos[:k], s.d[:])
-			unpackSel(&q.lQty, b, s.pos[:k], s.e[:])
-			unpackSel(&q.lExt, b, s.pos[:k], s.f[:])
-			unpackSel(&q.lDisc, b, s.pos[:k], s.g[:])
+			unpackSel(&q.lSuppkey, b, s.pos[:k], s.c[:], s.tmp[:])
+			unpackSel(&q.lOrderkey, b, s.pos[:k], s.d[:], s.tmp[:])
+			unpackSel(&q.lQty, b, s.pos[:k], s.e[:], s.tmp[:])
+			unpackSel(&q.lExt, b, s.pos[:k], s.f[:], s.tmp[:])
+			unpackSel(&q.lDisc, b, s.pos[:k], s.g[:], s.tmp[:])
 			for i := range k {
 				cost := q.ps.find(int64(s.b[i])<<32 | int64(s.c[i])).val
 				nation := q.supp.find(int64(s.c[i])).val
@@ -1152,9 +1238,9 @@ func (q *T18) ordersTask(tid int) { // commandes retenues : client, date, prix
 			if k == 0 {
 				continue
 			}
-			unpackSel(&q.oCustkey, b, s.pos[:k], s.c[:])
-			unpackSel(&q.oOrderdate, b, s.pos[:k], s.d[:])
-			unpackSel(&q.oTotalprice, b, s.pos[:k], s.e[:])
+			unpackSel(&q.oCustkey, b, s.pos[:k], s.c[:], s.tmp[:])
+			unpackSel(&q.oOrderdate, b, s.pos[:k], s.d[:], s.tmp[:])
+			unpackSel(&q.oTotalprice, b, s.pos[:k], s.e[:], s.tmp[:])
 			for i := range k {
 				l1.push(int64(s.b[i]))
 				l2.push(int64(s.c[i]))
@@ -1199,7 +1285,7 @@ func (q *T18) sumTask(tid int) { // lineitem des commandes retenues : somme des 
 			if k == 0 {
 				continue
 			}
-			unpackSel(&q.lQty, b, s.pos[:k], s.c[:])
+			unpackSel(&q.lQty, b, s.pos[:k], s.c[:], s.tmp[:])
 			for i := range k {
 				m.upsert(int64(s.b[i])).val += int64(s.c[i])
 			}
@@ -1559,9 +1645,9 @@ func (q *CS) scatterTask(tid int) {
 				if k == 0 {
 					continue
 				}
-				unpackSel(&q.date, b, s.pos[:k], s.c[:])
-				unpackSel(&q.dch, b, s.pos[:k], s.d[:])
-				unpackSel(&q.refresh, b, s.pos[:k], s.e[:])
+				unpackSel(&q.date, b, s.pos[:k], s.c[:], s.tmp[:])
+				unpackSel(&q.dch, b, s.pos[:k], s.d[:], s.tmp[:])
+				unpackSel(&q.refresh, b, s.pos[:k], s.e[:], s.tmp[:])
 				k2 := 0
 				for i := range k {
 					j := int(s.pos[i]) - st
@@ -1666,6 +1752,107 @@ func (q *C20) run() {
 	emit(count, "\n")
 }
 
+// ================================================================================================ VK
+
+// Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
+// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de vkTile vecteurs, pour chaque
+// requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
+// Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant). Les produits
+// d'une tranche sont calculés d'abord (dots), puis comparés : une primitive par tranche, comme les autres primitives
+// de ce portage, qui travaillent par vecteur.
+type Near struct {
+	d  float32
+	id int32
+}
+type Best [vkK]Near
+
+func (x Near) before(y Near) bool { return x.d < y.d || (x.d == y.d && x.id < y.id) }
+func (b *Best) insert(x Near) {
+	j := vkK - 1
+	for ; j > 0 && x.before(b[j-1]); j-- {
+		b[j] = b[j-1]
+	}
+	b[j] = x
+}
+func (b *Best) clear() {
+	for i := range b {
+		b[i] = Near{float32(math.Inf(1)), math.MaxInt32}
+	}
+}
+
+type VK struct {
+	base, query Col
+	bv, qv      [][vkDim]float32 // les vecteurs, lus en place
+	qn          []float32
+	best        []Best
+	ctr         Counter
+}
+
+func (q *VK) open() {
+	q.base, q.query = colOpen("base", "vec"), colOpen("query", "vec")
+	if q.base.kind != 3 || q.query.kind != 3 || q.base.auxCount != vkDim || q.query.auxCount != vkDim {
+		die("vecteurs")
+	}
+	vectors := func(c *Col) [][vkDim]float32 {
+		return unsafe.Slice((*[vkDim]float32)(unsafe.Pointer(&c.data[0])), c.nrows)
+	}
+	q.bv, q.qv = vectors(&q.base), vectors(&q.query)
+	nq := uintptr(len(q.qv))
+	q.qn = unsafe.Slice((*float32)(hugeAlloc(nq*4)), nq)
+	q.best = unsafe.Slice((*Best)(hugeAlloc(uintptr(NT)*nq*unsafe.Sizeof(Best{}))), uintptr(NT)*nq)
+}
+func (q *VK) run() {
+	nq := len(q.qv)
+	for i := range q.qv {
+		q.qn[i] = dot(&q.qv[i], &q.qv[i])
+	}
+	q.ctr.set((q.base.nrows + VEC - 1) / VEC)
+	pool.run(func(tid int) {
+		mine := q.best[tid*nq : (tid+1)*nq]
+		for i := range mine {
+			mine[i].clear()
+		}
+		norm := array[float32](&arena[tid], VEC)
+		var prod [vkTile + 4]float32 // produits d'une tranche, avec la marge des écritures du niveau spécialisé
+		for m := q.ctr.take(); m >= 0; m = q.ctr.take() {
+			row := m * VEC
+			v := q.bv[row:min(row+VEC, len(q.bv))]
+			for i := range v {
+				norm[i] = dot(&v[i], &v[i])
+			}
+			for t := 0; t < len(v); t += vkTile { // tranche de vecteurs qui tient dans le cache de premier niveau
+				tile := v[t:min(t+vkTile, len(v))]
+				for qi := range q.qv {
+					dots(&q.qv[qi], tile, prod[:])
+					xn, b := q.qn[qi], &mine[qi]
+					for i := range tile {
+						c := Near{xn + norm[t+i] - 2*prod[i], int32(row + t + i)}
+						if c.before(b[vkK-1]) {
+							b.insert(c)
+						}
+					}
+				}
+			}
+		}
+	})
+	for qi := range nq { // fusion des dix meilleurs de chaque fil
+		var top Best
+		top.clear()
+		for t := range NT {
+			for _, c := range q.best[t*nq+qi] {
+				if c.before(top[vkK-1]) {
+					top.insert(c)
+				}
+			}
+		}
+		for j, c := range top {
+			if c.id != math.MaxInt32 {
+				emit(uint64(qi), "|", uint64(j+1), "|", int64(c.id), "|", int64(c.d), "\n")
+			}
+		}
+	}
+}
+
 // ================================================================================================ principal
 
 func main() {
@@ -1722,6 +1909,10 @@ func main() {
 		run = x.run
 	case "c20":
 		x := new(C20)
+		x.open()
+		run = x.run
+	case "vk":
+		x := new(VK)
 		x.open()
 		run = x.run
 	default:

@@ -8,7 +8,7 @@
 | csharp | 1531 | 199 | 2213 | 14254 | unsafe : 14 ; stackalloc, fixed : 10 ; mémoire native, système : 2 | 125 |
 | d | 1951 | 242 | 0 | 14191 | cast : 158 ; __gshared : 19 ; fonctions du système déclarées : 2 ; IR de LLVM en ligne : 11 | 88 |
 | fortran | 2431 | 0 | 0 | 13895 | c_f_pointer, transfer : 45 ; fonctions du système : 2 | 0 |
-| go | 1870 | 180 | 2247 | 13177 | unsafe : 66 ; mémoire hors tas, système : 2 | 57 |
+| go | 2128 | 240 | 2247 | 15195 | unsafe : 85 ; mémoire hors tas, système : 2 | 86 |
 | haskell | 1803 | 44 | 3010 | 15382 | accès par adresse : 467 ; fonctions C importées : 5 ; primitives non boxées : 60 | 45 |
 | java | 1613 | 141 | 2743 | 13623 | accès par adresse (Unsafe, segment FFM) : 214 ; fonctions natives : 4 | 72 |
 | julia | 2193 | 295 | 0 | 14996 | pointeurs bruts : 232 ; fonctions natives : 11 ; bornes non vérifiées : 75 ; IR de LLVM en ligne : 13 | 198 |
