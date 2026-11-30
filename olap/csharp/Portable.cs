@@ -51,7 +51,33 @@ static unsafe partial class Olap {
 
     static ulong SearchCandidates(byte* p, uint m, byte c0, byte c1) => 0;
 
-    static void Unpack(in Col c, long b, int start, int n, int* outp) => UnpackPortable(c, b, start, n, outp);
+    static void UnpackBits(ulong* inp, uint w, int n, uint bas, int* outp) => UnpackBitsPortable(inp, w, n, bas, outp);
+
+    /// Deltas : outp porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du jalon.
+    static void PrefixSum(int* outp, int n, int first) {
+        int v = first;
+        outp[0] = first;
+        for (int i = 1; i < n; i++) { v += outp[i]; outp[i] = v; }
+    }
+
+    /// Produit scalaire de deux vecteurs de VK, en simple précision. Huit voies : la composante k va à l'accumulateur
+    /// k mod 8. Le compilateur à la volée ne vectorise pas : huit accumulateurs scalaires ; MathF.FusedMultiplyAdd
+    /// demande la multiplication et l'addition fusionnées, que le langage ne fait pas de lui-même.
+    static float Dot(float* a, float* b) {
+        float s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0;
+        for (int k = 0; k < VK_DIM; k += 8) {
+            s0 = MathF.FusedMultiplyAdd(a[k], b[k], s0);
+            s1 = MathF.FusedMultiplyAdd(a[k + 1], b[k + 1], s1);
+            s2 = MathF.FusedMultiplyAdd(a[k + 2], b[k + 2], s2);
+            s3 = MathF.FusedMultiplyAdd(a[k + 3], b[k + 3], s3);
+            s4 = MathF.FusedMultiplyAdd(a[k + 4], b[k + 4], s4);
+            s5 = MathF.FusedMultiplyAdd(a[k + 5], b[k + 5], s5);
+            s6 = MathF.FusedMultiplyAdd(a[k + 6], b[k + 6], s6);
+            s7 = MathF.FusedMultiplyAdd(a[k + 7], b[k + 7], s7);
+        }
+        // réduction par moitiés : les voies j et j + 4, puis j et j + 2, puis 0 et 1
+        return ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7));
+    }
 
     /// 1 si x est entre lo et lo + span, 0 sinon ; sans branchement : la retenue d'une soustraction non signée.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

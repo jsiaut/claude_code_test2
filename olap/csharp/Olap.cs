@@ -42,9 +42,10 @@ unsafe struct Arena {
 
 // ------------------------------------------------------------------------------------------------ colonnes
 [StructLayout(LayoutKind.Sequential)]
-struct Entry { public long min, max; public ulong dataOff, auxOff; public uint width, count; }
+struct Entry { public long min, max; public ulong dataOff, auxOff; public uint width, count, enc, par; }  // 48 octets
 
 unsafe struct Col {
+    public uint kind;
     public ulong nrows, nblocks, auxCount;
     public Entry* dir;
     public ulong* data;
@@ -176,7 +177,7 @@ unsafe struct PChunk { public PChunk* next; public uint used, pad; fixed byte fi
 /// Vecteurs de travail d'un fil. Ceux de 32 bits ont 16 cases de marge pour les pas entiers du niveau spécialisé.
 unsafe struct Scratch {
     public fixed int a[Olap.VEC + 16], b[Olap.VEC + 16], c[Olap.VEC + 16], d[Olap.VEC + 16], e[Olap.VEC + 16], f[Olap.VEC + 16],
-        g[Olap.VEC + 16], sel[Olap.VEC + 16], sel2[Olap.VEC + 16], pos[Olap.VEC + 16];
+        g[Olap.VEC + 16], sel[Olap.VEC + 16], sel2[Olap.VEC + 16], pos[Olap.VEC + 16], tmp[Olap.STEP + 16];
     public fixed long x[Olap.VEC], y[Olap.VEC];
     public fixed ulong h[Olap.VEC];
     public fixed int len[Olap.BLOCK + 16], rows[Olap.BLOCK + 16];
@@ -259,6 +260,9 @@ static unsafe partial class Olap {
     public const int VEC = 2048;          // lignes d'un vecteur
     public const int CHUNK = 16384;       // octets utiles d'un morceau de tampon de partition
     public const int BLOCK = 65536;       // lignes d'un bloc : un morceau
+    public const int STEP = 2048;         // lignes entre deux jalons du format (blocs en plages ou en deltas) ; VEC en est un multiple
+    public const int VK_DIM = 128, VK_K = 10, VK_TILE = 64;  // VK : composantes, voisins gardés, vecteurs d'une tranche
+    const uint ENC_FOR = 0, ENC_DICT = 1, ENC_RLE = 2;      // autour du minimum, dictionnaire, plages ; 3 : deltas
     public const int NPART = 1 << PBITS;  // partitions des grandes tables
     public const int MAXT = 64;           // fils au plus
     public const nuint ARENA_BLOCK = 32 << 20, HUGE_PAGE = 1 << 21;
@@ -293,30 +297,26 @@ static unsafe partial class Olap {
             if (n <= 0) Die("lecture");
             off += n;
         }
-        if (*(uint*)b != 0x3143534D) Die("format");  // « MSC1 »
+        if (*(uint*)b != 0x3243534D) Die("format");  // « MSC2 »
         if (*(uint*)(b + 12) != BLOCK) Die("taille de bloc");
         ulong* h = (ulong*)(b + 16);
-        return new Col { nrows = h[0], nblocks = h[1], dir = (Entry*)(b + h[2]), data = (ulong*)(b + h[3]), aux = b + h[4], auxCount = h[5] };
+        return new Col { kind = *(uint*)(b + 4), nrows = h[0], nblocks = h[1], dir = (Entry*)(b + h[2]), data = (ulong*)(b + h[3]), aux = b + h[4], auxCount = h[5] };
     }
 
     // ------------------------------------------------------------------------------------------------ décodage
     // Une routine par largeur, engendrée (GenUnpack.cs écrit UnpackGen.cs) : un groupe de 64 valeurs occupe W mots ;
     // chaque routine est la suite des 64 affectations d'un groupe, à positions constantes. Le compilateur à la volée
     // ne déroule ni ne vectorise la boucle générale : le texte engendré le fait pour lui.
-    /// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64.
-    static void UnpackPortable(in Col c, long b, int start, int n, int* outp) {
-        Entry* e = c.dir + b;
-        if (e->width == 0) {
-            new Span<int>(outp, n).Fill((int)e->min);
+    /// Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute bas ; écrit des groupes entiers de 64.
+    static void UnpackBitsPortable(ulong* inp, uint w, int n, uint bas, int* outp) {
+        if (w == 0) {
+            new Span<int>(outp, n).Fill((int)bas);
             return;
         }
-        UnpackFn[e->width](c.Words(b) + (ulong)(start / 64) * e->width, outp, n, (uint)e->min);
+        UnpackFn[w](inp, outp, n, bas);
     }
-    /// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
-    static void UnpackSel(in Col c, long b, int* pos, int n, int* outp) {
-        Entry* e = c.dir + b;
-        ulong* inp = c.Words(b);
-        uint w = e->width, bas = (uint)e->min;
+    /// Les mêmes valeurs aux positions pos (rangs à partir du mot inp), dans l'ordre : out[i] est celle de pos[i].
+    static void SelBits(ulong* inp, uint w, uint bas, int* pos, int n, int* outp) {
         if (w == 0) {
             new Span<int>(outp, n).Fill((int)bas);
             return;
@@ -327,6 +327,74 @@ static unsafe partial class Olap {
             int sh = (int)(bit & 63);
             ulong v = (inp[idx] >> sh) | (inp[idx + 1] << 1 << (63 - sh));
             outp[i] = (int)((uint)(v & mask) + bas);
+        }
+    }
+
+    /// Dictionnaire : chaque code devient sa valeur.
+    static void DictMap(int* dict, int* outp, int n) {
+        for (int i = 0; i < n; i++) outp[i] = dict[(uint)outp[i]];
+    }
+    /// Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon.
+    static void FillRuns(uint* marks, int* val, uint* end, uint start, uint n, int* outp) {
+        uint stop = start + n;
+        for (uint r = marks[start / STEP], row = start; row < stop; r++) {
+            uint e = Math.Min(end[r], stop);
+            new Span<int>(outp + (row - start), (int)(e - row)).Fill(val[r]);
+            row = e;
+        }
+    }
+    /// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de STEP si le bloc est en plages ou en
+    /// deltas). Hors plages, écrit des groupes entiers (de 64 valeurs au niveau portable, de 16 au niveau spécialisé).
+    static void Unpack(in Col c, long b, int start, int n, int* outp) {
+        Entry* e = c.dir + b;
+        ulong* inp = c.Words(b);
+        uint w = e->width;
+        switch (e->enc) {
+            case ENC_FOR:
+                UnpackBits(inp + (ulong)(start / 64) * w, w, n, (uint)e->min, outp);
+                break;
+            case ENC_DICT:  // le dictionnaire, complété à un mot, puis les codes
+                UnpackBits(inp + (e->par + 1) / 2 + (ulong)(start / 64) * w, w, n, 0, outp);
+                DictMap((int*)inp, outp, n);
+                break;
+            case ENC_RLE: {  // jalons, valeurs, fins
+                uint* marks = (uint*)inp;
+                FillRuns(marks, (int*)(marks + BLOCK / STEP), marks + BLOCK / STEP + e->par, (uint)start, (uint)n, outp);
+                break;
+            }
+            default: {  // deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts
+                int* first = (int*)inp;
+                uint dmin = (uint)first[BLOCK / STEP];
+                inp += (BLOCK / STEP + 2) / 2;
+                for (int o = 0; o < n; o += STEP) {  // vecteur par vecteur : chacun repart de son jalon
+                    int m = Math.Min(n - o, STEP);
+                    UnpackBits(inp + (ulong)((start + o) / 64) * w, w, m, dmin, outp + o);
+                    PrefixSum(outp + o, m, first[(start + o) / STEP]);
+                }
+                break;
+            }
+        }
+    }
+    /// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
+    /// Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp.
+    static void UnpackSel(in Col c, long b, int* pos, int n, int* outp, int* tmp) {
+        Entry* e = c.dir + b;
+        ulong* inp = c.Words(b);
+        if (e->enc == ENC_FOR) {
+            SelBits(inp, e->width, (uint)e->min, pos, n, outp);
+        } else if (e->enc == ENC_DICT) {
+            SelBits(inp + (e->par + 1) / 2, e->width, 0, pos, n, outp);
+            DictMap((int*)inp, outp, n);
+        } else {
+            int count = (int)e->count;
+            for (int i = 0, cur = -1; i < n; i++) {
+                int p = pos[i], v = p / STEP;
+                if (v != cur) {
+                    cur = v;
+                    Unpack(c, b, v * STEP, Math.Min(count - v * STEP, STEP), tmp);
+                }
+                outp[i] = tmp[p % STEP];
+            }
         }
     }
 
@@ -577,13 +645,13 @@ static unsafe partial class Olap {
                     Unpack(ship, b, st, n, s->a);
                     int k = SelBetween(s->a, n, lo, hi - 1, (uint)st, s->pos);
                     if (k == 0) continue;
-                    UnpackSel(disc, b, s->pos, k, s->b);
+                    UnpackSel(disc, b, s->pos, k, s->b, s->tmp);
                     int k2 = KeepBetween(s->b, s->pos, s->b, k, 5, 7, s->sel, s->c);
                     if (k2 == 0) continue;
-                    UnpackSel(qty, b, s->sel, k2, s->d);
+                    UnpackSel(qty, b, s->sel, k2, s->d, s->tmp);
                     int k3 = KeepBetween(s->d, s->sel, s->c, k2, int.MinValue, 2399, s->sel2, s->e);
                     if (k3 == 0) continue;
-                    UnpackSel(ext, b, s->sel2, k3, s->f);
+                    UnpackSel(ext, b, s->sel2, k3, s->f, s->tmp);
                     for (int i = 0; i < k3; i++) total += (long)s->f[i] * s->e[i];
                 }
             }
@@ -648,7 +716,7 @@ static unsafe partial class Olap {
                 int k = SearchBlock(pName.aux + pName.dir[b].auxOff, nbytes, s->len, "green"u8, s->rows);
                 for (int i = 0; i < k; i += VEC) {
                     int n = Math.Min(k - i, VEC);
-                    UnpackSel(pPartkey, b, s->rows + i, n, s->a);
+                    UnpackSel(pPartkey, b, s->rows + i, n, s->a, s->tmp);
                     for (int j = 0; j < n; j++) l1[tid].Push(s->a[j]);
                 }
             }
@@ -663,8 +731,8 @@ static unsafe partial class Olap {
                     Unpack(psPartkey, b, st, n, s->a);
                     int k = Semi(part, fpart, s->a, n, st, s->pos, s->b);
                     if (k == 0) continue;
-                    UnpackSel(psSuppkey, b, s->pos, k, s->c);
-                    UnpackSel(psCost, b, s->pos, k, s->d);
+                    UnpackSel(psSuppkey, b, s->pos, k, s->c, s->tmp);
+                    UnpackSel(psCost, b, s->pos, k, s->d, s->tmp);
                     for (int i = 0; i < k; i++) {
                         l1[tid].Push((long)s->b[i] << 32 | (long)s->c[i]);
                         l2[tid].Push(s->d[i]);
@@ -681,11 +749,11 @@ static unsafe partial class Olap {
                     Unpack(lPartkey, b, st, n, s->a);
                     int k = Semi(part, fpart, s->a, n, st, s->pos, s->b);
                     if (k == 0) continue;
-                    UnpackSel(lSuppkey, b, s->pos, k, s->c);
-                    UnpackSel(lOrderkey, b, s->pos, k, s->d);
-                    UnpackSel(lQty, b, s->pos, k, s->e);
-                    UnpackSel(lExt, b, s->pos, k, s->f);
-                    UnpackSel(lDisc, b, s->pos, k, s->g);
+                    UnpackSel(lSuppkey, b, s->pos, k, s->c, s->tmp);
+                    UnpackSel(lOrderkey, b, s->pos, k, s->d, s->tmp);
+                    UnpackSel(lQty, b, s->pos, k, s->e, s->tmp);
+                    UnpackSel(lExt, b, s->pos, k, s->f, s->tmp);
+                    UnpackSel(lDisc, b, s->pos, k, s->g, s->tmp);
 #if SPECIAL
                     for (int i = 0; i < k; i++) {  // les cases des deux tables sont préchargées pour tout le vecteur
                         Prefetch(ps.cells + (Hash64((ulong)((long)s->b[i] << 32 | (long)s->c[i])) & ps.mask));
@@ -881,9 +949,9 @@ static unsafe partial class Olap {
                     Unpack(oOrderkey, b, st, n, s->a);
                     int k = Semi(big, fbig, s->a, n, st, s->pos, s->b);
                     if (k == 0) continue;
-                    UnpackSel(oCustkey, b, s->pos, k, s->c);
-                    UnpackSel(oOrderdate, b, s->pos, k, s->d);
-                    UnpackSel(oTotalprice, b, s->pos, k, s->e);
+                    UnpackSel(oCustkey, b, s->pos, k, s->c, s->tmp);
+                    UnpackSel(oOrderdate, b, s->pos, k, s->d, s->tmp);
+                    UnpackSel(oTotalprice, b, s->pos, k, s->e, s->tmp);
                     for (int i = 0; i < k; i++) {
                         l1[tid].Push(s->b[i]); l2[tid].Push(s->c[i]); l3[tid].Push(s->d[i]); l4[tid].Push(s->e[i]);
                     }
@@ -918,7 +986,7 @@ static unsafe partial class Olap {
                     Unpack(lOrderkey, b, st, n, s->a);
                     int k = Semi(big, fbig, s->a, n, st, s->pos, s->b);
                     if (k == 0) continue;
-                    UnpackSel(lQty, b, s->pos, k, s->c);
+                    UnpackSel(lQty, b, s->pos, k, s->c, s->tmp);
                     for (int i = 0; i < k; i++) m.Upsert(s->b[i])->val += s->c[i];
                 }
             sums[tid] = m;
@@ -1211,9 +1279,9 @@ static unsafe partial class Olap {
                         Unpack(counter, b, st, n, s->b);
                         k = SelBetween(s->b, n, 62, 62, (uint)st, s->pos);
                         if (k == 0) continue;
-                        UnpackSel(date, b, s->pos, k, s->c);
-                        UnpackSel(dch, b, s->pos, k, s->d);
-                        UnpackSel(refresh, b, s->pos, k, s->e);
+                        UnpackSel(date, b, s->pos, k, s->c, s->tmp);
+                        UnpackSel(dch, b, s->pos, k, s->d, s->tmp);
+                        UnpackSel(refresh, b, s->pos, k, s->e, s->tmp);
                         int k2 = 0;
                         for (int i = 0; i < k; i++) {
                             int j = s->pos[i] - st;
@@ -1310,6 +1378,85 @@ static unsafe partial class Olap {
         }
     }
 
+    // ================================================================================================ VK
+    // Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours
+    // exhaustif de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour
+    // chaque requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur -
+    // 2 x produit. Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+    struct Near { public float d; public int id; }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static bool NearBefore(float d, int id, Near* x) => d < x->d || (d == x->d && id < x->id);
+    static void NearInsert(Near* b, float d, int id) {
+        int j = VK_K - 1;
+        for (; j > 0 && NearBefore(d, id, b + j - 1); j--) b[j] = b[j - 1];
+        b[j].d = d;
+        b[j].id = id;
+    }
+    static void NearClear(Near* b, int n) {
+        for (int i = 0; i < n; i++) { b[i].d = float.PositiveInfinity; b[i].id = int.MaxValue; }
+    }
+
+    static class VK {
+        static Col bas, query;
+        static float* bv, qv, qn;
+        static int nq;
+        static Near* best;
+        static readonly Counter ctr = new();
+
+        public static void Open() {
+            bas = Olap.Open("base", "vec");
+            query = Olap.Open("query", "vec");
+            if (bas.kind != 3 || query.kind != 3 || bas.auxCount != VK_DIM || query.auxCount != VK_DIM) Die("vecteurs");
+            bv = (float*)bas.data;
+            qv = (float*)query.data;
+            nq = (int)query.nrows;
+            qn = (float*)HugeAlloc((nuint)nq * sizeof(float));
+            best = (Near*)HugeAlloc((nuint)NT * (nuint)nq * VK_K * (nuint)sizeof(Near));
+        }
+        static void Task(int tid) {
+            Near* mine = best + (long)tid * nq * VK_K;
+            NearClear(mine, nq * VK_K);
+            float* norm = arena[tid].Array<float>(VEC);
+            for (long m; (m = ctr.Take()) >= 0;) {
+                long row = m * VEC;
+                int n = (int)Math.Min((long)bas.nrows - row, VEC);
+                float* v = bv + row * VK_DIM;
+                for (int i = 0; i < n; i++) norm[i] = Dot(v + i * VK_DIM, v + i * VK_DIM);
+                for (int t = 0; t < n; t += VK_TILE) {  // tranche de vecteurs qui tient dans le cache de premier niveau
+                    int te = Math.Min(t + VK_TILE, n);
+                    for (int q = 0; q < nq; q++) {
+                        float* x = qv + q * VK_DIM;
+                        float xn = qn[q];
+                        Near* b = mine + q * VK_K;
+                        for (int i = t; i < te; i++) {
+                            float d = xn + norm[i] - 2.0f * Dot(x, v + i * VK_DIM);
+                            if (NearBefore(d, (int)(row + i), b + VK_K - 1)) NearInsert(b, d, (int)(row + i));
+                        }
+                    }
+                }
+            }
+        }
+        public static void Run() {
+            for (int q = 0; q < nq; q++) qn[q] = Dot(qv + q * VK_DIM, qv + q * VK_DIM);
+            ctr.Set((bas.nrows + VEC - 1) / VEC);
+            pool.Run(Task);
+            Near* top = stackalloc Near[VK_K];
+            for (int q = 0; q < nq; q++) {  // fusion des dix meilleurs de chaque fil
+                NearClear(top, VK_K);
+                for (int t = 0; t < NT; t++) {
+                    Near* b = best + ((long)t * nq + q) * VK_K;
+                    for (int j = 0; j < VK_K; j++)
+                        if (NearBefore(b[j].d, b[j].id, top + VK_K - 1)) NearInsert(top, b[j].d, b[j].id);
+                }
+                for (int j = 0; j < VK_K && top[j].id != int.MaxValue; j++) {
+                    Emit((long)q); Emit("|"u8); Emit((long)(j + 1)); Emit("|"u8); Emit((long)top[j].id); Emit("|"u8);
+                    Emit((long)top[j].d); Emit("\n"u8);
+                }
+            }
+        }
+    }
+
     // ================================================================================================ principal
     static int Main(string[] args) {
         if (args.Length < 4) Die("usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]");
@@ -1339,6 +1486,7 @@ static unsafe partial class Olap {
             case "c4": C4.Open(); run = C4.Run; break;
             case "c12": case "c16": case "c33": case "c36": CS.Open(int.Parse(q.AsSpan(1), CultureInfo.InvariantCulture)); run = CS.Run; break;
             case "c20": C20.Open(); run = C20.Run; break;
+            case "vk": VK.Open(); run = VK.Run; break;
             default: Die("requête inconnue"); return 2;
         }
         pool.Start(NT);

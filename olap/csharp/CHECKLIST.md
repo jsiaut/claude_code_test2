@@ -13,11 +13,14 @@
 |---|---|---|
 | Calcul d'expressions | décodage par routines spécialisées par largeur | routines engendrées par un programme (`GenUnpack.cs` écrit `UnpackGen.cs`) ; table de pointeurs de fonctions. Une première forme, générique sur un type valeur qui porte la largeur, était spécialisée mais non déroulée par le compilateur à la volée (mesuré : T1 portable de 835 à 481 ms à un fil) |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par `Avx512F.AlignRight32` |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires et `MathF.FusedMultiplyAdd` : le compilateur à la volée ne vectorise pas (VK portable à 8 × C) ; au niveau spécialisé, `Vector512<float>` et `Avx512F.FusedMultiplyAdd`, avec une réduction par moitiés écrite (`Vector512.Sum` coûte la moitié du temps de VK) |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; le compilateur à la volée ne vectorise pas : ces boucles restent scalaires au niveau portable |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence (`ReadOnlySpan<byte>` sur les octets chargés) |
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | comme la référence : mémoire native alignée sur 2 Mio, puis `madvise` |
+| Localité | vecteurs lus sans copie, par tranches qui tiennent dans le cache de premier niveau | comme la référence |
 | Agrégation | tableau indexé par les codes de deux petites clés | comme la référence |
 | Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence |
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence (structures, pointeurs) |
@@ -25,6 +28,7 @@
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
 | Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence |
 | Ordre | tri par comparaison d'une partition qui tient dans le cache | comme la référence : `QuickSort<T, C>` sur des pointeurs, la comparaison est un membre statique abstrait d'interface, porté par un type valeur ; le compilateur à la volée spécialise la méthode et l'intègre en ligne |
+| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | comme la référence |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | `Thread`, `Monitor` (`Wait`, `PulseAll`), `Interlocked` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 

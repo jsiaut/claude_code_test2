@@ -8,6 +8,8 @@
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
 //   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans Olap.cs, sous SPECIAL) ;
+//   7. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   8. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies ;
 //   6. expressions de T1 et hachage des clés, huit lignes à la fois : le compilateur ne vectorise pas de lui-même.
 #if SPECIAL
 using System;
@@ -103,16 +105,15 @@ static unsafe partial class Olap {
         }
         return true;
     }
-    /// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 16.
-    static void Unpack(in Col c, long b, int start, int n, int* outp) {
-        Entry* e = c.dir + b;
-        int w = (int)e->width;
-        Vector512<int> bas = Vector512.Create((int)e->min);
+    /// Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute min ; écrit des groupes entiers de 16.
+    static void UnpackBits(ulong* inp, uint width, int n, uint min, int* outp) {
+        int w = (int)width;
+        Vector512<int> bas = Vector512.Create((int)min);
         if (w == 0) {
             for (int i = 0; i < n; i += 16) bas.Store(outp + i);
             return;
         }
-        byte* p = (byte*)(c.Words(b) + (ulong)(start / 64) * (ulong)w);
+        byte* p = (byte*)inp;
         Vector512<byte> idx = Vector512.LoadAligned(tabIdx + 64 * w);
         if (w <= 25) {
             Vector512<uint> sh = Vector512.Load(tabSh32 + 16 * w), mask = Vector512.Create((1u << w) - 1);
@@ -122,12 +123,50 @@ static unsafe partial class Olap {
             }
         } else {
             Vector512<ulong> sh = Vector512.Load(tabSh64 + 8 * w), mask = Vector512.Create((1UL << w) - 1);
-            Vector256<int> bas8 = Vector256.Create((int)e->min);
+            Vector256<int> bas8 = Vector256.Create((int)min);
             for (int i = 0; i < n; i += 8, p += w) {
                 Vector512<ulong> x = Avx512Vbmi.PermuteVar64x8(Vector512.Load(p), idx).AsUInt64();
                 (Avx512F.ConvertToVector256Int32(Avx512F.ShiftRightLogicalVariable(x, sh) & mask) + bas8).Store(outp + i);
             }
         }
+    }
+
+    // ------------------------------------------------------------------------------------------------ 8. somme préfixe
+    /// Deltas : outp porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du jalon.
+    /// Seize valeurs à la fois : quatre additions du registre décalé de 1, 2, 4 puis 8 voies, plus la dernière valeur du
+    /// registre d'avant. Écrit des groupes entiers de 16.
+    static void PrefixSum(int* outp, int n, int first) {
+        outp[0] = first;
+        Vector512<int> zero = Vector512<int>.Zero, last = Vector512.Create(15), carry = zero;
+        for (int i = 0; i < n; i += 16) {
+            Vector512<int> x = Vector512.Load(outp + i);
+            x += Avx512F.AlignRight32(x, zero, 15);
+            x += Avx512F.AlignRight32(x, zero, 14);
+            x += Avx512F.AlignRight32(x, zero, 12);
+            x += Avx512F.AlignRight32(x, zero, 8);
+            x += carry;
+            x.Store(outp + i);
+            carry = Avx512F.PermuteVar16x32(x, last);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------ 7. produit scalaire
+    /// Produit scalaire de deux vecteurs de VK : seize voies dans un registre, multiplication et addition fusionnées.
+    /// La réduction par moitiés est écrite : Vector512.Sum coûte ici la moitié du temps de VK.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static float Dot(float* a, float* b) {
+        Vector512<float> s = Vector512.Load(a) * Vector512.Load(b);
+        s = Avx512F.FusedMultiplyAdd(Vector512.Load(a + 16), Vector512.Load(b + 16), s);
+        s = Avx512F.FusedMultiplyAdd(Vector512.Load(a + 32), Vector512.Load(b + 32), s);
+        s = Avx512F.FusedMultiplyAdd(Vector512.Load(a + 48), Vector512.Load(b + 48), s);
+        s = Avx512F.FusedMultiplyAdd(Vector512.Load(a + 64), Vector512.Load(b + 64), s);
+        s = Avx512F.FusedMultiplyAdd(Vector512.Load(a + 80), Vector512.Load(b + 80), s);
+        s = Avx512F.FusedMultiplyAdd(Vector512.Load(a + 96), Vector512.Load(b + 96), s);
+        s = Avx512F.FusedMultiplyAdd(Vector512.Load(a + 112), Vector512.Load(b + 112), s);
+        Vector256<float> s8 = s.GetLower() + s.GetUpper();
+        Vector128<float> s4 = s8.GetLower() + s8.GetUpper();
+        s4 += Sse.MoveHighToLow(s4, s4);
+        return s4.ToScalar() + s4.GetElement(1);
     }
 
     // ------------------------------------------------------------------------------------------------ 1. sélection
