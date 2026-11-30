@@ -231,11 +231,12 @@ VK calcule en simple précision, sur des vecteurs de 128 composantes.
   s'additionnent, puis `j` et `j + 4`, `j` et `j + 2`, `0` et `1`. Au niveau portable, la source l'écrit ainsi, sans
   type vectoriel : c'est la forme qu'un compilateur vectorise sans avoir le droit de réordonner des additions
   flottantes, et les options de construction ne changent pas. Un portage prend huit ou quatre accumulateurs quand son
-  compilateur les compile mieux que seize, et le consigne. La multiplication et l'addition peuvent être fusionnées :
-  par le compilateur quand le langage le lui permet (C), ou par l'opération fusionnée de la bibliothèque standard
-  quand elle ne dépend d'aucune famille de processeurs. Les composantes de SIFT1M sont des entiers de 0 à 218 : toute
-  somme partielle est un entier exact, quels que soient le nombre de voies, l'ordre des additions et la fusion ou non
-  de la multiplication et de l'addition.
+  compilateur les compile mieux que seize, ou lui laisse ce choix quand le langage a pour cela une annotation qui ne
+  dépend d'aucune famille de processeurs (`@simd` en Julia) ; il le consigne. La multiplication et l'addition peuvent
+  être fusionnées : par le compilateur quand le langage le lui permet (C), ou par l'opération fusionnée de la
+  bibliothèque standard quand elle ne dépend d'aucune famille de processeurs. Les composantes de SIFT1M sont des
+  entiers de 0 à 218 : toute somme partielle est un entier exact, quels que soient le nombre de voies, l'ordre des
+  additions et la fusion ou non de la multiplication et de l'addition.
 * **Dix meilleurs** : un tableau de dix couples (distance, identifiant), trié par distance croissante puis identifiant
   croissant, qui part de dix couples (infini, plus grand entier). Un candidat qui précède le dernier est inséré à sa
   place par décalage.

@@ -8,7 +8,9 @@
 #   2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
 #   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 #   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
-#   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.jl, sous SPECIAL).
+#   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.jl, sous SPECIAL) ;
+#   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+#   7. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 #
 # Julia a le type vectoriel, pas les opérations : un n-uplet de VecElement est un registre, que unsafe_load et
 # unsafe_store! lisent et écrivent sans alignement, mais la bibliothèque de base n'offre rien pour calculer dessus.
@@ -147,12 +149,10 @@ end
     return ex
 end
 
-# Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 16.
-@inline function unpack(c::Col, b, start::Int, n::Int, out::Ptr{Int32})
-    e = entry(c, b)
-    w = Int(e.width)
+# Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute base ; écrit des groupes entiers de 16.
+@inline function unpack_bits(inp::Ptr{UInt64}, w::Int, n::Int, base::UInt32, out::Ptr{Int32})
     if w == 0
-        v = vfill(Val(16), e.min % Int32)
+        v = vfill(Val(16), base % Int32)
         i = 0
         while i < n
             vstore(out + 4i, v)
@@ -160,7 +160,7 @@ end
         end
         return nothing
     end
-    unpack_s_dispatch(w, Ptr{UInt8}(block_words(c, b)) + 8 * ((start >> 6) * w), out, n, e.min % Int32)
+    unpack_s_dispatch(w, Ptr{UInt8}(inp), out, n, base % Int32)
     return nothing
 end
 
@@ -168,13 +168,10 @@ end
 @inline live8(left::Int) = left >= 8 ? 0xff : (0x01 << left) - 0x01
 @inline live16(left::Int) = left >= 16 ? 0xffff : (0x0001 << left) - 0x0001
 
-# Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
-# Huit positions à la fois : les deux mots où tient chaque valeur sont lus par rassemblement.
-@inline function unpack_sel(c::Col, b, pos::Ptr{Int32}, n::Int, out::Ptr{Int32})
-    e = entry(c, b)
-    inp = block_words(c, b)
-    w = Int(e.width)
-    base = vfill(Val(8), e.min % Int32)
+# Les mêmes valeurs aux positions pos (rangs à partir du mot inp), dans l'ordre : out[i] est celle de pos[i]. Huit
+# positions à la fois : les deux mots où tient chaque valeur sont lus par rassemblement.
+@inline function sel_bits(inp::Ptr{UInt64}, w::Int, base0::UInt32, pos::Ptr{Int32}, n::Int, out::Ptr{Int32})
+    base = vfill(Val(8), base0 % Int32)
     vw, mask = vfill(Val(8), Int64(w)), vfill(Val(8), (Int64(1) << w) - 1)
     c1, c6, c63 = vfill(Val(8), Int64(1)), vfill(Val(8), Int64(6)), vfill(Val(8), Int64(63))
     i = 0
@@ -187,6 +184,56 @@ end
         i += 8
     end
     return nothing
+end
+
+# ------------------------------------------------------------------------------------------------ 7. somme préfixe
+# Voies décalées de K rangs vers le haut, les K premières à zéro.
+@generated function lanes_up(x::Vec{16,Int32}, ::Val{K}) where {K}
+    idx = join(("i32 " * string(j >= K ? j - K : 16) for j in 0:15), ", ")
+    ir = "%r = shufflevector <16 x i32> %0, <16 x i32> zeroinitializer, <16 x i32> <$idx>\nret <16 x i32> %r"
+    return :(Base.llvmcall($ir, Vec{16,Int32}, Tuple{Vec{16,Int32}}, x))
+end
+
+# Deltas : out porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du jalon.
+# Seize valeurs à la fois : quatre additions du registre décalé de 1, 2, 4 puis 8 voies, plus la dernière valeur du
+# registre d'avant. Écrit des groupes entiers de 16.
+@inline function prefix_sum(out::Ptr{Int32}, n::Int, first::Int32)
+    put!(out, 0, first)
+    carry = vfill(Val(16), Int32(0))
+    i = 0
+    while i < n
+        x = vload(Vec{16,Int32}, out + 4i)
+        x = vadd(x, lanes_up(x, Val(1)))
+        x = vadd(x, lanes_up(x, Val(2)))
+        x = vadd(x, lanes_up(x, Val(4)))
+        x = vadd(x, lanes_up(x, Val(8)))
+        x = vadd(x, carry)
+        vstore(out + 4i, x)
+        carry = vfill(Val(16), x[16].value)
+        i += 16
+    end
+    return nothing
+end
+
+# ------------------------------------------------------------------------------------------------ 6. produit scalaire
+@inline fmadd(a::Vec{16,Float32}, b::Vec{16,Float32}, c::Vec{16,Float32}) = Base.llvmcall(("""
+    declare <16 x float> @llvm.fma.v16f32(<16 x float>, <16 x float>, <16 x float>)
+    define <16 x float> @entry(<16 x float> %0, <16 x float> %1, <16 x float> %2) alwaysinline {
+        %r = call <16 x float> @llvm.fma.v16f32(<16 x float> %0, <16 x float> %1, <16 x float> %2)
+        ret <16 x float> %r
+    }""", "entry"), Vec{16,Float32}, Tuple{Vec{16,Float32},Vec{16,Float32},Vec{16,Float32}}, a, b, c)
+@inline fsum(x::Vec{16,Float32}) = Base.llvmcall(("""
+    declare float @llvm.vector.reduce.fadd.v16f32(float, <16 x float>)
+    define float @entry(<16 x float> %0) alwaysinline {
+        %r = call reassoc float @llvm.vector.reduce.fadd.v16f32(float -0.0, <16 x float> %0)
+        ret float %r
+    }""", "entry"), Float32, Tuple{Vec{16,Float32}}, x)  # les seize voies, additionnées par moitiés
+
+# Produit scalaire de deux vecteurs de VK : seize voies dans un registre, multiplication et addition fusionnées.
+@inline function dot(a::Ptr{Float32}, b::Ptr{Float32})
+    s = vfill(Val(16), 0.0f0)
+    @nexprs 8 k -> s = fmadd(vload(Vec{16,Float32}, a + 64 * (k - 1)), vload(Vec{16,Float32}, b + 64 * (k - 1)), s)
+    return fsum(s)
 end
 
 # ------------------------------------------------------------------------------------------------ 1. sélection

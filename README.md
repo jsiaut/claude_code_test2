@@ -258,7 +258,7 @@ tampons hors du tas, pas au langage. Le langage se voit dans la mémoire de dép
 | go | 2128 | 240 | 2247 | 15195 | unsafe : 85 ; mémoire hors tas, système : 2 | 86 |
 | haskell | 2005 | 78 | 3010 | 17392 | accès par adresse : 500 ; fonctions C importées : 5 ; primitives non boxées : 173 | 45 |
 | java | 1822 | 192 | 2743 | 15729 | accès par adresse (Unsafe, segment FFM) : 224 ; fonctions natives : 4 | 86 |
-| julia | 2193 | 295 | 0 | 14996 | pointeurs bruts : 232 ; fonctions natives : 11 ; bornes non vérifiées : 75 ; IR de LLVM en ligne : 13 | 198 |
+| julia | 2408 | 329 | 0 | 16741 | pointeurs bruts : 266 ; fonctions natives : 11 ; bornes non vérifiées : 75 ; IR de LLVM en ligne : 16 | 225 |
 | mojo | 2141 | 0 | 0 | 14038 | pointeurs non vérifiés : 294 ; adresses entières : 1 ; fonctions du système : 9 ; module privé de l'exécutif : 1 ; intrinsèque de LLVM par son nom, assembleur en ligne : 3 | 63 |
 | nim | 1687 | 196 | 0 | 14167 | cast : 70 ; addr : 105 ; fonctions importées : 37 ; gcsafe forcé : 19 | 79 |
 | odin | 2303 | 243 | 0 | 14561 | conversions de pointeurs : 49 ; fonctions du système déclarées : 7 | 56 |

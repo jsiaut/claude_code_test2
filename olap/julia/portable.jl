@@ -63,27 +63,21 @@ end
     return ex
 end
 
-# Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64.
-@inline function unpack(c::Col, b, start::Int, n::Int, out::Ptr{Int32})
-    e = entry(c, b)
-    w = Int(e.width)
+# Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute base ; écrit des groupes entiers de 64.
+@inline function unpack_bits(inp::Ptr{UInt64}, w::Int, n::Int, base::UInt32, out::Ptr{Int32})
     if w == 0
-        v = e.min % Int32
+        v = base % Int32
         for i in 0:n-1
             put!(out, i, v)
         end
         return nothing
     end
-    unpack_dispatch(w, block_words(c, b) + 8 * ((start >> 6) * w), out, n, e.min % UInt32)
+    unpack_dispatch(w, inp, out, n, base)
     return nothing
 end
 
-# Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
-@inline function unpack_sel(c::Col, b, pos::Ptr{Int32}, n::Int, out::Ptr{Int32})
-    e = entry(c, b)
-    inp = block_words(c, b)
-    w = Int(e.width)
-    base = e.min % UInt32
+# Les mêmes valeurs aux positions pos (rangs à partir du mot inp), dans l'ordre : out[i] est celle de pos[i].
+@inline function sel_bits(inp::Ptr{UInt64}, w::Int, base::UInt32, pos::Ptr{Int32}, n::Int, out::Ptr{Int32})
     if w == 0
         for i in 0:n-1
             put!(out, i, base % Int32)
@@ -99,6 +93,30 @@ end
         put!(out, i, (((v & mask) % UInt32) + base) % Int32)
     end
     return nothing
+end
+
+# Deltas : out porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du jalon.
+@inline function prefix_sum(out::Ptr{Int32}, n::Int, first::Int32)
+    v = first
+    put!(out, 0, first)
+    for i in 1:n-1
+        v += at(out, i)
+        put!(out, i, v)
+    end
+    return nothing
+end
+
+# ------------------------------------------------------------------------------------------------ produit scalaire
+# Produit scalaire de deux vecteurs de VK, en simple précision. @simd donne au compilateur le droit de réordonner les
+# additions : il choisit lui-même ses accumulateurs (seize accumulateurs écrits, qu'il n'a pas le droit de réordonner,
+# donnent 1,7 s à un fil contre 0,7) ; muladd lui permet de fusionner la multiplication et l'addition. Toute somme
+# partielle est un entier exact : l'ordre ne change pas le résultat.
+@inline function dot(a::Ptr{Float32}, b::Ptr{Float32})
+    s = 0.0f0
+    @simd for k in 0:VK_DIM-1
+        s = muladd(at(a, k), at(b, k), s)
+    end
+    return s
 end
 
 # ------------------------------------------------------------------------------------------------ sélection, T1

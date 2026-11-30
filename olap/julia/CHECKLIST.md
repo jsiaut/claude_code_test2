@@ -20,11 +20,14 @@
 |---|---|---|
 | Calcul d'expressions | décodage par routines spécialisées par largeur | une fonction `@generated`, paramétrée par la largeur (`Val{W}`), qui écrit les 64 affectations d'un groupe ; trois formes selon la largeur (voir plus bas) |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par `shufflevector`, en IR de LLVM |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | boucle `@simd` avec `muladd` : le compilateur choisit ses accumulateurs (seize accumulateurs écrits, qu'il ne peut pas réordonner : 1,72 s à un fil contre 0,70) ; au niveau spécialisé, `llvm.fma.v16f32` et réduction par `llvm.vector.reduce.fadd` |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; les boucles d'expressions portent `@simd ivdep` |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence |
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | comme la référence |
+| Localité | vecteurs lus sans copie, par tranches qui tiennent dans le cache de premier niveau | comme la référence |
 | Agrégation | tableau indexé par les codes de deux petites clés | comme la référence ; le tableau des groupes d'un fil est dans une zone à lui, pas sur la pile |
 | Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; le parcours des tuples est écrit en boucles à chaque emploi |
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
@@ -32,6 +35,7 @@
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
 | Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence ; le tuple est une structure immuable écrite d'un coup à l'adresse du tampon |
 | Ordre | tri par comparaison d'une partition qui tient dans le cache | comme la référence : `quick_sort!(a::Ptr{T}, n, less::F)`, que le compilateur spécialise par type d'élément et par comparaison ; pointeurs, sans vérification |
+| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | comme la référence |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | les fils de l'exécutif (`julia -t`), créés au démarrage ; chaque phase est une boucle `Threads.@threads :static`, une tâche par fil ; `Threads.Atomic{Int}` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 
