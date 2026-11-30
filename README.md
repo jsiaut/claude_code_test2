@@ -254,7 +254,7 @@ tampons hors du tas, pas au langage. Le langage se voit dans la mémoire de dép
 | cpp | 1615 | 189 | 0 | 15496 | reinterpret_cast : 29 | 85 |
 | csharp | 1710 | 227 | 2213 | 16068 | unsafe : 14 ; stackalloc, fixed : 11 ; mémoire native, système : 2 | 161 |
 | d | 1951 | 242 | 0 | 14191 | cast : 158 ; __gshared : 19 ; fonctions du système déclarées : 2 ; IR de LLVM en ligne : 11 | 88 |
-| fortran | 2431 | 0 | 0 | 13895 | c_f_pointer, transfer : 45 ; fonctions du système : 2 | 0 |
+| fortran | 2630 | 0 | 0 | 15410 | c_f_pointer, transfer : 51 ; fonctions du système : 2 | 0 |
 | go | 2128 | 240 | 2247 | 15195 | unsafe : 85 ; mémoire hors tas, système : 2 | 86 |
 | haskell | 1803 | 44 | 3010 | 15382 | accès par adresse : 467 ; fonctions C importées : 5 ; primitives non boxées : 60 | 45 |
 | java | 1822 | 192 | 2743 | 15729 | accès par adresse (Unsafe, segment FFM) : 224 ; fonctions natives : 4 | 86 |

@@ -2,7 +2,7 @@
 ! Niveau portable seulement : le langage n'a ni types vectoriels, ni intrinsèques, ni préchargement (CHECKLIST.md).
 !
 ! Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-!   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+!   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench) vk (SIFT1M)
 !   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 !              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 !
@@ -11,7 +11,7 @@
 ! arènes) est vue par des pointeurs Fortran posés sur des adresses (c_f_pointer).
 module olap_m
   use, intrinsic :: iso_c_binding
-  use, intrinsic :: iso_fortran_env, only: int32, int64, error_unit, output_unit
+  use, intrinsic :: iso_fortran_env, only: int32, int64, real32, error_unit, output_unit
   use omp_lib, only: omp_get_thread_num
   implicit none
   private
@@ -20,6 +20,9 @@ module olap_m
   integer(int32), parameter :: PBITS = 10        ! bits de partition
   integer(int32), parameter :: VEC = 2048        ! lignes d'un vecteur
   integer(int32), parameter :: BLOCK = 65536     ! lignes d'un bloc : un morceau
+  integer(int32), parameter :: STEP = 2048       ! lignes entre deux jalons du format ; VEC en est un multiple
+  integer(int32), parameter :: ENC_FOR = 0, ENC_DICT = 1, ENC_RLE = 2  ! autour du minimum, dictionnaire, plages ; 3 : deltas
+  integer(int32), parameter :: VK_DIM = 128, VK_K = 10, VK_TILE = 64   ! VK : composantes, voisins gardés, tranche
   integer(int32), parameter :: NPART = 2**PBITS  ! partitions des grandes tables
   integer(int32), parameter :: MAXT = 64         ! fils au plus
   integer(int64), parameter :: CHUNK = 16384     ! octets utiles d'un morceau de tampon de partition
@@ -60,9 +63,9 @@ module olap_m
     integer :: nblk = 0, cur = 0
   end type
 
-  type, bind(C) :: entry_t  ! une entrée du répertoire des blocs : 40 octets
+  type, bind(C) :: entry_t  ! une entrée du répertoire des blocs : 48 octets
     integer(c_int64_t) :: lo, hi, data_off, aux_off
-    integer(c_int32_t) :: width, count
+    integer(c_int32_t) :: width, count, enc, par
   end type
   type col_t
     character(len=1), pointer, contiguous :: base(:) => null()  ! le fichier entier
@@ -70,6 +73,7 @@ module olap_m
     integer(int32) :: genre = 0, vtype = 0
     type(entry_t), pointer, contiguous :: dir(:) => null()      ! répertoire
     integer(int64), pointer, contiguous :: words(:) => null()   ! zone des valeurs
+    integer(int32), pointer, contiguous :: halves(:) => null()  ! la même, par demi-mots : dictionnaires, jalons, plages
     character(len=1), pointer, contiguous :: aux(:) => null()   ! zone annexe
   end type
 
@@ -109,11 +113,11 @@ module olap_m
 
   type, bind(C) :: scratch_t  ! vecteurs de travail d'un fil
     integer(c_int32_t) :: a(0:VEC - 1), b(0:VEC - 1), c(0:VEC - 1), d(0:VEC - 1), e(0:VEC - 1), f(0:VEC - 1), g(0:VEC - 1)
-    integer(c_int32_t) :: sel(0:VEC - 1), sel2(0:VEC - 1), sel3(0:VEC - 1), pos(0:VEC - 1)
+    integer(c_int32_t) :: sel(0:VEC - 1), sel2(0:VEC - 1), sel3(0:VEC - 1), pos(0:VEC - 1), tmp(0:STEP - 1)
     integer(c_int64_t) :: x(0:VEC - 1), y(0:VEC - 1), h(0:VEC - 1)
     integer(c_int32_t) :: lens(0:BLOCK - 1), rows(0:BLOCK - 1)
   end type
-  integer(int64), parameter :: SCRATCH_BYTES = 11_int64 * VEC * 4 + 3_int64 * VEC * 8 + 2_int64 * BLOCK * 4
+  integer(int64), parameter :: SCRATCH_BYTES = 11_int64 * VEC * 4 + 4_int64 * STEP + 3_int64 * VEC * 8 + 2_int64 * BLOCK * 4
   type scratch_p
     type(scratch_t), pointer :: p => null()
   end type
@@ -208,6 +212,16 @@ module olap_m
 
   type(col_t) :: c20_url
   integer(int64) :: c20_count(0:7, 0:MAXT - 1)
+
+  type, bind(C) :: near_t  ! un voisin : distance, identifiant
+    real(c_float) :: d
+    integer(c_int32_t) :: id
+  end type
+  type(col_t) :: vk_base, vk_query
+  real(real32), pointer, contiguous :: vk_bv(:, :) => null(), vk_qv(:, :) => null()  ! un vecteur par colonne, lus en place
+  real(real32), pointer, contiguous :: vk_qn(:) => null()
+  type(near_t), pointer, contiguous :: vk_best(:, :, :) => null()  ! (rang, requête, fil)
+  integer(int32) :: vk_nq = 0
 
 contains
 
@@ -333,6 +347,7 @@ contains
     character(len=1), pointer :: bytes(:)
     type(entry_t), pointer :: entries(:)
     integer(int64), pointer :: w(:)
+    integer(int32), pointer :: w32(:)
     integer(int64) :: sz, addr, off_dir, off_data, off_aux
     integer :: u, ios
     open (newunit=u, file=trim(data_dir)//'/'//table//'/'//name//'.msc', access='stream', form='unformatted', &
@@ -346,7 +361,7 @@ contains
     if (ios /= 0) call die('lecture')
     close (u)
     c%base(sz:sz + 63) = achar(0)
-    if (any(c%base(0:3) /= ['M', 'S', 'C', '1'])) call die('format')
+    if (any(c%base(0:3) /= ['M', 'S', 'C', '2'])) call die('format')
     c%genre = load32(c%base, 4_int64)
     c%vtype = load32(c%base, 8_int64)
     if (load32(c%base, 12_int64) /= BLOCK) call die('taille de bloc')
@@ -360,6 +375,8 @@ contains
     c%dir(0:) => entries
     call c_f_pointer(ptr(addr + off_data), w, [(off_aux - off_data) / 8])
     c%words(0:) => w
+    call c_f_pointer(ptr(addr + off_data), w32, [(off_aux - off_data) / 4])
+    c%halves(0:) => w32
     call c_f_pointer(ptr(addr + off_aux), bytes, [sz + 64 - off_aux])
     c%aux(0:) => bytes
   end function
@@ -476,22 +493,16 @@ contains
 #include "unpack.inc"
 #undef W
 
-  ! Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64.
-  subroutine unpack(c, b, start, n, out)
-    type(col_t), intent(in) :: c
-    integer(int64), intent(in) :: b
-    integer(int32), intent(in) :: start, n
+  ! Décode n valeurs de w bits, compactées à partir du mot inp(0), et leur ajoute base ; écrit des groupes entiers de 64.
+  subroutine unpack_bits(inp, w, n, base, out)
+    integer(int64), intent(in) :: inp(0:*)
+    integer(int32), intent(in) :: w, n, base
     integer(int32), intent(out) :: out(0:*)
-    integer(int32) :: w, base
-    integer(int64) :: off
-    w = c%dir(b)%width
-    base = int(c%dir(b)%lo, int32)
     if (w == 0) then
       out(0:n - 1) = base
       return
     end if
-    off = c%dir(b)%data_off / 8 + int(start / 64, int64) * w
-#define CASE(N) case (N); call unpack_/**/N(c%words(off:), out, n, base)
+#define CASE(N) case (N); call unpack_/**/N(inp, out, n, base)
     select case (w)
     CASE(1)
     CASE(2)
@@ -528,28 +539,17 @@ contains
     end select
   end subroutine
 
-  ! Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out(i) est celle de pos(i).
-  subroutine unpack_sel(c, b, pos, n, out)
-    type(col_t), intent(in) :: c
-    integer(int64), intent(in) :: b
-    integer(int32), intent(in) :: pos(0:*), n
-    integer(int32), intent(out) :: out(0:*)
-    integer(int32) :: w, base
-    w = c%dir(b)%width
-    base = int(c%dir(b)%lo, int32)
-    if (w == 0) then
-      out(0:n - 1) = base
-    else
-      call unpack_at(c%words(c%dir(b)%data_off / 8:), w, base, pos, n, out)
-    end if
-  end subroutine
-
-  subroutine unpack_at(inp, w, base, pos, n, out)
+  ! Les mêmes valeurs aux positions pos (rangs à partir du mot inp(0)), dans l'ordre : out(i) est celle de pos(i).
+  subroutine sel_bits(inp, w, base, pos, n, out)
     integer(int64), intent(in) :: inp(0:*)
     integer(int32), intent(in) :: w, base, pos(0:*), n
     integer(int32), intent(out) :: out(0:*)
     integer(int64) :: mask, bit, idx, v
     integer(int32) :: i, sh
+    if (w == 0) then
+      out(0:n - 1) = base
+      return
+    end if
     mask = shiftl(1_int64, w) - 1
     do i = 0, n - 1
       bit = int(pos(i), int64) * w
@@ -558,6 +558,110 @@ contains
       v = ior(shiftr(inp(idx), sh), shiftl(shiftl(inp(idx + 1), 1), 63 - sh))
       out(i) = int(iand(v, mask), int32) + base
     end do
+  end subroutine
+
+  ! Dictionnaire : chaque code devient sa valeur.
+  subroutine dict_map(dict, out, n)
+    integer(int32), intent(in) :: dict(0:*), n
+    integer(int32), intent(inout) :: out(0:*)
+    integer(int32) :: i
+    do i = 0, n - 1
+      out(i) = dict(out(i))
+    end do
+  end subroutine
+
+  ! Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon.
+  subroutine fill_runs(marks, val, fin, start, n, out)
+    integer(int32), intent(in) :: marks(0:*), val(0:*), fin(0:*), start, n
+    integer(int32), intent(out) :: out(0:*)
+    integer(int32) :: r, row, e, last
+    last = start + n
+    r = marks(start / STEP)
+    row = start
+    do while (row < last)
+      e = min(fin(r), last)
+      out(row - start:e - start - 1) = val(r)
+      row = e
+      r = r + 1
+    end do
+  end subroutine
+
+  ! Deltas : out porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du jalon.
+  subroutine prefix_sum(out, n, first)
+    integer(int32), intent(inout) :: out(0:*)
+    integer(int32), intent(in) :: n, first
+    integer(int32) :: i, v
+    v = first
+    out(0) = first
+    do i = 1, n - 1
+      v = v + out(i)
+      out(i) = v
+    end do
+  end subroutine
+
+  ! Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de STEP si le bloc est en plages ou en
+  ! deltas). Hors plages, écrit des groupes entiers de 64.
+  subroutine unpack(c, b, start, n, out)
+    type(col_t), intent(in) :: c
+    integer(int64), intent(in) :: b
+    integer(int32), intent(in) :: start, n
+    integer(int32), intent(out) :: out(0:*)
+    integer(int32) :: w, par, o, m, dmin
+    integer(int64) :: off, h
+    w = c%dir(b)%width
+    par = c%dir(b)%par
+    off = c%dir(b)%data_off / 8  ! premier mot du bloc
+    h = 2 * off                  ! le même, en demi-mots
+    select case (c%dir(b)%enc)
+    case (ENC_FOR)
+      call unpack_bits(c%words(off + int(start / 64, int64) * w:), w, n, int(c%dir(b)%lo, int32), out)
+    case (ENC_DICT)  ! le dictionnaire, complété à un mot, puis les codes
+      call unpack_bits(c%words(off + (par + 1) / 2 + int(start / 64, int64) * w:), w, n, 0, out)
+      call dict_map(c%halves(h:), out, n)
+    case (ENC_RLE)   ! jalons, valeurs, fins
+      call fill_runs(c%halves(h:), c%halves(h + BLOCK / STEP:), c%halves(h + BLOCK / STEP + par:), start, n, out)
+    case default     ! deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts
+      dmin = c%halves(h + BLOCK / STEP)
+      off = off + (BLOCK / STEP + 2) / 2
+      do o = 0, n - 1, STEP  ! vecteur par vecteur : chacun repart de son jalon
+        m = min(n - o, STEP)
+        call unpack_bits(c%words(off + int((start + o) / 64, int64) * w:), w, m, dmin, out(o))
+        call prefix_sum(out(o), m, c%halves(h + (start + o) / STEP))
+      end do
+    end select
+  end subroutine
+
+  ! Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out(i) est celle de pos(i).
+  ! Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp.
+  subroutine unpack_sel(c, b, pos, n, out, tmp)
+    type(col_t), intent(in) :: c
+    integer(int64), intent(in) :: b
+    integer(int32), intent(in) :: pos(0:*), n
+    integer(int32), intent(out) :: out(0:*)
+    integer(int32), intent(inout) :: tmp(0:*)
+    integer(int32) :: w, par, i, p, v, cur
+    integer(int64) :: off
+    w = c%dir(b)%width
+    par = c%dir(b)%par
+    off = c%dir(b)%data_off / 8
+    select case (c%dir(b)%enc)
+    case (ENC_FOR)
+      call sel_bits(c%words(off:), w, int(c%dir(b)%lo, int32), pos, n, out)
+    case (ENC_DICT)
+      call sel_bits(c%words(off + (par + 1) / 2:), w, 0, pos, n, out)
+      call dict_map(c%halves(2 * off:), out, n)
+    case default
+      cur = -1
+      do i = 0, n - 1
+        p = pos(i)
+        v = p / STEP
+        if (v /= cur) then
+          cur = v
+          call unpack(c, b, v * STEP, min(c%dir(b)%count - v * STEP, STEP), tmp)
+        end if
+        out(i) = tmp(p - v * STEP)
+      end do
+    end select
   end subroutine
 
   ! ---------------------------------------------------------------------------------------------- hachage
@@ -1364,13 +1468,13 @@ contains
         call unpack(t6_ship, b, st, n, s%a)
         k = sel_between(s%a, n, t6_lo, t6_hi - 1, st, s%pos)
         if (k == 0) cycle
-        call unpack_sel(t6_disc, b, s%pos, k, s%b)
+        call unpack_sel(t6_disc, b, s%pos, k, s%b, s%tmp)
         k2 = keep_between(s%b, s%pos, s%b, k, 5, 7, s%sel, s%c)
         if (k2 == 0) cycle
-        call unpack_sel(t6_qty, b, s%sel, k2, s%d)
+        call unpack_sel(t6_qty, b, s%sel, k2, s%d, s%tmp)
         k3 = keep_between(s%d, s%sel, s%c, k2, INT32_MIN, 2399, s%sel2, s%e)
         if (k3 == 0) cycle
-        call unpack_sel(t6_ext, b, s%sel2, k3, s%f)
+        call unpack_sel(t6_ext, b, s%sel2, k3, s%f, s%tmp)
         do i = 0, k3 - 1
           total = total + int(s%f(i), int64) * s%e(i)
         end do
@@ -1421,7 +1525,7 @@ contains
       k = search_block(t9_p_name%aux(t9_p_name%dir(b)%aux_off:), nbytes, s%lens, 'green', 5, s%rows)
       do i = 0, k - 1, VEC
         n = min(k - i, VEC)
-        call unpack_sel(t9_p_partkey, b, s%rows(i), n, s%a)
+        call unpack_sel(t9_p_partkey, b, s%rows(i), n, s%a, s%tmp)
         do j = 0, n - 1
           call list_push(l1(tid), int(s%a(j), int64))
         end do
@@ -1465,8 +1569,8 @@ contains
         call unpack(t9_ps_partkey, b, st, n, s%a)
         k = t9_semi(s%a, n, st, s%pos, s%b)
         if (k == 0) cycle
-        call unpack_sel(t9_ps_suppkey, b, s%pos, k, s%c)
-        call unpack_sel(t9_ps_cost, b, s%pos, k, s%d)
+        call unpack_sel(t9_ps_suppkey, b, s%pos, k, s%c, s%tmp)
+        call unpack_sel(t9_ps_cost, b, s%pos, k, s%d, s%tmp)
         do i = 0, k - 1
           call list_push(l1(tid), ior(shiftl(int(s%b(i), int64), 32), int(s%c(i), int64)))
           call list_push(l2(tid), int(s%d(i), int64))
@@ -1494,11 +1598,11 @@ contains
         call unpack(t9_l_partkey, b, st, n, s%a)
         k = t9_semi(s%a, n, st, s%pos, s%b)
         if (k == 0) cycle
-        call unpack_sel(t9_l_suppkey, b, s%pos, k, s%c)
-        call unpack_sel(t9_l_orderkey, b, s%pos, k, s%d)
-        call unpack_sel(t9_l_qty, b, s%pos, k, s%e)
-        call unpack_sel(t9_l_ext, b, s%pos, k, s%f)
-        call unpack_sel(t9_l_disc, b, s%pos, k, s%g)
+        call unpack_sel(t9_l_suppkey, b, s%pos, k, s%c, s%tmp)
+        call unpack_sel(t9_l_orderkey, b, s%pos, k, s%d, s%tmp)
+        call unpack_sel(t9_l_qty, b, s%pos, k, s%e, s%tmp)
+        call unpack_sel(t9_l_ext, b, s%pos, k, s%f, s%tmp)
+        call unpack_sel(t9_l_disc, b, s%pos, k, s%g, s%tmp)
         do i = 0, k - 1
           cost = t9_ps%cells(map_find(t9_ps, ior(shiftl(int(s%b(i), int64), 32), int(s%c(i), int64))))%val
           nation = t9_supp%cells(map_find(t9_supp, int(s%c(i), int64)))%val
@@ -1849,9 +1953,9 @@ contains
         call unpack(t18_o_orderkey, b, st, n, s%a)
         k = semi(t18_fbig, t18_big, s%a, n, st, s%pos, s%b)
         if (k == 0) cycle
-        call unpack_sel(t18_o_custkey, b, s%pos, k, s%c)
-        call unpack_sel(t18_o_orderdate, b, s%pos, k, s%d)
-        call unpack_sel(t18_o_totalprice, b, s%pos, k, s%e)
+        call unpack_sel(t18_o_custkey, b, s%pos, k, s%c, s%tmp)
+        call unpack_sel(t18_o_orderdate, b, s%pos, k, s%d, s%tmp)
+        call unpack_sel(t18_o_totalprice, b, s%pos, k, s%e, s%tmp)
         do i = 0, k - 1
           call list_push(l1(tid), int(s%b(i), int64))
           call list_push(l2(tid), int(s%c(i), int64))
@@ -1912,7 +2016,7 @@ contains
         call unpack(t18_l_orderkey, b, st, n, s%a)
         k = semi(t18_fbig, t18_big, s%a, n, st, s%pos, s%b)
         if (k == 0) cycle
-        call unpack_sel(t18_l_qty, b, s%pos, k, s%c)
+        call unpack_sel(t18_l_qty, b, s%pos, k, s%c, s%tmp)
         do i = 0, k - 1
           c = map_upsert(t18_sums(tid), int(s%b(i), int64), fresh)
           t18_sums(tid)%cells(c)%val = t18_sums(tid)%cells(c)%val + s%c(i)
@@ -2391,9 +2495,9 @@ contains
           call unpack(cs_counter, b, st, n, s%b)
           k = sel_between(s%b, n, 62, 62, st, s%pos)
           if (k == 0) cycle
-          call unpack_sel(cs_date, b, s%pos, k, s%c)
-          call unpack_sel(cs_dch, b, s%pos, k, s%d)
-          call unpack_sel(cs_refresh, b, s%pos, k, s%e)
+          call unpack_sel(cs_date, b, s%pos, k, s%c, s%tmp)
+          call unpack_sel(cs_dch, b, s%pos, k, s%d, s%tmp)
+          call unpack_sel(cs_refresh, b, s%pos, k, s%e, s%tmp)
           k2 = 0
           do i = 0, k - 1
             j = s%pos(i) - st
@@ -2546,6 +2650,127 @@ contains
     call out_str(new_line('a'))
   end subroutine
 
+  ! ============================================================================================== VK
+  ! Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
+  ! de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
+  ! requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
+  ! Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+
+  ! Produit scalaire de deux vecteurs de VK, en simple précision. Seize voies : la composante k va à l'accumulateur
+  ! k mod 16 ; puis réduction par moitiés. Les opérations sur des sections de tableaux sont la forme que le compilateur
+  ! vectorise sans avoir le droit de réordonner des additions flottantes.
+  pure function dot(a, b) result(r)
+    real(real32), intent(in) :: a(0:VK_DIM - 1), b(0:VK_DIM - 1)
+    real(real32) :: r, s(0:15), t(0:7), u(0:3)
+    integer :: k
+    s = 0
+    do k = 0, VK_DIM - 1, 16
+      s = s + a(k:k + 15) * b(k:k + 15)
+    end do
+    t = s(0:7) + s(8:15)
+    u = t(0:3) + t(4:7)
+    r = (u(0) + u(2)) + (u(1) + u(3))
+  end function
+
+  pure logical function near_before(d, id, x)
+    real(real32), intent(in) :: d
+    integer(int32), intent(in) :: id
+    type(near_t), intent(in) :: x
+    near_before = d < x%d .or. (d == x%d .and. id < x%id)
+  end function
+
+  pure subroutine near_insert(b, d, id)
+    type(near_t), intent(inout) :: b(0:VK_K - 1)
+    real(real32), intent(in) :: d
+    integer(int32), intent(in) :: id
+    integer :: j
+    j = VK_K - 1
+    do while (j > 0)
+      if (.not. near_before(d, id, b(j - 1))) exit
+      b(j) = b(j - 1)
+      j = j - 1
+    end do
+    b(j) = near_t(d, id)
+  end subroutine
+
+  subroutine vk_open()
+    real(real32), pointer :: fv(:, :), fq(:)
+    type(near_t), pointer :: nb(:, :, :)
+    vk_base = col_open('base', 'vec')
+    vk_query = col_open('query', 'vec')
+    if (vk_base%genre /= 3 .or. vk_query%genre /= 3 .or. vk_base%aux_count /= VK_DIM .or. vk_query%aux_count /= VK_DIM) &
+      call die('vecteurs')
+    vk_nq = int(vk_query%nrows, int32)
+    call c_f_pointer(c_loc(vk_base%words(0)), fv, [int(VK_DIM, int64), vk_base%nrows])
+    vk_bv(0:, 0:) => fv
+    call c_f_pointer(c_loc(vk_query%words(0)), fv, [int(VK_DIM, int64), vk_query%nrows])
+    vk_qv(0:, 0:) => fv
+    call c_f_pointer(ptr(huge_alloc(4_int64 * vk_nq)), fq, [vk_nq])
+    vk_qn(0:) => fq
+    call c_f_pointer(ptr(huge_alloc(8_int64 * VK_K * vk_nq * NT)), nb, [VK_K, vk_nq, NT])
+    vk_best(0:, 0:, 0:) => nb
+  end subroutine
+
+  subroutine vk_task(tid)
+    integer, intent(in) :: tid
+    real(real32), pointer :: norm(:)
+    real(real32) :: d, xn
+    integer(int64) :: m, row
+    integer(int32) :: n, t, te, q, i, id
+    call c_f_pointer(ptr(arena_alloc(arena(tid), 4_int64 * VEC)), norm, [VEC])
+    vk_best(:, :, tid) = near_t(huge(0.0_real32), INT32_MAX)
+    do
+      m = take()
+      if (m < 0) exit
+      row = m * VEC
+      n = int(min(vk_base%nrows - row, int(VEC, int64)), int32)
+      do i = 0, n - 1
+        norm(i + 1) = dot(vk_bv(:, row + i), vk_bv(:, row + i))
+      end do
+      do t = 0, n - 1, VK_TILE  ! tranche de vecteurs qui tient dans le cache de premier niveau
+        te = min(t + VK_TILE, n)
+        do q = 0, vk_nq - 1
+          xn = vk_qn(q)
+          do i = t, te - 1
+            d = xn + norm(i + 1) - 2.0_real32 * dot(vk_qv(:, q), vk_bv(:, row + i))
+            id = int(row + i, int32)
+            if (near_before(d, id, vk_best(VK_K - 1, q, tid))) call near_insert(vk_best(:, q, tid), d, id)
+          end do
+        end do
+      end do
+    end do
+  end subroutine
+
+  subroutine vk_run()
+    type(near_t) :: top(0:VK_K - 1)
+    integer(int32) :: q, t, j
+    do q = 0, vk_nq - 1
+      vk_qn(q) = dot(vk_qv(:, q), vk_qv(:, q))
+    end do
+    call counter_set((vk_base%nrows + VEC - 1) / VEC)
+    call run(vk_task)
+    do q = 0, vk_nq - 1  ! fusion des dix meilleurs de chaque fil
+      top = near_t(huge(0.0_real32), INT32_MAX)
+      do t = 0, NT - 1
+        do j = 0, VK_K - 1
+          if (near_before(vk_best(j, q, t)%d, vk_best(j, q, t)%id, top(VK_K - 1))) &
+            call near_insert(top, vk_best(j, q, t)%d, vk_best(j, q, t)%id)
+        end do
+      end do
+      do j = 0, VK_K - 1
+        if (top(j)%id == INT32_MAX) exit
+        call out_int(int(q, int64))
+        call out_str('|')
+        call out_int(int(j + 1, int64))
+        call out_str('|')
+        call out_int(int(top(j)%id, int64))
+        call out_str('|')
+        call out_int(int(top(j)%d, int64))
+        call out_str(new_line('a'))
+      end do
+    end do
+  end subroutine
+
   subroutine c12_open()
     call cs_open(12)
   end subroutine
@@ -2599,6 +2824,7 @@ contains
     case ('c33'); call c33_open(); runq => cs_run
     case ('c36'); call c36_open(); runq => cs_run
     case ('c20'); call c20_open(); runq => c20_run
+    case ('vk'); call vk_open(); runq => vk_run
     case default; call die('requête inconnue')
     end select
     call run(nothing_task)  ! crée les fils
