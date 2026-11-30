@@ -7,7 +7,9 @@
 //   2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
-//   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.cpp, sous SPECIAL).
+//   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.cpp, sous SPECIAL) ;
+//   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   7. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 #include <immintrin.h>
 
 static inline void prefetch(const void *p) { __builtin_prefetch(p); }
@@ -37,15 +39,13 @@ constexpr std::array<UnpackTab, 33> UNPACK_TAB = [] {
   return t;
 }();
 
-static inline void unpack(const Col &c, uint64_t b, uint32_t start, uint32_t n, int32_t *out) {
-  const Entry &e = c.dir[b];
-  const uint32_t w = e.width;
-  const __m512i base = _mm512_set1_epi32(static_cast<int32_t>(e.min));
+static inline void unpack_bits(const uint64_t *in, uint32_t w, uint32_t n, uint32_t min, int32_t *out) {
+  const __m512i base = _mm512_set1_epi32(static_cast<int32_t>(min));
   if (w == 0) {
     for (uint32_t i = 0; i < n; i += 16) _mm512_storeu_si512(out + i, base);
     return;
   }
-  const uint8_t *p = reinterpret_cast<const uint8_t *>(c.words(b) + uint64_t{start / 64} * w);
+  const uint8_t *p = reinterpret_cast<const uint8_t *>(in);
   const UnpackTab &tab = UNPACK_TAB[w];
   const __m512i idx = _mm512_load_si512(tab.idx);
   if (w <= 25) {
@@ -64,6 +64,34 @@ static inline void unpack(const Col &c, uint64_t b, uint32_t start, uint32_t n, 
       _mm256_storeu_si256(reinterpret_cast<__m256i *>(out + i), _mm256_add_epi32(v, _mm512_castsi512_si256(base)));
     }
   }
+}
+
+// ------------------------------------------------------------------------------------------------ 7. somme préfixe
+// Deltas : out porte les écarts d'un vecteur ; il reçoit ses valeurs, la première étant celle du jalon. Seize valeurs
+// à la fois : quatre additions du registre décalé de 1, 2, 4 puis 8 voies, plus la dernière valeur du registre
+// d'avant. Écrit des groupes entiers de 16.
+static inline void prefix_sum(int32_t *out, uint32_t n, int32_t first) {
+  out[0] = first;
+  const __m512i zero = _mm512_setzero_si512(), last = _mm512_set1_epi32(15);
+  __m512i carry = zero;
+  for (uint32_t i = 0; i < n; i += 16) {
+    __m512i x = _mm512_loadu_si512(out + i);
+    x = _mm512_add_epi32(x, _mm512_alignr_epi32(x, zero, 15));
+    x = _mm512_add_epi32(x, _mm512_alignr_epi32(x, zero, 14));
+    x = _mm512_add_epi32(x, _mm512_alignr_epi32(x, zero, 12));
+    x = _mm512_add_epi32(x, _mm512_alignr_epi32(x, zero, 8));
+    x = _mm512_add_epi32(x, carry);
+    _mm512_storeu_si512(out + i, x);
+    carry = _mm512_permutexvar_epi32(last, x);
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ 6. produit scalaire
+// Produit scalaire de deux vecteurs de VK : seize voies dans un registre, multiplication et addition fusionnées.
+static inline float dot(const float *a, const float *b) {
+  __m512 s = _mm512_setzero_ps();
+  for (uint32_t k = 0; k < VK_DIM; k += 16) s = _mm512_fmadd_ps(_mm512_loadu_ps(a + k), _mm512_loadu_ps(b + k), s);
+  return _mm512_reduce_add_ps(s);
 }
 
 // ------------------------------------------------------------------------------------------------ 1. sélection

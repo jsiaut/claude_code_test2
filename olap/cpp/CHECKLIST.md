@@ -11,11 +11,14 @@
 |---|---|---|
 | Calcul d'expressions | décodage par routines spécialisées par largeur | comme la référence : gabarit `unpack_w<W>`, forme choisie par `if constexpr`, table bâtie à la compilation |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | comme la référence |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence (`std::string_view` sur les octets chargés) |
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | comme la référence |
+| Localité | vecteurs lus sans copie, par tranches qui tiennent dans le cache de premier niveau | comme la référence |
 | Agrégation | tableau indexé par les codes de deux petites clés | comme la référence |
 | Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; tuples typés (`Parts::push<T>`, `parts_each<T>`) |
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
@@ -23,6 +26,7 @@
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
 | Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence |
 | Ordre | tri par comparaison d'une partition qui tient dans le cache | comme la référence : gabarit `quick_sort<T, Less>`, la comparaison est un paramètre du gabarit, intégrée en ligne |
+| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | comme la référence |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | comme la référence : `std::thread`, `std::mutex`, `std::condition_variable`, `std::atomic` ; les tâches sont des lambdas |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 
