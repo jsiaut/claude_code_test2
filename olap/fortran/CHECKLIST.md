@@ -28,7 +28,11 @@
 
 **Manques.**
 
-* Pas de SIMD explicite, de préchargement ni d'écriture non temporelle dans le langage : pas de niveau spécialisé.
+* Pas de SIMD explicite, de préchargement ni d'écriture non temporelle dans le langage : pas de niveau spécialisé. Essai
+  du 30 novembre 2026 avec gfortran 16.2 ([`docs/V7.md`](../../docs/V7.md), 27) : pas de type vectoriel ; une primitive
+  de GCC déclarée par `bind(C, name="__builtin_prefetch")` reste un symbole indéfini à l'édition de liens (GNAT les
+  reconnaît, gfortran non) ; sous `!$omp simd`, la boucle de sélection n'est pas vectorisée (« complicated access
+  pattern ») et `pack` est un appel de bibliothèque. Il faudrait écrire les noyaux en C.
 * Pas de fils ni d'opération atomique dans le langage hors des co-tableaux : OpenMP, par directives.
 * Pas d'entiers non signés : les hachages se calculent sur des entiers signés de 64 bits, avec `-fwrapv` pour que
   les multiplications débordent, `shiftr` pour les décalages logiques et `ishftc` pour les rotations.

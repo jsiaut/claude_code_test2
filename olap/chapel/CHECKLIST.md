@@ -2,11 +2,16 @@
 
 * **Chaîne** : Chapel 2.10 compilé depuis les sources, backend LLVM 22, `chpl --fast`, `CHPL_TARGET_CPU=native`,
   un seul nœud (`CHPL_COMM=none`), tâches de l'exécutif sur qthreads.
-* **Bibliothèques tierces** : aucune (modules standard `CTypes`, `IO`, `Time`, `Sort`, `BitOps`, `OS.POSIX`).
-* **Niveaux** : portable. Le niveau spécialisé n'est pas écrit.
+* **Bibliothèques tierces** : aucune (modules standard `CTypes`, `IO`, `Time`, `Sort`, `BitOps`, `OS.POSIX` ; au niveau
+  spécialisé, `Prefetch`, module livré avec le compilateur).
+* **Niveaux** : portable et spécialisé (AVX-512). Le module `Level` vient de `portable.chpl` ou de `special.chpl`, selon
+  le fichier donné au compilateur ; les primitives portables sont dans `olap.chpl`, sous une clause `where !special`, et
+  celles de `special.chpl` les remplacent quand ce fichier est donné.
 * **Échappatoires** : toutes les données passent par les pointeurs C du langage (`c_ptr`, `deref()`, `c_ptrTo`,
-  conversions de pointeurs) et non par ses tableaux ; fonctions du système déclarées (`extern proc` :
-  `posix_memalign`, `madvise`) ; `--fast` (ni bornes, ni pointeurs nuls, ni débordements vérifiés).
+  conversions de pointeurs) et non par ses tableaux ; fonctions du système déclarées (`extern proc` : `posix_memalign`,
+  `madvise`) ; `--fast` (ni bornes, ni pointeurs nuls, ni débordements vérifiés) ; au niveau spécialisé, deux types et
+  trente-trois fonctions de l'en-tête `immintrin.h` de clang déclarés (`extern type`, `extern proc`), sans une ligne de
+  C.
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -44,3 +49,30 @@
 * `bytes` est un type du langage : un paramètre, un champ ou une variable de ce nom donne des erreurs de syntaxe en
   cascade, loin de leur cause.
 * Les pointeurs C ne se comparent pas par `<` : les parcours s'arrêtent sur une égalité.
+
+**Niveau spécialisé** (30 novembre 2026, v7.3 ; [`docs/V7.md`](../../docs/V7.md), 27 et 28).
+
+| Point de la référence | Ici |
+|---|---|
+| 0. décodage, seize valeurs à la fois | comme la référence : chargement masqué, permutation d'octets, décalages variables ; les tables par largeur sont bâties à l'initialisation du module |
+| 1. sélection avec compression | comme la référence ; les comparaisons de clang sont des macros, hors d'atteinte : une valeur est entre deux bornes si elle ne change ni sous le maximum avec l'une ni sous le minimum avec l'autre (`testn` d'un ou exclusif) ; LLVM en refait les deux comparaisons de la référence |
+| 2. agrégation de T1, sommes masquées | comme la référence : les trente accumulateurs sont les éléments d'un tuple indexé par des constantes de compilation (`for param`), et restent en registres |
+| 3. sous-chaînes, 64 positions à la fois | comme la référence ; la boucle large est une procédure à part (`searchWide`) |
+| 4. répartition par tampons de 64 octets, écriture non temporelle | comme la référence ; `_mm_sfence` est déclarée sans corps dans l'en-tête : la barrière est `atomicFence()` |
+| 5. préchargement | comme la référence, par le module `Prefetch` ; le parcours des tuples (`iter partsAhead`) rend avec chaque tuple celui qui est seize places plus loin dans le même morceau |
+| décodage aux positions retenues | celui du niveau portable : les lectures dispersées de clang sont des macros (leur facteur d'échelle est un immédiat), hors d'atteinte ; T6 est tout de même à hauteur de C |
+
+**Ce que le niveau spécialisé a appris.**
+
+* Le langage n'a ni type vectoriel ni intrinsèque, mais son interopérabilité avec C passe par clang :
+  `require "immintrin.h"` et des déclarations `extern` suffisent, et le backend LLVM met ces fonctions en ligne. Seules
+  les intrinsèques qui sont des fonctions s'atteignent ainsi ; les macros (comparaisons, lectures dispersées,
+  `_mm_prefetch`) non. La raison d'abord donnée pour ne pas écrire ce niveau, « ni types vectoriels ni intrinsèques »,
+  avait été posée sans essai.
+* Le langage n'a pas de compilation conditionnelle : deux modules de même nom dans deux fichiers, dont un seul est donné
+  au compilateur, et des clauses `where` sur un paramètre de compilation en tiennent lieu. Le texte des primitives
+  portables n'a pas bougé ; le binaire portable est à 0,5 % de l'ancien sur les onze requêtes.
+* Une constante vectorielle qui traverse un appel est rangée sur la pile et rechargée à chaque tour de boucle. La boucle
+  large de la recherche, écrite dans `searchBlock`, rechargeait ainsi ses deux octets répétés après `memcmp` : C20 était
+  à 1,07 fois le temps de C. Dans une procédure à part, mise en ligne, ces constantes sont refaites à chaque appel et
+  restent en registres : 0,99.

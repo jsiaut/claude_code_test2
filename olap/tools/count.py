@@ -17,7 +17,7 @@ import os, re, subprocess, sys, zlib
 
 OLAP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP = re.compile(r"(CHECKLIST\.md|build\.sh|go\.mod|\.csproj)$")
-SPECIAL = re.compile(r"(olap_special\.h(pp)?|special\.(rs|go|d|nim|odin|c3|swift|jl|ml)|Special\.(java|cs|hs)|olap_s\.zig|engine-level_s\.adb)$")
+SPECIAL = re.compile(r"(olap_special\.h(pp)?|special\.(rs|go|d|nim|odin|c3|swift|jl|ml|chpl)|Special\.(java|cs|hs)|olap_s\.zig|engine-level_s\.adb)$")
 # Commentaires. Par défaut (C, C++, Rust, Go, Java, C#, Zig, D, Odin, C3, Swift, Chapel) : « // » jusqu'à la fin de la
 # ligne et « /* ... */ ».
 # Sinon, par langage : une liste d'expressions dont le texte reconnu est retiré ; quand l'expression a un groupe, il
@@ -69,7 +69,8 @@ ESCAPES = {
     "haskell": [("accès par adresse", r"\b(peek|poke)(ByteOff|ElemOff)?\b|\b[rw](i|64|32|8|p)\b"),
                 ("fonctions C importées", r"\bforeign import\b"), ("primitives non boxées", r"\b\w+#")],
     "chapel": [("pointeurs C", r"\bc_ptr(To)?\b"), ("déréférencements", r"\.deref\(\)"),
-               ("fonctions du système déclarées", r"\bextern proc\b")],
+               ("fonctions du système déclarées", r"\bextern proc (?!_mm)"),
+               ("types et fonctions de l'en-tête de clang déclarés", r"\bextern (proc _mm\d*_\w+|type __m\d+i)")],
     "mojo": [("pointeurs non vérifiés", r"\bunsafe_(offset|bitcast|load|alloc|memcpy|memset_zero)\b"),
              ("adresses entières", r"\bunsafe_from_address\b"), ("fonctions du système", r"\bexternal_call\["),
              ("module privé de l'exécutif", r"\b_asyncrt\b"),
@@ -90,6 +91,7 @@ SIMD = {
     "oxcaml": r"\b(get|set|ld|load)(128|256)q?\b|\bstore_nt\b|\b(splat|broadcast|low|const)(8|32|64)\b|\b(narrow|shuffle8|permute32|"
               r"and256|or256|add32h?|add64|sub64|mul_even(_u)?|s[rl]lv(32|64)|s[rl]li64|cmpgt(32|64)|cmpeq8|movemask(8|32)|"
               r"cvtsx|gather|candidates|prefetch(_addr)?)\b",
+    "chapel": r"\b_mm\d*_\w+|\b__m(512|256)i\b|\b(load512|load256|prefetch|atomicFence|searchCandidates|searchWide)\(",
     "swift": r"\bSIMD\d+<|\b_mm\d*_\w+|\bBuiltin\.int_\w+|\b(bits|wide|narrow|maskedAdd|prefetch|searchCandidates)\(",
     "julia": r"\bVec\{|\bv(add|sub|mul|and|or|shl|shr|eq|ge|le|cast|widen|narrow|sum|fill|load|store)\("
              r"|\b(masked_add|permute_bytes|gather|compress_store|stream_store|sfence|prefetch)\(",

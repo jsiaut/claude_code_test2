@@ -1,5 +1,7 @@
 // v7 (docs/V7.md ; olap/SPEC.md) : banc OLAP en Chapel, porté de la référence C (olap/c/olap.c), même architecture.
-// Niveau portable : aucune vectorisation explicite, aucune construction propre à une famille de processeurs.
+// Deux niveaux, choisis à la construction par le fichier qui porte le module Level. Avec portable.chpl : aucune
+// vectorisation explicite, aucune construction propre à une famille de processeurs ; les primitives sont celles de ce
+// fichier. Avec special.chpl : les primitives marquées « where !special » ici sont remplacées par les siennes.
 //
 // Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
 //   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
@@ -10,6 +12,7 @@
 // de ceux de la référence ; les tableaux et les chaînes du langage ne servent qu'au montage du résultat.
 use CTypes, IO, Time, Sort, BitOps;
 use OS.POSIX only memcpy, memset, memcmp;
+use Level;
 
 param PBITS = 10;               // bits de partition
 param VEC = 2048;               // lignes d'un vecteur
@@ -21,6 +24,7 @@ param ARENA_BLOCK = 32 << 20;   // octets d'un bloc d'arène
 param HUGE_PAGE = 1 << 21;      // octets d'une page large
 param K1: uint = 0x9E3779B97F4A7C15;
 param K2: uint = 0xC2B2AE3D27D4EB4F;
+param AHEAD = 16;               // tuples d'avance pour le préchargement (niveau spécialisé)
 
 type bytePtr = c_ptr(uint(8));
 
@@ -193,7 +197,7 @@ proc unpackWidth(w: int, inp: c_ptr(uint), outp: c_ptr(int(32)), n: int, base: u
 }
 
 // Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64.
-proc unpack(const ref c: Col, b: int, start: int, n: int, outp: c_ptr(int(32))) {
+proc unpack(const ref c: Col, b: int, start: int, n: int, outp: c_ptr(int(32))) where !special {
   const ref e = c.dir[b];
   if e.width == 0 {
     for i in 0..#n do outp[i] = e.min: int(32);
@@ -410,7 +414,8 @@ record Agg1 {  // un groupe de T1
 }
 
 // Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.
-inline proc selBetween(v: c_ptr(int(32)), n: int, lo: int(32), hi: int(32), base: int, pos: c_ptr(int(32))): int {
+inline proc selBetween(v: c_ptr(int(32)), n: int, lo: int(32), hi: int(32), base: int, pos: c_ptr(int(32))): int
+    where !special {
   var k = 0;
   for i in 0..#n {
     pos[k] = (base + i): int(32);
@@ -420,7 +425,7 @@ inline proc selBetween(v: c_ptr(int(32)), n: int, lo: int(32), hi: int(32), base
 }
 // Parmi n entrées (position, charge) : garde celles dont la valeur v[i] est entre lo et hi.
 inline proc keepBetween(v: c_ptr(int(32)), posIn: c_ptr(int(32)), payIn: c_ptr(int(32)), n: int, lo: int(32),
-                        hi: int(32), posOut: c_ptr(int(32)), payOut: c_ptr(int(32))): int {
+                        hi: int(32), posOut: c_ptr(int(32)), payOut: c_ptr(int(32))): int where !special {
   var k = 0;
   for i in 0..#n {
     posOut[k] = posIn[i];
@@ -444,7 +449,7 @@ inline proc t1Add(agg: c_ptr(Agg1), grp: c_ptr(int(32)), qty: c_ptr(int(32)), ex
 }
 inline proc t1Aggregate(agg: c_ptr(Agg1), grp: c_ptr(int(32)), qty: c_ptr(int(32)), ext: c_ptr(int(32)),
                         disc: c_ptr(int(32)), dp: c_ptr(int), ch: c_ptr(int), ship: c_ptr(int(32)), cut: int(32),
-                        n: int, sel: c_ptr(int(32))) {
+                        n: int, sel: c_ptr(int(32))) where !special {
   if ship == nil {
     for i in 0..#n do t1Add(agg, grp, qty, ext, disc, dp, ch, i);
   } else {
@@ -511,7 +516,7 @@ proc partsClose(const ref p: Parts) {
     if t != nil then t.deref().used = (p.cur[k] - at(t, 64, uint(8))): uint(32);
   }
 }
-proc partsCount(p: c_ptr(Parts), nt: int, k: int): int {
+proc partsCount(p, nt: int, k: int): int {
   var n = 0;
   for t in 0..#nt {
     var c = p[t].head[k];
@@ -523,7 +528,7 @@ proc partsCount(p: c_ptr(Parts), nt: int, k: int): int {
   return n;
 }
 // Parcours des tuples (de type T) de la partition k dans les tampons de tous les fils.
-iter partsEach(type T, p: c_ptr(Parts), nt: int, k: int): c_ptr(T) {
+iter partsEach(type T, p, nt: int, k: int): c_ptr(T) {
   for t in 0..#nt {
     var c = p[t].head[k];
     while c != nil {
@@ -531,6 +536,22 @@ iter partsEach(type T, p: c_ptr(Parts), nt: int, k: int): c_ptr(T) {
       const e = at(c, 64 + c.deref().used: int, T);
       while x != e {
         yield x;
+        x += 1;
+      }
+      c = c.deref().next: c_ptr(PChunk);
+    }
+  }
+}
+// Le même parcours, avec le tuple placé AHEAD tuples plus loin dans le même morceau (nil s'il n'y en a pas, et
+// toujours nil au niveau portable) : le niveau spécialisé précharge ce que ce tuple touchera.
+iter partsAhead(type T, p, nt: int, k: int): (c_ptr(T), c_ptr(T)) {
+  for t in 0..#nt {
+    var c = p[t].head[k];
+    while c != nil {
+      var x = at(c, 64, T);
+      const e = at(c, 64 + c.deref().used: int, T);
+      while x != e {
+        yield (x, if special && e - x > AHEAD then x + AHEAD else nil: c_ptr(T));
         x += 1;
       }
       c = c.deref().next: c_ptr(PChunk);
@@ -566,8 +587,9 @@ proc scratchInit(ref s: Scratch) {
 }
 const arena = allocate(Arena, MAXT, clear=true);
 const scratch = allocate(Scratch, MAXT, clear=true);
-const parts = allocate(Parts, MAXT, clear=true);
-const parts2 = allocate(Parts, MAXT, clear=true);
+type PartsT = if special then PartsS else Parts;  // tampons de partition du niveau construit
+const parts = allocate(PartsT, MAXT, clear=true);
+const parts2 = allocate(PartsT, MAXT, clear=true);
 
 // Liste d'entiers de 64 bits dans une arène.
 record List {
@@ -643,7 +665,8 @@ param HIGHS: uint = 0x8080808080808080;
 inline proc zeroBytes(x: uint): uint {  // bit de poids fort de chaque octet nul de x, exactement
   return ~(((x & ~HIGHS) + ~HIGHS) | x) & HIGHS;
 }
-proc searchBlock(buf: bytePtr, nbytes: int, len: c_ptr(int(32)), needle: bytePtr, m: int, rows: c_ptr(int(32))): int {
+proc searchBlock(buf: bytePtr, nbytes: int, len: c_ptr(int(32)), needle: bytePtr, m: int, rows: c_ptr(int(32))): int
+    where !special {
   var r = 0, k = 0;
   var rowEnd = if nbytes != 0 then len[0]: int else 0;
   const first = ONES * needle[0], last = ONES * needle[m - 1];
@@ -933,6 +956,11 @@ proc t9LineTask(tid: int) {
       unpackSel(t9LQty, b, s.pos, k, s.e);
       unpackSel(t9LExt, b, s.pos, k, s.f);
       unpackSel(t9LDisc, b, s.pos, k, s.g);
+      if special then
+        for i in 0..#k {  // les cases des deux tables sont préchargées pour tout le vecteur
+          prefetch(t9Ps.cells + (hashKey((s.b[i]: int << 32) | s.c[i]: int): int & t9Ps.mask));
+          prefetch(t9Supp.cells + (hashKey(s.c[i]): int & t9Supp.mask));
+        }
       for i in 0..#k {
         const cost = mapFind(t9Ps, (s.b[i]: int << 32) | s.c[i]: int).deref().val;
         const nation = mapFind(t9Supp, s.c[i]).deref().val;
@@ -988,7 +1016,8 @@ proc t9JoinTask(tid: int) {
         c.deref().val = i;
         i += 1;
       }
-      for o in partsEach(T9Order, parts2, NT, k) {
+      for (o, oa) in partsAhead(T9Order, parts2, NT, k) {
+        if special then if oa != nil then prefetch(m.cells + (hashKey(oa.deref().okey): int & m.mask));
         const c = mapFind(m, o.deref().okey);
         if c == nil then continue;
         const year = yearOf(o.deref().date);
@@ -1149,7 +1178,10 @@ proc t18AggTask(tid: int) {  // une partition : somme par commande ; garde celle
   while k >= 0 {
     var m: Map;
     mapInit(m, arena + tid, pow2Start(partsCount(parts, NT, k)));
-    for t in partsEach(KeyQty, parts, NT, k) do mapUpsert(m, t.deref().key).deref().val += t.deref().qty;
+    for (t, ta) in partsAhead(KeyQty, parts, NT, k) {
+      if special then if ta != nil then prefetch(m.cells + (hashKey(ta.deref().key): int & m.mask));
+      mapUpsert(m, t.deref().key).deref().val += t.deref().qty;
+    }
     for j in 0..m.mask do
       if m.cells[j].key != -1 && m.cells[j].val > 30000 then listPush(l1, m.cells[j].key);
     k = take();
@@ -1495,7 +1527,8 @@ proc c4CountTask(tid: int) {
   while k >= 0 {
     var m: Map;
     mapInit(m, arena + tid, pow2Start(partsCount(parts, NT, k)));
-    for t in partsEach(int, parts, NT, k) {
+    for (t, ta) in partsAhead(int, parts, NT, k) {
+      if special then if ta != nil then prefetch(m.cells + (hashKey(ta.deref()): int & m.mask));
       if t.deref() == -1 then minus1 = 1;  // la valeur qui marque les cases vides est comptée à part
       else mapUpsert(m, t.deref());
     }
@@ -1609,7 +1642,17 @@ proc csAggTask(tid: int) {
   while k >= 0 {
     var m: SMap;
     smapInit(m, arena + tid, pow2Start(partsCount(parts, NT, k)), strs);
-    for t in partsEach(STuple, parts, NT, k) do smapAdd(m, t.deref().hash, t.deref().ikey, t.deref().pos, t.deref().len);
+    for (t, ta) in partsAhead(STuple, parts, NT, k) {
+      if special then
+        if ta != nil {  // à AHEAD tuples : la case et les octets du tuple ; à mi-distance : les octets de la case
+          prefetch(m.cells + (ta.deref().hash: int & m.mask));
+          prefetch(strs + ta.deref().pos);
+          const half = t + AHEAD / 2;
+          const c = m.cells + (half.deref().hash: int & m.mask);
+          if c.deref().hash == half.deref().hash then prefetch(strs + c.deref().pos);
+        }
+      smapAdd(m, t.deref().hash, t.deref().ikey, t.deref().pos, t.deref().len);
+    }
     for j in 0..m.mask do
       if m.cells[j].hash != 0 {
         var x: Top;
@@ -1723,7 +1766,7 @@ proc main(args: [] string) {
     clock.start();
     runQuery(q);
     clock.stop();
-    writef("RESULT;%s;p;%i;%i;%.6dr;%016xu\n", q, NT, r, clock.elapsed(), fnv1a(res, resLen));
+    writef("RESULT;%s;%s;%i;%i;%.6dr;%016xu\n", q, levelName, NT, r, clock.elapsed(), fnv1a(res, resLen));
     if print && r == reps - 1 then try! stdout.writeBinary(res, resLen);
     stdout.flush();
   }

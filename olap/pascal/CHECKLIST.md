@@ -29,8 +29,11 @@
 
 **Manques.**
 
-* Pas de SIMD explicite : ni types vectoriels ni intrinsèques. L'assembleur en ligne existe, mais écrire les
-  primitives en assembleur sortirait du langage : pas de niveau spécialisé.
+* Pas de SIMD explicite : ni types vectoriels ni intrinsèques. L'assembleur en ligne existe, mais écrire les primitives
+  en assembleur sortirait du langage : pas de niveau spécialisé. Essai du 30 novembre 2026 avec FPC 3.2.2
+  ([`docs/V7.md`](../../docs/V7.md), 27) : l'assembleur en ligne accepte AVX2 et refuse AVX-512 (registres `zmm` et
+  opérations inconnus de cette version), et une routine en assembleur n'est jamais mise en ligne. Le niveau serait fait
+  de noyaux entiers en assembleur AVX2.
 * Pas de vectorisation automatique : décodage, expressions et hachages par vecteur sont scalaires.
 * Pas de généricité sur les constantes dans cette version : routines de décodage engendrées.
 * La comparaison d'octets de la bibliothèque (`CompareByte`) est lente sur les longues chaînes (C33 à un fil :
