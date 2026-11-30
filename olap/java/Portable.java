@@ -7,7 +7,40 @@ final class Level {
     static long searchCandidates(long p, int m, byte c0, byte c1) { return 0; }
 
     /** Décodage : une routine par largeur, engendrée (GenUnpack.java écrit UnpackGen.java). */
-    static void unpack(long in, int[] out, int n, int base, int w) { UnpackGen.unpack(in, out, n, base, w); }
+    static void unpack(long in, int[] out, int off, int n, int base, int w) { UnpackGen.unpack(in, out, off, n, base, w); }
+
+    /** Deltas : out[off..off + n) porte les écarts d'un vecteur ; il reçoit ses valeurs, la première étant celle du
+     *  jalon. */
+    static void prefixSum(int[] out, int off, int n, int first) {
+        int v = first;
+        out[off] = first;
+        for (int i = off + 1; i < off + n; i++) {
+            v += out[i];
+            out[i] = v;
+        }
+    }
+
+    /** Produit scalaire de deux vecteurs de VK, en simple précision, lus à leurs adresses. Huit voies : la composante k
+     *  va à l'accumulateur k mod 8. */
+    static float dot(long a, long b) {
+        float s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0;
+        for (int k = 0; k < 4 * Olap.VK_DIM; k += 32) {
+            s0 += Olap.getFloat(a + k) * Olap.getFloat(b + k);
+            s1 += Olap.getFloat(a + k + 4) * Olap.getFloat(b + k + 4);
+            s2 += Olap.getFloat(a + k + 8) * Olap.getFloat(b + k + 8);
+            s3 += Olap.getFloat(a + k + 12) * Olap.getFloat(b + k + 12);
+            s4 += Olap.getFloat(a + k + 16) * Olap.getFloat(b + k + 16);
+            s5 += Olap.getFloat(a + k + 20) * Olap.getFloat(b + k + 20);
+            s6 += Olap.getFloat(a + k + 24) * Olap.getFloat(b + k + 24);
+            s7 += Olap.getFloat(a + k + 28) * Olap.getFloat(b + k + 28);
+        }
+        // réduction par moitiés : les voies j et j + 4, puis j et j + 2, puis 0 et 1
+        return ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7));
+    }
+    /** Produits scalaires de la requête x et de chacun des n vecteurs d'une tranche, à partir de l'adresse v. */
+    static void dots(long x, long v, int n, float[] out) {
+        for (int i = 0; i < n; i++) out[i] = dot(x, v + 4L * Olap.VK_DIM * i);
+    }
 
     /** Expressions de T1 sur un vecteur : prix remisé, prix taxé, groupe. */
     static void t1Expr(int[] ext, int[] disc, int[] tax, int[] rf, int[] ls, long[] x, long[] y, int[] g, int n) {

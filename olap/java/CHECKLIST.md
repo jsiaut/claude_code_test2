@@ -14,11 +14,14 @@
 |---|---|---|
 | Calcul d'expressions | décodage par routines spécialisées par largeur | routines engendrées par un programme (`GenUnpack.java` écrit `UnpackGen.java`), comme dans les moteurs écrits en Java : le langage n'a ni généricité sur les constantes ni macros, et son compilateur à la volée ne déroule pas la boucle générale (mesuré : T1 portable de 1 055 à 783 ms à un fil) |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; les routines engendrées écrivent à partir d'un rang du tableau de sortie ; au niveau spécialisé, somme préfixe par l'API vectorielle (`rearrange` sous masque) |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires, lus par `Unsafe` : le compilateur à la volée ne vectorise pas une somme flottante, et des accumulateurs en tableau sont plus lents (essayé : 100 ns par produit contre 41) ; VK portable à 6,4 × C ; au niveau spécialisé, API vectorielle (`fma`, `reduceLanes`), par tranche |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence, sur des tableaux du tas |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence, par adresses |
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | colonnes et arènes : `aligned_alloc` sur 2 Mio puis `madvise` ; les vecteurs de travail sont des tableaux du tas, mis en pages larges par l'option de la machine virtuelle |
+| Localité | vecteurs lus sans copie, par tranches qui tiennent dans le cache de premier niveau | comme la référence ; les produits d'une tranche sont calculés d'abord, puis comparés : une primitive par tranche (un appel par vecteur coûte le double) |
 | Agrégation | tableau indexé par les codes de deux petites clés | comme la référence (un tableau de `long` par fil) |
 | Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; les tuples sont écrits champ par champ à une adresse |
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | même disposition en mémoire, lue champ par champ : le langage n'a pas de types valeur pour la décrire ; les chaînes de 32 octets et plus sont comparées par `memcmp`, comme la référence, les autres par `MemorySegment.mismatch` |
@@ -26,6 +29,7 @@
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
 | Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence ; les tuples sont écrits champ par champ à une adresse |
 | Ordre | tri par comparaison d'une partition qui tient dans le cache | comme la référence, sur la mémoire hors tas, par adresses ; les tableaux par fil (sommes, dernières lignes) sont dans le tas |
+| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | deux tableaux parallèles, distances et identifiants : le langage n'a pas de tableau de structures |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | `Thread`, moniteur (`wait`, `notifyAll`), `AtomicLong` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence ; les listes des fils sont des tableaux du tas, gardés d'une exécution à l'autre |
 

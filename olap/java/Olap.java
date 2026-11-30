@@ -26,6 +26,8 @@ public final class Olap {
     static final int VEC = 2048;          // lignes d'un vecteur
     static final int CHUNK = 16384;       // octets utiles d'un morceau de tampon de partition
     static final int BLOCK = 65536;       // lignes d'un bloc : un morceau
+    static final int STEP = 2048;         // lignes entre deux jalons du format (blocs en plages ou en deltas) ; VEC en est un multiple
+    static final int VK_DIM = 128, VK_K = 10, VK_TILE = 64;  // VK : composantes, voisins gardés, vecteurs d'une tranche
     static final int NPART = 1 << PBITS;  // partitions des grandes tables
     static final int MAXT = 64;           // fils au plus
     static final long ARENA_BLOCK = 32L << 20, HUGE_PAGE = 1L << 21;
@@ -57,6 +59,7 @@ public final class Olap {
     @SuppressWarnings("removal") static long getLong(long a) { return U.getLong(a); }
     @SuppressWarnings("removal") static int getInt(long a) { return U.getInt(a); }
     @SuppressWarnings("removal") static byte getByte(long a) { return U.getByte(a); }
+    @SuppressWarnings("removal") static float getFloat(long a) { return U.getFloat(a); }
     @SuppressWarnings("removal") static void putLong(long a, long v) { U.putLong(a, v); }
     @SuppressWarnings("removal") static void putInt(long a, int v) { U.putInt(a, v); }
     static void fill(long a, long n, byte v) { MEM.asSlice(a, n).fill(v); }
@@ -201,18 +204,22 @@ public final class Olap {
     }
 
     // ------------------------------------------------------------------------------------------------ colonnes
-    // Entrée du répertoire d'un bloc (40 octets) : minimum, maximum, position des valeurs, position des octets,
-    // largeur, lignes.
+    // Entrée du répertoire d'un bloc (48 octets) : minimum, maximum, position des valeurs, position des octets,
+    // largeur, lignes, encodage, paramètre de l'encodage.
+    static final int ENC_FOR = 0, ENC_DICT = 1, ENC_RLE = 2;  // autour du minimum, dictionnaire, plages ; 3 : deltas
     static final class Col {
         long nrows, nblocks, auxCount, dir, data, aux;
+        int kind;
 
-        long entry(int b) { return dir + 40L * b; }
+        long entry(int b) { return dir + 48L * b; }
         long min(int b) { return getLong(entry(b)); }
         long max(int b) { return getLong(entry(b) + 8); }
         long words(int b) { return data + getLong(entry(b) + 16); }
         long auxOff(int b) { return getLong(entry(b) + 24); }
         int width(int b) { return getInt(entry(b) + 32); }
         int count(int b) { return getInt(entry(b) + 36); }
+        int enc(int b) { return getInt(entry(b) + 40); }
+        int par(int b) { return getInt(entry(b) + 44); }
         /** Entrée d'un dictionnaire : son adresse ; sa longueur est dictLen. */
         long dict(int code) { return aux + 4 * (auxCount + 1) + (getInt(aux + 4L * code) & 0xFFFFFFFFL); }
         long dictLen(int code) { return (getInt(aux + 4L * code + 4) & 0xFFFFFFFFL) - (getInt(aux + 4L * code) & 0xFFFFFFFFL); }
@@ -231,7 +238,8 @@ public final class Olap {
                 while (buf.hasRemaining()) if (f.read(buf) <= 0) die("lecture");
                 off += n;
             }
-            if (getInt(base) != 0x3143534D) die("format");  // « MSC1 »
+            if (getInt(base) != 0x3243534D) die("format");  // « MSC2 »
+            c.kind = getInt(base + 4);
             if (getInt(base + 12) != BLOCK) die("taille de bloc");
             c.nrows = getLong(base + 16);
             c.nblocks = getLong(base + 24);
@@ -246,27 +254,87 @@ public final class Olap {
     }
 
     // ------------------------------------------------------------------------------------------------ décodage
-    /** Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64. */
-    static void unpack(Col c, int b, int start, int n, int[] out) {
-        final int w = c.width(b), base = (int) c.min(b);
+    /** Décode n valeurs de w bits, compactées à partir de l'adresse in, vers out[off..], et leur ajoute base ; écrit des
+     *  groupes entiers (de 64 valeurs au niveau portable, de 16 au niveau spécialisé). */
+    static void unpackBits(long in, int w, int n, int base, int[] out, int off) {
         if (w == 0) {
-            Arrays.fill(out, 0, n, base);
+            Arrays.fill(out, off, off + n, base);
             return;
         }
-        Level.unpack(c.words(b) + (long) (start / 64) * w * 8, out, n, base, w);
+        Level.unpack(in, out, off, n, base, w);
     }
-    /** Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i]. */
-    static void unpackSel(Col c, int b, int[] pos, int from, int n, int[] out) {
-        final int w = c.width(b), base = (int) c.min(b);
+    /** Les mêmes valeurs aux positions pos[from..from + n) (rangs à partir de l'adresse in), dans l'ordre. */
+    static void selBits(long in, int w, int base, int[] pos, int from, int n, int[] out) {
         if (w == 0) {
             Arrays.fill(out, 0, n, base);
             return;
         }
-        final long in = c.words(b), mask = (1L << w) - 1;
+        final long mask = (1L << w) - 1;
         for (int i = 0; i < n; i++) {
             final long bit = (long) pos[from + i] * w, a = in + (bit >>> 6 << 3);
             final int sh = (int) bit & 63;
             out[i] = (int) (((getLong(a) >>> sh) | (getLong(a + 8) << 1 << (63 - sh))) & mask) + base;
+        }
+    }
+    /** Dictionnaire : chaque code devient sa valeur. */
+    static void dictMap(long dict, int[] out, int n) {
+        for (int i = 0; i < n; i++) out[i] = getInt(dict + 4L * out[i]);
+    }
+    /** Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon. */
+    static void fillRuns(long marks, long val, long end, int start, int n, int[] out) {
+        final int stop = start + n;
+        for (int r = getInt(marks + 4L * (start / STEP)), row = start; row < stop; r++) {
+            final int e = Math.min(getInt(end + 4L * r), stop);
+            Arrays.fill(out, row - start, e - start, getInt(val + 4L * r));
+            row = e;
+        }
+    }
+    /** Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de STEP si le bloc est en plages ou en
+     *  deltas). Hors plages, écrit des groupes entiers. */
+    static void unpack(Col c, int b, int start, int n, int[] out) {
+        final long in = c.words(b);
+        final int w = c.width(b);
+        switch (c.enc(b)) {
+            case ENC_FOR -> unpackBits(in + (long) (start / 64) * w * 8, w, n, (int) c.min(b), out, 0);
+            case ENC_DICT -> {  // le dictionnaire, complété à un mot, puis les codes
+                unpackBits(in + ((c.par(b) + 1) / 2 + (long) (start / 64) * w) * 8, w, n, 0, out, 0);
+                dictMap(in, out, n);
+            }
+            case ENC_RLE -> {  // jalons, valeurs, fins
+                final long val = in + 4L * (BLOCK / STEP);
+                fillRuns(in, val, val + 4L * c.par(b), start, n, out);
+            }
+            default -> {  // deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts
+                final int dmin = getInt(in + 4L * (BLOCK / STEP));
+                final long deltas = in + 8L * ((BLOCK / STEP + 2) / 2);
+                for (int o = 0; o < n; o += STEP) {  // vecteur par vecteur : chacun repart de son jalon
+                    final int m = Math.min(n - o, STEP);
+                    unpackBits(deltas + (long) ((start + o) / 64) * w * 8, w, m, dmin, out, o);
+                    Level.prefixSum(out, o, m, getInt(in + 4L * ((start + o) / STEP)));
+                }
+            }
+        }
+    }
+    /** Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
+     *  Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp. */
+    static void unpackSel(Col c, int b, int[] pos, int from, int n, int[] out, int[] tmp) {
+        final long in = c.words(b);
+        final int enc = c.enc(b);
+        if (enc == ENC_FOR) {
+            selBits(in, c.width(b), (int) c.min(b), pos, from, n, out);
+        } else if (enc == ENC_DICT) {
+            selBits(in + 8L * ((c.par(b) + 1) / 2), c.width(b), 0, pos, from, n, out);
+            dictMap(in, out, n);
+        } else {
+            final int count = c.count(b);
+            for (int i = 0, cur = -1; i < n; i++) {
+                final int p = pos[from + i], v = p / STEP;
+                if (v != cur) {
+                    cur = v;
+                    unpack(c, b, v * STEP, Math.min(count - v * STEP, STEP), tmp);
+                }
+                out[i] = tmp[p % STEP];
+            }
         }
     }
 
@@ -489,6 +557,7 @@ public final class Olap {
     static final class Scratch {
         final int[] a = new int[VEC + 16], b = new int[VEC + 16], c = new int[VEC + 16], d = new int[VEC + 16], e = new int[VEC + 16],
                 f = new int[VEC + 16], g = new int[VEC + 16], sel = new int[VEC + 16], sel2 = new int[VEC + 16], pos = new int[VEC + 16];
+        final int[] tmp = new int[STEP + 16];
         final long[] x = new long[VEC], y = new long[VEC], h = new long[VEC];
         final int[] len = new int[BLOCK + 16], rows = new int[BLOCK + 16];
         final LongList l1 = new LongList(), l2 = new LongList(), l3 = new LongList(), l4 = new LongList();
@@ -713,13 +782,13 @@ public final class Olap {
                     unpack(ship, b, st, n, s.a);
                     final int k = Level.selBetween(s.a, n, lo, hi - 1, st, s.pos);
                     if (k == 0) continue;
-                    unpackSel(disc, b, s.pos, 0, k, s.b);
+                    unpackSel(disc, b, s.pos, 0, k, s.b, s.tmp);
                     final int k2 = Level.keepBetween(s.b, s.pos, s.b, k, 5, 7, s.sel, s.c);
                     if (k2 == 0) continue;
-                    unpackSel(qty, b, s.sel, 0, k2, s.d);
+                    unpackSel(qty, b, s.sel, 0, k2, s.d, s.tmp);
                     final int k3 = Level.keepBetween(s.d, s.sel, s.c, k2, Integer.MIN_VALUE, 2399, s.sel2, s.e);
                     if (k3 == 0) continue;
-                    unpackSel(ext, b, s.sel2, 0, k3, s.f);
+                    unpackSel(ext, b, s.sel2, 0, k3, s.f, s.tmp);
                     final int[] price = s.f, d = s.e;
                     for (int i = 0; i < k3; i++) total += (long) price[i] * d[i];
                 }
@@ -775,7 +844,7 @@ public final class Olap {
                 final int k = searchBlock(pName.aux + pName.auxOff(b), nbytes, s.len, GREEN, s.rows);
                 for (int i = 0; i < k; i += VEC) {
                     final int n = Math.min(k - i, VEC);
-                    unpackSel(pPartkey, b, s.rows, i, n, s.a);
+                    unpackSel(pPartkey, b, s.rows, i, n, s.a, s.tmp);
                     for (int j = 0; j < n; j++) s.l1.push(s.a[j]);
                 }
             }
@@ -791,8 +860,8 @@ public final class Olap {
                     unpack(psPartkey, b, st, n, s.a);
                     final int k = semi(part, fpart, s.a, n, st, s.pos, s.b);
                     if (k == 0) continue;
-                    unpackSel(psSuppkey, b, s.pos, 0, k, s.c);
-                    unpackSel(psCost, b, s.pos, 0, k, s.d);
+                    unpackSel(psSuppkey, b, s.pos, 0, k, s.c, s.tmp);
+                    unpackSel(psCost, b, s.pos, 0, k, s.d, s.tmp);
                     for (int i = 0; i < k; i++) {
                         s.l1.push((long) s.b[i] << 32 | s.c[i]);
                         s.l2.push(s.d[i]);
@@ -811,11 +880,11 @@ public final class Olap {
                     unpack(lPartkey, b, st, n, s.a);
                     final int k = semi(part, fpart, s.a, n, st, s.pos, s.b);
                     if (k == 0) continue;
-                    unpackSel(lSuppkey, b, s.pos, 0, k, s.c);
-                    unpackSel(lOrderkey, b, s.pos, 0, k, s.d);
-                    unpackSel(lQty, b, s.pos, 0, k, s.e);
-                    unpackSel(lExt, b, s.pos, 0, k, s.f);
-                    unpackSel(lDisc, b, s.pos, 0, k, s.g);
+                    unpackSel(lSuppkey, b, s.pos, 0, k, s.c, s.tmp);
+                    unpackSel(lOrderkey, b, s.pos, 0, k, s.d, s.tmp);
+                    unpackSel(lQty, b, s.pos, 0, k, s.e, s.tmp);
+                    unpackSel(lExt, b, s.pos, 0, k, s.f, s.tmp);
+                    unpackSel(lDisc, b, s.pos, 0, k, s.g, s.tmp);
                     for (int i = 0; i < k; i++) {
                         final long cost = ps.get((long) s.b[i] << 32 | s.c[i]), nation = supp.get(s.c[i]);
                         final long t = p.push(partOf(hash64(s.d[i])));
@@ -1008,9 +1077,9 @@ public final class Olap {
                     unpack(oOrderkey, b, st, n, s.a);
                     final int k = semi(big, fbig, s.a, n, st, s.pos, s.b);
                     if (k == 0) continue;
-                    unpackSel(oCustkey, b, s.pos, 0, k, s.c);
-                    unpackSel(oOrderdate, b, s.pos, 0, k, s.d);
-                    unpackSel(oTotalprice, b, s.pos, 0, k, s.e);
+                    unpackSel(oCustkey, b, s.pos, 0, k, s.c, s.tmp);
+                    unpackSel(oOrderdate, b, s.pos, 0, k, s.d, s.tmp);
+                    unpackSel(oTotalprice, b, s.pos, 0, k, s.e, s.tmp);
                     for (int i = 0; i < k; i++) {
                         s.l1.push(s.b[i]);
                         s.l2.push(s.c[i]);
@@ -1052,7 +1121,7 @@ public final class Olap {
                     unpack(lOrderkey, b, st, n, s.a);
                     final int k = semi(big, fbig, s.a, n, st, s.pos, s.b);
                     if (k == 0) continue;
-                    unpackSel(lQty, b, s.pos, 0, k, s.c);
+                    unpackSel(lQty, b, s.pos, 0, k, s.c, s.tmp);
                     for (int i = 0; i < k; i++) m.add(s.b[i], s.c[i]);
                 }
             }
@@ -1380,9 +1449,9 @@ public final class Olap {
                         unpack(counter, b, st, n, s.b);
                         k = Level.selBetween(s.b, n, 62, 62, st, s.pos);
                         if (k == 0) continue;
-                        unpackSel(date, b, s.pos, 0, k, s.c);
-                        unpackSel(dch, b, s.pos, 0, k, s.d);
-                        unpackSel(refresh, b, s.pos, 0, k, s.e);
+                        unpackSel(date, b, s.pos, 0, k, s.c, s.tmp);
+                        unpackSel(dch, b, s.pos, 0, k, s.d, s.tmp);
+                        unpackSel(refresh, b, s.pos, 0, k, s.e, s.tmp);
                         int k2 = 0;
                         for (int i = 0; i < k; i++) {
                             final int j = s.pos[i] - st;
@@ -1476,6 +1545,86 @@ public final class Olap {
         }
     }
 
+    // ================================================================================================ VK
+    // Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours
+    // exhaustif de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour
+    // chaque requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur -
+    // 2 x produit. Chaque fil garde, par requête, ses dix meilleurs, triés par (distance, identifiant), dans deux
+    // tableaux parallèles : le langage n'a pas de tableau de structures. Les produits d'une tranche sont calculés
+    // d'abord (Level.dots), puis comparés : une primitive par tranche, comme les autres primitives de ce portage.
+    static final class VK implements Query {
+        final Col base = open("base", "vec"), query = open("query", "vec");
+        final int nq = (int) query.nrows;
+        final float[] qn = new float[nq];
+        final float[][] bestD = new float[NT][nq * VK_K], norm = new float[NT][VEC], prod = new float[NT][VK_TILE];
+        final int[][] bestId = new int[NT][nq * VK_K];
+        final Counter ctr = new Counter();
+
+        VK() {
+            if (base.kind != 3 || query.kind != 3 || base.auxCount != VK_DIM || query.auxCount != VK_DIM) die("vecteurs");
+        }
+        static boolean before(float d, int id, float d2, int id2) { return d < d2 || (d == d2 && id < id2); }
+        /** Insère (d, id) à sa place parmi les dix couples qui commencent en o. */
+        static void insert(float[] bd, int[] bi, int o, float d, int id) {
+            int j = VK_K - 1;
+            for (; j > 0 && before(d, id, bd[o + j - 1], bi[o + j - 1]); j--) {
+                bd[o + j] = bd[o + j - 1];
+                bi[o + j] = bi[o + j - 1];
+            }
+            bd[o + j] = d;
+            bi[o + j] = id;
+        }
+        void task(int tid) {
+            final float[] bd = bestD[tid], norm = this.norm[tid], prod = this.prod[tid];
+            final int[] bi = bestId[tid];
+            Arrays.fill(bd, Float.POSITIVE_INFINITY);
+            Arrays.fill(bi, Integer.MAX_VALUE);
+            for (int m; (m = ctr.take()) >= 0;) {
+                final int row = m * VEC, n = (int) Math.min(base.nrows - row, VEC);
+                final long v = base.data + 4L * VK_DIM * row;
+                for (int i = 0; i < n; i++) norm[i] = Level.dot(v + 4L * VK_DIM * i, v + 4L * VK_DIM * i);
+                for (int t = 0; t < n; t += VK_TILE) {  // tranche de vecteurs qui tient dans le cache de premier niveau
+                    final int tn = Math.min(VK_TILE, n - t);
+                    for (int q = 0; q < nq; q++) {
+                        Level.dots(query.data + 4L * VK_DIM * q, v + 4L * VK_DIM * t, tn, prod);
+                        final float xn = qn[q];
+                        final int o = q * VK_K;
+                        for (int i = 0; i < tn; i++) {
+                            final float d = xn + norm[t + i] - 2.0f * prod[i];
+                            if (before(d, row + t + i, bd[o + VK_K - 1], bi[o + VK_K - 1])) insert(bd, bi, o, d, row + t + i);
+                        }
+                    }
+                }
+            }
+        }
+        public void run() {
+            for (int q = 0; q < nq; q++) qn[q] = Level.dot(query.data + 4L * VK_DIM * q, query.data + 4L * VK_DIM * q);
+            ctr.set((base.nrows + VEC - 1) / VEC);
+            pool.run(this::task);
+            final float[] td = new float[VK_K];
+            final int[] ti = new int[VK_K];
+            for (int q = 0; q < nq; q++) {  // fusion des dix meilleurs de chaque fil
+                Arrays.fill(td, Float.POSITIVE_INFINITY);
+                Arrays.fill(ti, Integer.MAX_VALUE);
+                for (int t = 0; t < NT; t++) {
+                    for (int j = q * VK_K; j < (q + 1) * VK_K; j++) {
+                        if (before(bestD[t][j], bestId[t][j], td[VK_K - 1], ti[VK_K - 1])) insert(td, ti, 0, bestD[t][j], bestId[t][j]);
+                    }
+                }
+                for (int j = 0; j < VK_K && ti[j] != Integer.MAX_VALUE; j++) {
+                    emit(q);
+                    emit("|");
+                    emit(j + 1);
+                    emit("|");
+                    emit(ti[j]);
+                    emit("|");
+                    emit((long) td[j]);
+                    emit("\n");
+                }
+            }
+        }
+    }
+
     // ================================================================================================ principal
     public static void main(String[] args) {
         if (args.length < 4) die("usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]");
@@ -1502,6 +1651,7 @@ public final class Olap {
             case "c4" -> new C4();
             case "c12", "c16", "c33", "c36" -> new CS(Integer.parseInt(q.substring(1)));
             case "c20" -> new C20();
+            case "vk" -> new VK();
             default -> null;
         };
         if (query == null) die("requête inconnue");

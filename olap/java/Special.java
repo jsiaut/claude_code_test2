@@ -6,12 +6,15 @@
 //   1. sélection : comparaison de 16 valeurs et compression des positions retenues ;
 //   2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
-//   4. expressions de T1 et hachage des clés, huit lignes à la fois.
+//   4. expressions de T1 et hachage des clés, huit lignes à la fois ;
+//   5. produits scalaires de VK, par tranche : seize voies dans un registre, multiplication et addition fusionnées ;
+//   6. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 //
 // Le langage n'offre ni écriture non temporelle ni préchargement : la répartition et les sondes restent celles du
 // niveau portable. Ce sont deux manques.
 import java.nio.ByteOrder;
 import jdk.incubator.vector.ByteVector;
+import jdk.incubator.vector.FloatVector;
 import jdk.incubator.vector.IntVector;
 import jdk.incubator.vector.LongVector;
 import jdk.incubator.vector.VectorMask;
@@ -26,6 +29,7 @@ final class Level {
     static final VectorSpecies<Integer> I16 = IntVector.SPECIES_512, I8 = IntVector.SPECIES_256;
     static final VectorSpecies<Long> L8 = LongVector.SPECIES_512;
     static final VectorSpecies<Byte> B64 = ByteVector.SPECIES_512;
+    static final VectorSpecies<Float> F16 = FloatVector.SPECIES_512;
 
     // ------------------------------------------------------------------------------------------------ 0. décodage
     // Seize valeurs à la fois (largeur de 25 bits au plus) : elles occupent 2 x largeur octets ; une permutation
@@ -50,19 +54,19 @@ final class Level {
             SH64[w] = LongVector.fromArray(L8, sh64, 0);
         }
     }
-    static void unpack(long in, int[] out, int n, int base, int w) {
+    static void unpack(long in, int[] out, int off, int n, int base, int w) {
         final VectorShuffle<Byte> idx = IDX[w];
         if (w <= 25) {
             final IntVector sh = SH32[w];
             final int mask = (1 << w) - 1;
-            for (int i = 0; i < n; i += 16, in += 2L * w) {
+            for (int i = off, end = off + n; i < end; i += 16, in += 2L * w) {
                 final IntVector x = ByteVector.fromMemorySegment(B64, Olap.MEM, in, ByteOrder.LITTLE_ENDIAN).rearrange(idx).reinterpretAsInts();
                 x.lanewise(VectorOperators.LSHR, sh).and(mask).add(base).intoArray(out, i);
             }
         } else {
             final LongVector sh = SH64[w];
             final long mask = (1L << w) - 1;
-            for (int i = 0; i < n; i += 8, in += w) {
+            for (int i = off, end = off + n; i < end; i += 8, in += w) {
                 final LongVector x = ByteVector.fromMemorySegment(B64, Olap.MEM, in, ByteOrder.LITTLE_ENDIAN).rearrange(idx).reinterpretAsLongs();
                 ((IntVector) x.lanewise(VectorOperators.LSHR, sh).and(mask).convertShape(VectorOperators.L2I, I8, 0)).add(base).intoArray(out, i);
             }
@@ -175,5 +179,66 @@ final class Level {
     static long searchCandidates(long p, int m, byte c0, byte c1) {
         return ByteVector.fromMemorySegment(B64, Olap.MEM, p, ByteOrder.LITTLE_ENDIAN).eq(c0).toLong()
                 & ByteVector.fromMemorySegment(B64, Olap.MEM, p + m - 1, ByteOrder.LITTLE_ENDIAN).eq(c1).toLong();
+    }
+
+    // ------------------------------------------------------------------------------------------------ 5. produits scalaires
+    private static FloatVector floats(long a) { return FloatVector.fromMemorySegment(F16, Olap.MEM, a, ByteOrder.LITTLE_ENDIAN); }
+    /** Produit scalaire de deux vecteurs de VK lus à leurs adresses : seize voies dans un registre, multiplication et
+     *  addition fusionnées. */
+    static float dot(long a, long b) {
+        FloatVector s = FloatVector.zero(F16);
+        for (int k = 0; k < 4 * Olap.VK_DIM; k += 64) s = floats(a + k).fma(floats(b + k), s);
+        return s.reduceLanes(VectorOperators.ADD);
+    }
+    /** Produits scalaires de la requête x et de chacun des n vecteurs d'une tranche, à partir de l'adresse v ; la requête
+     *  reste dans huit registres. */
+    static void dots(long x, long v, int n, float[] out) {
+        final FloatVector x0 = floats(x), x1 = floats(x + 64), x2 = floats(x + 128), x3 = floats(x + 192);
+        final FloatVector x4 = floats(x + 256), x5 = floats(x + 320), x6 = floats(x + 384), x7 = floats(x + 448);
+        for (int i = 0; i < n; i++, v += 4L * Olap.VK_DIM) {
+            FloatVector s = x0.mul(floats(v));
+            s = x1.fma(floats(v + 64), s);
+            s = x2.fma(floats(v + 128), s);
+            s = x3.fma(floats(v + 192), s);
+            s = x4.fma(floats(v + 256), s);
+            s = x5.fma(floats(v + 320), s);
+            s = x6.fma(floats(v + 384), s);
+            s = x7.fma(floats(v + 448), s);
+            out[i] = s.reduceLanes(VectorOperators.ADD);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------ 6. somme préfixe
+    // Décalage des voies de 1, 2, 4 et 8 rangs vers le haut : une permutation, dont un masque met à zéro les premières voies.
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static final VectorShuffle<Integer>[] UP = new VectorShuffle[4];
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static final VectorMask<Integer>[] KEEP = new VectorMask[4];
+    static final VectorShuffle<Integer> LAST = VectorShuffle.fromOp(I16, j -> 15);
+    static {
+        for (int s = 0; s < 4; s++) {
+            final int k = 1 << s;
+            UP[s] = VectorShuffle.fromOp(I16, j -> j >= k ? j - k : j);
+            KEEP[s] = VectorMask.fromLong(I16, (0xFFFFL << k) & 0xFFFFL);
+        }
+    }
+    /** Deltas : out[off..off + n) porte les écarts d'un vecteur ; il reçoit ses valeurs, la première étant celle du
+     *  jalon. Seize valeurs à la fois : quatre additions du registre décalé de 1, 2, 4 puis 8 voies, plus la dernière
+     *  valeur du registre d'avant. Écrit des groupes entiers de 16. */
+    static void prefixSum(int[] out, int off, int n, int first) {
+        out[off] = first;
+        final VectorShuffle<Integer> u1 = UP[0], u2 = UP[1], u4 = UP[2], u8 = UP[3];
+        final VectorMask<Integer> k1 = KEEP[0], k2 = KEEP[1], k4 = KEEP[2], k8 = KEEP[3];
+        IntVector carry = IntVector.zero(I16);
+        for (int i = off, end = off + n; i < end; i += 16) {
+            IntVector x = IntVector.fromArray(I16, out, i);
+            x = x.add(x.rearrange(u1, k1));
+            x = x.add(x.rearrange(u2, k2));
+            x = x.add(x.rearrange(u4, k4));
+            x = x.add(x.rearrange(u8, k8));
+            x = x.add(carry);
+            x.intoArray(out, i);
+            carry = x.rearrange(LAST);
+        }
     }
 }

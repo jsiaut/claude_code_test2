@@ -10,14 +10,14 @@ public class GenUnpack {
         final StringBuilder b = new StringBuilder();
         b.append("// Code engendré par GenUnpack.java ; ne pas modifier.\n");
         b.append("final class UnpackGen {\n");
-        b.append("    /** Décode n valeurs de largeur w, par groupes entiers de 64, à partir de l'adresse in. */\n");
-        b.append("    static void unpack(long in, int[] out, int n, int base, int w) {\n        switch (w) {\n");
-        for (int w = 1; w <= 32; w++) b.append("            case " + w + " -> unpack" + w + "(in, out, n, base);\n");
+        b.append("    /** Décode n valeurs de largeur w, par groupes entiers de 64, de l'adresse in vers out[off..]. */\n");
+        b.append("    static void unpack(long in, int[] out, int off, int n, int base, int w) {\n        switch (w) {\n");
+        for (int w = 1; w <= 32; w++) b.append("            case " + w + " -> unpack" + w + "(in, out, off, n, base);\n");
         b.append("            default -> throw new IllegalArgumentException();\n        }\n    }\n");
         for (int w = 1; w <= 32; w++) {
             final long mask = (1L << w) - 1;
-            b.append("\n    private static void unpack" + w + "(long in, int[] out, int n, int base) {\n");
-            b.append("        for (int o = 0; o < n; o += 64, in += " + 8 * w + ") {\n");
+            b.append("\n    private static void unpack" + w + "(long in, int[] out, int off, int n, int base) {\n");
+            b.append("        for (int o = off, end = off + n; o < end; o += 64, in += " + 8 * w + ") {\n");
             for (int k = 0; k < w; k++) b.append("            final long w" + k + " = Olap.getLong(in" + (k == 0 ? "" : " + " + 8 * k) + ");\n");
             for (int j = 0; j < 64; j++) {
                 final int idx = j * w >> 6, sh = j * w & 63;

@@ -1,46 +1,46 @@
 // Code engendré par GenUnpack.java ; ne pas modifier.
 final class UnpackGen {
-    /** Décode n valeurs de largeur w, par groupes entiers de 64, à partir de l'adresse in. */
-    static void unpack(long in, int[] out, int n, int base, int w) {
+    /** Décode n valeurs de largeur w, par groupes entiers de 64, de l'adresse in vers out[off..]. */
+    static void unpack(long in, int[] out, int off, int n, int base, int w) {
         switch (w) {
-            case 1 -> unpack1(in, out, n, base);
-            case 2 -> unpack2(in, out, n, base);
-            case 3 -> unpack3(in, out, n, base);
-            case 4 -> unpack4(in, out, n, base);
-            case 5 -> unpack5(in, out, n, base);
-            case 6 -> unpack6(in, out, n, base);
-            case 7 -> unpack7(in, out, n, base);
-            case 8 -> unpack8(in, out, n, base);
-            case 9 -> unpack9(in, out, n, base);
-            case 10 -> unpack10(in, out, n, base);
-            case 11 -> unpack11(in, out, n, base);
-            case 12 -> unpack12(in, out, n, base);
-            case 13 -> unpack13(in, out, n, base);
-            case 14 -> unpack14(in, out, n, base);
-            case 15 -> unpack15(in, out, n, base);
-            case 16 -> unpack16(in, out, n, base);
-            case 17 -> unpack17(in, out, n, base);
-            case 18 -> unpack18(in, out, n, base);
-            case 19 -> unpack19(in, out, n, base);
-            case 20 -> unpack20(in, out, n, base);
-            case 21 -> unpack21(in, out, n, base);
-            case 22 -> unpack22(in, out, n, base);
-            case 23 -> unpack23(in, out, n, base);
-            case 24 -> unpack24(in, out, n, base);
-            case 25 -> unpack25(in, out, n, base);
-            case 26 -> unpack26(in, out, n, base);
-            case 27 -> unpack27(in, out, n, base);
-            case 28 -> unpack28(in, out, n, base);
-            case 29 -> unpack29(in, out, n, base);
-            case 30 -> unpack30(in, out, n, base);
-            case 31 -> unpack31(in, out, n, base);
-            case 32 -> unpack32(in, out, n, base);
+            case 1 -> unpack1(in, out, off, n, base);
+            case 2 -> unpack2(in, out, off, n, base);
+            case 3 -> unpack3(in, out, off, n, base);
+            case 4 -> unpack4(in, out, off, n, base);
+            case 5 -> unpack5(in, out, off, n, base);
+            case 6 -> unpack6(in, out, off, n, base);
+            case 7 -> unpack7(in, out, off, n, base);
+            case 8 -> unpack8(in, out, off, n, base);
+            case 9 -> unpack9(in, out, off, n, base);
+            case 10 -> unpack10(in, out, off, n, base);
+            case 11 -> unpack11(in, out, off, n, base);
+            case 12 -> unpack12(in, out, off, n, base);
+            case 13 -> unpack13(in, out, off, n, base);
+            case 14 -> unpack14(in, out, off, n, base);
+            case 15 -> unpack15(in, out, off, n, base);
+            case 16 -> unpack16(in, out, off, n, base);
+            case 17 -> unpack17(in, out, off, n, base);
+            case 18 -> unpack18(in, out, off, n, base);
+            case 19 -> unpack19(in, out, off, n, base);
+            case 20 -> unpack20(in, out, off, n, base);
+            case 21 -> unpack21(in, out, off, n, base);
+            case 22 -> unpack22(in, out, off, n, base);
+            case 23 -> unpack23(in, out, off, n, base);
+            case 24 -> unpack24(in, out, off, n, base);
+            case 25 -> unpack25(in, out, off, n, base);
+            case 26 -> unpack26(in, out, off, n, base);
+            case 27 -> unpack27(in, out, off, n, base);
+            case 28 -> unpack28(in, out, off, n, base);
+            case 29 -> unpack29(in, out, off, n, base);
+            case 30 -> unpack30(in, out, off, n, base);
+            case 31 -> unpack31(in, out, off, n, base);
+            case 32 -> unpack32(in, out, off, n, base);
             default -> throw new IllegalArgumentException();
         }
     }
 
-    private static void unpack1(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 8) {
+    private static void unpack1(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 8) {
             final long w0 = Olap.getLong(in);
             out[o + 0] = (int) (w0 & 0x1L) + base;
             out[o + 1] = (int) ((w0 >>> 1) & 0x1L) + base;
@@ -109,8 +109,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack2(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 16) {
+    private static void unpack2(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 16) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             out[o + 0] = (int) (w0 & 0x3L) + base;
@@ -180,8 +180,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack3(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 24) {
+    private static void unpack3(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 24) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -252,8 +252,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack4(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 32) {
+    private static void unpack4(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 32) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -325,8 +325,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack5(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 40) {
+    private static void unpack5(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 40) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -399,8 +399,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack6(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 48) {
+    private static void unpack6(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 48) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -474,8 +474,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack7(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 56) {
+    private static void unpack7(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 56) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -550,8 +550,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack8(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 64) {
+    private static void unpack8(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 64) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -627,8 +627,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack9(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 72) {
+    private static void unpack9(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 72) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -705,8 +705,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack10(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 80) {
+    private static void unpack10(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 80) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -784,8 +784,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack11(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 88) {
+    private static void unpack11(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 88) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -864,8 +864,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack12(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 96) {
+    private static void unpack12(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 96) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -945,8 +945,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack13(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 104) {
+    private static void unpack13(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 104) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -1027,8 +1027,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack14(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 112) {
+    private static void unpack14(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 112) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -1110,8 +1110,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack15(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 120) {
+    private static void unpack15(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 120) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -1194,8 +1194,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack16(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 128) {
+    private static void unpack16(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 128) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -1279,8 +1279,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack17(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 136) {
+    private static void unpack17(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 136) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -1365,8 +1365,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack18(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 144) {
+    private static void unpack18(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 144) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -1452,8 +1452,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack19(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 152) {
+    private static void unpack19(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 152) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -1540,8 +1540,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack20(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 160) {
+    private static void unpack20(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 160) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -1629,8 +1629,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack21(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 168) {
+    private static void unpack21(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 168) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -1719,8 +1719,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack22(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 176) {
+    private static void unpack22(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 176) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -1810,8 +1810,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack23(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 184) {
+    private static void unpack23(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 184) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -1902,8 +1902,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack24(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 192) {
+    private static void unpack24(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 192) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -1995,8 +1995,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack25(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 200) {
+    private static void unpack25(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 200) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -2089,8 +2089,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack26(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 208) {
+    private static void unpack26(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 208) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -2184,8 +2184,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack27(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 216) {
+    private static void unpack27(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 216) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -2280,8 +2280,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack28(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 224) {
+    private static void unpack28(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 224) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -2377,8 +2377,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack29(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 232) {
+    private static void unpack29(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 232) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -2475,8 +2475,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack30(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 240) {
+    private static void unpack30(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 240) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -2574,8 +2574,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack31(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 248) {
+    private static void unpack31(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 248) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
@@ -2674,8 +2674,8 @@ final class UnpackGen {
         }
     }
 
-    private static void unpack32(long in, int[] out, int n, int base) {
-        for (int o = 0; o < n; o += 64, in += 256) {
+    private static void unpack32(long in, int[] out, int off, int n, int base) {
+        for (int o = off, end = off + n; o < end; o += 64, in += 256) {
             final long w0 = Olap.getLong(in);
             final long w1 = Olap.getLong(in + 8);
             final long w2 = Olap.getLong(in + 16);
