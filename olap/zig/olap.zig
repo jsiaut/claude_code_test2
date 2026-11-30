@@ -13,6 +13,13 @@ const PBITS = 10; // bits de partition
 const VEC = 2048; // lignes d'un vecteur
 const CHUNK = 16384; // octets utiles d'un morceau de tampon de partition
 const BLOCK = 65536; // lignes d'un bloc : un morceau
+const STEP = 2048; // lignes entre deux jalons du format (blocs en plages ou en deltas)
+comptime {
+    if (VEC % STEP != 0) @compileError("un vecteur commence sur un jalon du format");
+}
+const VK_DIM = 128; // VK : composantes d'un vecteur
+const VK_K = 10; // VK : voisins gardés
+const VK_TILE = 64; // VK : vecteurs d'une tranche
 const NPART = 1 << PBITS; // partitions des grandes tables
 const MAXT = 64; // fils au plus
 const ARENA_BLOCK: usize = 32 << 20; // octets d'un bloc d'arène
@@ -163,8 +170,12 @@ const Counter = struct {
 };
 
 // ------------------------------------------------------------------------------------------------ colonnes
-const Entry = extern struct { min: i64, max: i64, data_off: u64, aux_off: u64, width: u32, count: u32 };
+const Entry = extern struct { min: i64, max: i64, data_off: u64, aux_off: u64, width: u32, count: u32, enc: u32, par: u32 };
+const ENC_FOR = 0; // autour du minimum
+const ENC_DICT = 1; // dictionnaire
+const ENC_RLE = 2; // plages ; 3 : deltas
 const Col = struct {
+    kind: u32 = 0,
     nrows: u64 = 0,
     nblocks: u64 = 0,
     aux_count: u64 = 0,
@@ -200,11 +211,12 @@ fn colOpen(table: []const u8, name: []const u8) Col {
         off += r;
     }
     _ = linux.close(fd);
-    if (!std.mem.eql(u8, base[0..4], "MSC1")) die("format");
+    if (!std.mem.eql(u8, base[0..4], "MSC2")) die("format");
     const h32: [*]const u32 = @ptrCast(base + 4);
     const h64: [*]const u64 = @ptrCast(base + 16);
     if (h32[2] != BLOCK) die("taille de bloc");
     return .{
+        .kind = h32[0],
         .nrows = h64[0],
         .nblocks = h64[1],
         .dir = @ptrCast(@alignCast(base + h64[2])),
@@ -309,22 +321,17 @@ const unpack_fn: [33]?UnpackFn = blk: {
     break :blk t;
 };
 
-/// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers (de 64 valeurs
-/// au niveau portable, de 16 au niveau spécialisé).
-fn unpack(c: *const Col, b: usize, start: usize, n: usize, out: [*]i32) void {
-    const e = &c.dir[b];
-    if (e.width == 0) {
-        @memset(out[0..n], @truncate(e.min));
+/// Décode n valeurs de w bits, compactées à partir du mot in, et leur ajoute base ; écrit des groupes entiers (de 64
+/// valeurs au niveau portable, de 16 au niveau spécialisé).
+inline fn unpackBits(in: [*]const u64, w: usize, n: usize, base: u32, out: [*]i32) void {
+    if (w == 0) {
+        @memset(out[0..n], @bitCast(base));
         return;
     }
-    unpack_fn[e.width].?(c.words(b) + start / 64 * e.width, out, n, @bitCast(@as(i32, @truncate(e.min))));
+    unpack_fn[w].?(in, out, n, base);
 }
-/// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
-fn unpackSel(c: *const Col, b: usize, noalias pos: []const i32, noalias out: [*]i32) void {
-    const e = &c.dir[b];
-    const in = c.words(b);
-    const w: u64 = e.width;
-    const base: u32 = @bitCast(@as(i32, @truncate(e.min)));
+/// Les mêmes valeurs aux positions pos (rangs à partir du mot in), dans l'ordre : out[i] est celle de pos[i].
+fn selBits(in: [*]const u64, w: u64, base: u32, noalias pos: []const i32, noalias out: [*]i32) void {
     if (w == 0) {
         @memset(out[0..pos.len], @bitCast(base));
         return;
@@ -336,6 +343,108 @@ fn unpackSel(c: *const Col, b: usize, noalias pos: []const i32, noalias out: [*]
         const sh: u6 = @intCast(bit & 63);
         const v = (in[idx] >> sh) | ((in[idx + 1] << 1) << (63 - sh));
         out[i] = @bitCast(@as(u32, @truncate(v & mask)) +% base);
+    }
+}
+/// Dictionnaire : chaque code devient sa valeur.
+inline fn dictMap(dict: [*]const i32, out: [*]i32, n: usize) void {
+    for (out[0..n]) |*x| x.* = dict[@as(u32, @bitCast(x.*))];
+}
+/// Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon.
+inline fn fillRuns(marks: [*]const u32, val: [*]const i32, end: [*]const u32, start: usize, n: usize, out: [*]i32) void {
+    const stop = start + n;
+    var r: usize = marks[start / STEP];
+    var row = start;
+    while (row < stop) : (r += 1) {
+        const e = @min(end[r], stop);
+        @memset(out[row - start .. e - start], val[r]);
+        row = e;
+    }
+}
+/// Voies décalées de k rangs vers le haut, les k premières à zéro.
+inline fn shiftLanes(x: @Vector(16, i32), comptime k: comptime_int) @Vector(16, i32) {
+    const idx: @Vector(16, i32) = comptime blk: {
+        var t: [16]i32 = undefined;
+        for (0..16) |j| t[j] = if (j >= k) j - k else -1;
+        break :blk t;
+    };
+    return @shuffle(i32, x, @as(@Vector(16, i32), @splat(0)), idx);
+}
+/// Deltas : out porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du jalon.
+/// Niveau spécialisé : seize valeurs à la fois, par quatre additions du registre décalé de 1, 2, 4 puis 8 voies, plus
+/// la dernière valeur du registre d'avant ; écrit des groupes entiers de 16.
+inline fn prefixSum(out: [*]i32, n: usize, first: i32) void {
+    out[0] = first;
+    if (!special) {
+        var v = first;
+        for (out[1..n]) |*x| {
+            v +%= x.*;
+            x.* = v;
+        }
+        return;
+    }
+    var carry: @Vector(16, i32) = @splat(0);
+    var i: usize = 0;
+    while (i < n) : (i += 16) {
+        var x: @Vector(16, i32) = out[i..][0..16].*;
+        x +%= shiftLanes(x, 1);
+        x +%= shiftLanes(x, 2);
+        x +%= shiftLanes(x, 4);
+        x +%= shiftLanes(x, 8);
+        x +%= carry;
+        out[i..][0..16].* = x;
+        carry = @splat(x[15]);
+    }
+}
+/// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de STEP si le bloc est en plages ou en
+/// deltas). Hors plages, écrit des groupes entiers.
+fn unpack(c: *const Col, b: usize, start: usize, n: usize, out: [*]i32) void {
+    const e = &c.dir[b];
+    const in = c.words(b);
+    const w: usize = e.width;
+    switch (e.enc) {
+        ENC_FOR => unpackBits(in + start / 64 * w, w, n, @bitCast(@as(i32, @truncate(e.min))), out),
+        ENC_DICT => { // le dictionnaire, complété à un mot, puis les codes
+            unpackBits(in + (e.par + 1) / 2 + start / 64 * w, w, n, 0, out);
+            dictMap(@ptrCast(in), out, n);
+        },
+        ENC_RLE => { // jalons, valeurs, fins
+            const marks: [*]const u32 = @ptrCast(in);
+            fillRuns(marks, @ptrCast(marks + BLOCK / STEP), marks + BLOCK / STEP + e.par, start, n, out);
+        },
+        else => { // deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts
+            const first: [*]const i32 = @ptrCast(in);
+            const dmin: u32 = @bitCast(first[BLOCK / STEP]);
+            const deltas = in + (BLOCK / STEP + 2) / 2;
+            var o: usize = 0;
+            while (o < n) : (o += STEP) { // vecteur par vecteur : chacun repart de son jalon
+                const m = @min(n - o, STEP);
+                unpackBits(deltas + (start + o) / 64 * w, w, m, dmin, out + o);
+                prefixSum(out + o, m, first[(start + o) / STEP]);
+            }
+        },
+    }
+}
+/// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
+/// Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp.
+fn unpackSel(c: *const Col, b: usize, noalias pos: []const i32, noalias out: [*]i32, noalias tmp: [*]i32) void {
+    const e = &c.dir[b];
+    const in = c.words(b);
+    if (e.enc == ENC_FOR) {
+        selBits(in, e.width, @bitCast(@as(i32, @truncate(e.min))), pos, out);
+    } else if (e.enc == ENC_DICT) {
+        selBits(in + (e.par + 1) / 2, e.width, 0, pos, out);
+        dictMap(@ptrCast(in), out, pos.len);
+    } else {
+        var cur: usize = std.math.maxInt(usize);
+        for (pos, 0..) |p32, i| {
+            const p: usize = @intCast(p32);
+            const v = p / STEP;
+            if (v != cur) {
+                cur = v;
+                unpack(c, b, v * STEP, @min(e.count - v * STEP, STEP), tmp);
+            }
+            out[i] = tmp[p % STEP];
+        }
     }
 }
 
@@ -762,6 +871,7 @@ const Scratch = struct {
     sel: [VEC + 16]i32,
     sel2: [VEC + 16]i32,
     pos: [VEC + 16]i32,
+    tmp: [STEP + 16]i32,
     x: [VEC]i64,
     y: [VEC]i64,
     h: [VEC]u64,
@@ -1076,13 +1186,13 @@ const T6 = struct {
                 unpack(&q.ship, b, st, n, &s.a);
                 const k = selBetween(&s.a, n, q.lo, q.hi - 1, st, &s.pos);
                 if (k == 0) continue;
-                unpackSel(&q.disc, b, s.pos[0..k], &s.b);
+                unpackSel(&q.disc, b, s.pos[0..k], &s.b, &s.tmp);
                 const k2 = keepBetween(&s.b, &s.pos, &s.b, k, 5, 7, &s.sel, &s.c);
                 if (k2 == 0) continue;
-                unpackSel(&q.qty, b, s.sel[0..k2], &s.d);
+                unpackSel(&q.qty, b, s.sel[0..k2], &s.d, &s.tmp);
                 const k3 = keepBetween(&s.d, &s.sel, &s.c, k2, std.math.minInt(i32), 2399, &s.sel2, &s.e);
                 if (k3 == 0) continue;
-                unpackSel(&q.ext, b, s.sel2[0..k3], &s.f);
+                unpackSel(&q.ext, b, s.sel2[0..k3], &s.f, &s.tmp);
                 for (s.f[0..k3], s.e[0..k3]) |price, disc| sum += @as(i64, price) * disc;
             }
         }
@@ -1178,7 +1288,7 @@ const T9 = struct {
             var i: usize = 0;
             while (i < k) : (i += VEC) {
                 const n = @min(k - i, VEC);
-                unpackSel(&q.p_partkey, b, s.rows[i..][0..n], &s.a);
+                unpackSel(&q.p_partkey, b, s.rows[i..][0..n], &s.a, &s.tmp);
                 for (s.a[0..n]) |key| l.push(key);
             }
         }
@@ -1195,8 +1305,8 @@ const T9 = struct {
                 unpack(&q.ps_partkey, b, st, n, &s.a);
                 const k = semi(&q.part, &q.fpart, s.a[0..n], st, &s.pos, &s.b);
                 if (k == 0) continue;
-                unpackSel(&q.ps_suppkey, b, s.pos[0..k], &s.c);
-                unpackSel(&q.ps_cost, b, s.pos[0..k], &s.d);
+                unpackSel(&q.ps_suppkey, b, s.pos[0..k], &s.c, &s.tmp);
+                unpackSel(&q.ps_cost, b, s.pos[0..k], &s.d, &s.tmp);
                 for (0..k) |i| {
                     l1.push((@as(i64, s.b[i]) << 32) | s.c[i]);
                     l2.push(s.d[i]);
@@ -1217,11 +1327,11 @@ const T9 = struct {
                 unpack(&q.l_partkey, b, st, n, &s.a);
                 const k = semi(&q.part, &q.fpart, s.a[0..n], st, &s.pos, &s.b);
                 if (k == 0) continue;
-                unpackSel(&q.l_suppkey, b, s.pos[0..k], &s.c);
-                unpackSel(&q.l_orderkey, b, s.pos[0..k], &s.d);
-                unpackSel(&q.l_qty, b, s.pos[0..k], &s.e);
-                unpackSel(&q.l_ext, b, s.pos[0..k], &s.f);
-                unpackSel(&q.l_disc, b, s.pos[0..k], &s.g);
+                unpackSel(&q.l_suppkey, b, s.pos[0..k], &s.c, &s.tmp);
+                unpackSel(&q.l_orderkey, b, s.pos[0..k], &s.d, &s.tmp);
+                unpackSel(&q.l_qty, b, s.pos[0..k], &s.e, &s.tmp);
+                unpackSel(&q.l_ext, b, s.pos[0..k], &s.f, &s.tmp);
+                unpackSel(&q.l_disc, b, s.pos[0..k], &s.g, &s.tmp);
                 if (special) { // les cases des deux tables sont préchargées pour tout le vecteur
                     for (0..k) |i| {
                         prefetch(&q.ps.cells[hash64(@bitCast((@as(i64, s.b[i]) << 32) | s.c[i])) & q.ps.mask]);
@@ -1457,9 +1567,9 @@ const T18 = struct {
                 unpack(&q.o_orderkey, b, st, n, &s.a);
                 const k = semi(&q.big, &q.fbig, s.a[0..n], st, &s.pos, &s.b);
                 if (k == 0) continue;
-                unpackSel(&q.o_custkey, b, s.pos[0..k], &s.c);
-                unpackSel(&q.o_orderdate, b, s.pos[0..k], &s.d);
-                unpackSel(&q.o_totalprice, b, s.pos[0..k], &s.e);
+                unpackSel(&q.o_custkey, b, s.pos[0..k], &s.c, &s.tmp);
+                unpackSel(&q.o_orderdate, b, s.pos[0..k], &s.d, &s.tmp);
+                unpackSel(&q.o_totalprice, b, s.pos[0..k], &s.e, &s.tmp);
                 for (0..k) |i| {
                     l[0].push(s.b[i]);
                     l[1].push(s.c[i]);
@@ -1503,7 +1613,7 @@ const T18 = struct {
                 unpack(&q.l_orderkey, b, st, n, &s.a);
                 const k = semi(&q.big, &q.fbig, s.a[0..n], st, &s.pos, &s.b);
                 if (k == 0) continue;
-                unpackSel(&q.l_qty, b, s.pos[0..k], &s.c);
+                unpackSel(&q.l_qty, b, s.pos[0..k], &s.c, &s.tmp);
                 for (s.b[0..k], s.c[0..k]) |key, qty| m.upsert(key).val += qty;
             }
         }
@@ -1878,9 +1988,9 @@ const CS = struct {
                     unpack(&q.counter, b, st, n, &s.b);
                     const k1 = selBetween(&s.b, n, 62, 62, st, &s.pos);
                     if (k1 == 0) continue;
-                    unpackSel(&q.date, b, s.pos[0..k1], &s.c);
-                    unpackSel(&q.dch, b, s.pos[0..k1], &s.d);
-                    unpackSel(&q.refresh, b, s.pos[0..k1], &s.e);
+                    unpackSel(&q.date, b, s.pos[0..k1], &s.c, &s.tmp);
+                    unpackSel(&q.dch, b, s.pos[0..k1], &s.d, &s.tmp);
+                    unpackSel(&q.refresh, b, s.pos[0..k1], &s.e, &s.tmp);
                     for (0..k1) |i| {
                         const j = @as(usize, @intCast(s.pos[i])) - st;
                         s.sel[k] = @intCast(j);
@@ -1994,6 +2104,118 @@ const C20 = struct {
     }
 };
 
+// ================================================================================================ VK
+// Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
+// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
+// requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
+// Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+
+/// Produit scalaire de deux vecteurs de VK, en simple précision. Niveau portable, huit voies : la composante k va à
+/// l'accumulateur k mod 8 ; c'est la forme qu'un compilateur vectorise sans avoir le droit de réordonner des
+/// additions flottantes (à seize voies, il prend des registres de 512 bits, plus lents ici qu'un registre de 256), et
+/// @mulAdd demande la fusion, que le langage ne fait pas de lui-même. Niveau spécialisé : seize voies dans un
+/// registre, multiplication et addition fusionnées.
+inline fn dot(a: *const [VK_DIM]f32, b: *const [VK_DIM]f32) f32 {
+    if (special) {
+        @setFloatMode(.optimized); // la réduction du registre peut s'ordonner en arbre
+        var acc: @Vector(16, f32) = @splat(0);
+        var k: usize = 0;
+        while (k < VK_DIM) : (k += 16) acc = @mulAdd(@Vector(16, f32), a[k..][0..16].*, b[k..][0..16].*, acc);
+        return @reduce(.Add, acc);
+    }
+    var s: [8]f32 = @splat(0);
+    var k: usize = 0;
+    while (k < VK_DIM) : (k += 8) {
+        for (0..8) |j| s[j] = @mulAdd(f32, a[k + j], b[k + j], s[j]);
+    }
+    var h: usize = 4;
+    while (h >= 1) : (h /= 2) { // réduction par moitiés : les voies j et j + h s'additionnent
+        for (0..h) |j| s[j] += s[j + h];
+    }
+    return s[0];
+}
+const Near = extern struct { d: f32, id: i32 };
+const Best = [VK_K]Near;
+const no_best: Best = @splat(.{ .d = std.math.inf(f32), .id = std.math.maxInt(i32) });
+inline fn nearBefore(d: f32, id: i32, x: *const Near) bool {
+    return d < x.d or (d == x.d and id < x.id);
+}
+inline fn nearInsert(b: *Best, d: f32, id: i32) void {
+    var j: usize = VK_K - 1;
+    while (j > 0 and nearBefore(d, id, &b[j - 1])) : (j -= 1) b[j] = b[j - 1];
+    b[j] = .{ .d = d, .id = id };
+}
+const VK = struct {
+    base: Col,
+    query: Col,
+    bv: [*]const [VK_DIM]f32 = undefined,
+    qv: [*]const [VK_DIM]f32 = undefined,
+    nq: usize = 0,
+    qn: [*]f32 = undefined,
+    best: [*]Best = undefined,
+    ctr: Counter = .{},
+
+    fn open() VK {
+        var q: VK = .{ .base = colOpen("base", "vec"), .query = colOpen("query", "vec") };
+        if (q.base.kind != 3 or q.query.kind != 3 or q.base.aux_count != VK_DIM or q.query.aux_count != VK_DIM) die("vecteurs");
+        q.bv = @ptrCast(@alignCast(q.base.data));
+        q.qv = @ptrCast(@alignCast(q.query.data));
+        q.nq = @intCast(q.query.nrows);
+        q.qn = @ptrCast(@alignCast(hugeAlloc(q.nq * @sizeOf(f32))));
+        q.best = @ptrCast(@alignCast(hugeAlloc(NT * q.nq * @sizeOf(Best))));
+        return q;
+    }
+    fn task(q: *VK, tid: usize) void {
+        const mine = q.best[tid * q.nq ..][0..q.nq];
+        @memset(mine, no_best);
+        const norm = arena[tid].array(f32, VEC);
+        while (q.ctr.take()) |m| {
+            const row = m * VEC;
+            const n: usize = @intCast(@min(q.base.nrows - row, VEC));
+            const v = q.bv + row;
+            for (0..n) |i| norm[i] = dot(&v[i], &v[i]);
+            var t: usize = 0;
+            while (t < n) : (t += VK_TILE) { // tranche de vecteurs qui tient dans le cache de premier niveau
+                const te = @min(t + VK_TILE, n);
+                for (0..q.nq) |qi| {
+                    const x = &q.qv[qi];
+                    const xn = q.qn[qi];
+                    const b = &mine[qi];
+                    for (t..te) |i| {
+                        const d = xn + norm[i] - 2.0 * dot(x, &v[i]);
+                        const id: i32 = @intCast(row + i);
+                        if (nearBefore(d, id, &b[VK_K - 1])) nearInsert(b, d, id);
+                    }
+                }
+            }
+        }
+    }
+    fn run(q: *VK) void {
+        for (0..q.nq) |i| q.qn[i] = dot(&q.qv[i], &q.qv[i]);
+        q.ctr.set((q.base.nrows + VEC - 1) / VEC);
+        pool.run(q, task);
+        for (0..q.nq) |qi| { // fusion des dix meilleurs de chaque fil
+            var top = no_best;
+            for (0..NT) |t| {
+                for (q.best[t * q.nq + qi]) |c| {
+                    if (nearBefore(c.d, c.id, &top[VK_K - 1])) nearInsert(&top, c.d, c.id);
+                }
+            }
+            for (top, 1..) |c, j| {
+                if (c.id == std.math.maxInt(i32)) break;
+                emitInt(qi);
+                emit("|");
+                emitInt(j);
+                emit("|");
+                emitInt(c.id);
+                emit("|");
+                emitInt(@as(i64, @intFromFloat(c.d)));
+                emit("\n");
+            }
+        }
+    }
+};
+
 // ================================================================================================ principal
 fn perform(comptime Q: type, q: *Q, name: []const u8, reps: usize, print: bool, out: *Io.Writer) void {
     pool.start(NT);
@@ -2065,5 +2287,9 @@ pub fn main(init: std.process.Init) !void {
         const q = alloc(C20);
         q.* = C20.open();
         perform(C20, q, name, reps, print, out);
+    } else if (eq(u8, name, "vk")) {
+        const q = alloc(VK);
+        q.* = VK.open();
+        perform(VK, q, name, reps, print, out);
     } else die("requête inconnue");
 }

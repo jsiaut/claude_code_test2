@@ -13,11 +13,14 @@
 |---|---|---|
 | Calcul d'expressions | décodage par routines spécialisées par largeur | comme la référence : routines engendrées à la compilation (`comptime`), les 64 affectations déroulées par `inline for` |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par `@Vector(16, i32)` et `@shuffle` |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit voies, et `@mulAdd` pour la fusion : à seize voies, le compilateur prend des registres de 512 bits, plus lents ici (0,93 s à un fil contre 0,71) ; au niveau spécialisé, `@Vector(16, f32)` et `@mulAdd` |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence |
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | comme la référence (`mmap` aligné sur 2 Mio, puis `madvise`) |
+| Localité | vecteurs lus sans copie, par tranches qui tiennent dans le cache de premier niveau | comme la référence |
 | Agrégation | tableau indexé par les codes de deux petites clés | comme la référence |
 | Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; tuples typés (`push(T, k)`, `tuples(T, c)`) |
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence (`extern struct`) |
@@ -25,6 +28,7 @@
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
 | Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence |
 | Ordre | tri par comparaison d'une partition qui tient dans le cache | comme la référence : `quickSort(comptime T, comptime less, …)`, la comparaison est une fonction `inline` connue à la compilation |
+| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | comme la référence |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | `std.Thread`, `std.Io.Mutex` et `std.Io.Condition`, `std.atomic.Value` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 

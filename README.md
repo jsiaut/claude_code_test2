@@ -266,7 +266,7 @@ tampons hors du tas, pas au langage. Le langage se voit dans la mémoire de dép
 | pascal | 2502 | 0 | 2440 | 13048 | pointeurs (^ et @) : 609 ; fonctions du système : 3 | 0 |
 | rust | 2365 | 272 | 0 | 17752 | unsafe : 191 ; accès sans borne : 23 ; fonctions du système : 1 | 91 |
 | swift | 1949 | 260 | 2488 | 15809 | pointeurs non vérifiés : 200 ; mémoire réinterprétée : 47 ; état partagé hors contrôle : 20 ; intrinsèques de clang, module Builtin : 16 | 109 |
-| zig | 1905 | 2 | 0 | 14323 | conversions de pointeurs : 42 ; appels du système : 9 ; assembleur : 3 | 35 |
+| zig | 2108 | 2 | 0 | 16065 | conversions de pointeurs : 55 ; appels du système : 9 ; assembleur : 3 | 45 |
 
 Lignes non vides hors commentaires ; octets du même texte compressé par zlib ; occurrences des constructions qui
 sortent de ce que le langage vérifie ou gère (`olap/tools/count.py`). Les vingt textes pèsent de 13 à 18 Ko
