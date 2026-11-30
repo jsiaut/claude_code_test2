@@ -1,13 +1,22 @@
 # OxCaml : liste de contrôle ([`SPEC.md`](../SPEC.md), 8)
 
-* **Chaîne** : OxCaml 5.4.0-ox7 (optimiseur flambda2), `ocamlopt -O3 -unsafe`.
+* **Chaîne** : OxCaml 5.4.0-ox7 (optimiseur flambda2), `ocamlopt -O3 -unsafe`. Trois modules : `Base` (ce que tout
+  partage), `Level` (les primitives à deux niveaux) et `Olap` (le programme).
 * **Bibliothèques tierces** : aucune (`unix` et `stdlib_upstream_compatible`, livrées avec le compilateur).
-* **Niveaux** : portable. Le niveau spécialisé n'est pas écrit ; le langage a pourtant des vecteurs explicites.
+* **Niveaux** : portable (`portable.ml`) et spécialisé (`special.ml`), compilés l'un ou l'autre sous le nom
+  `Level`. Le niveau spécialisé est en AVX2 : les primitives vectorielles du compilateur s'arrêtent à 256 bits, sans
+  masque d'un bit par voie ni compression. Spécialisés : le décodage (huit valeurs à la fois), le décodage aux
+  positions retenues (quatre à la fois, par rassemblement), la sélection (tassement par une table de permutations),
+  les expressions de T1, la recherche de sous-chaîne (32 positions à la fois), la répartition (tampons et écriture
+  non temporelle), le préchargement. **Non spécialisée : l'agrégation de T1**, dont les trente accumulateurs ne
+  tiennent pas dans les seize registres d'AVX2.
 * **Échappatoires** : colonnes, arènes, tables et tampons sont de la mémoire du système, désignée par son adresse
   et lue par les primitives d'adresse du compilateur (`caml_native_pointer_*`, `[@@builtin]` : une instruction
   chacune ; `build.sh` donne leurs symboles à l'éditeur de liens) ; fonctions de la bibliothèque C appelées
   directement, arguments en entiers de la machine (`aligned_alloc`, `madvise`, `memset`, `memcpy`, `memcmp`,
-  `pread`) ; `-unsafe` ; `Obj.magic` pour le descripteur de fichier.
+  `pread`) ; `-unsafe` ; `Obj.magic` pour le descripteur de fichier. Au niveau spécialisé : les types vectoriels non
+  boxés du langage (`int64x4#`, `int64x2#`), cinq primitives de lecture et d'écriture vectorielles dans les
+  tableaux, et trente-neuf primitives du compilateur déclarées une à une (`[@@builtin]`), chacune une instruction.
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -50,3 +59,26 @@
 * Les points d'arrêt que le compilateur pose dans chaque boucle (pour que le ramasse-miettes puisse arrêter les
   domaines) coûtent 1 à 3 % : ils sont gardés.
 * Dans cette version, les types non boxés s'écrivent `int64_u`, `int32_u` et `nativeint_u`.
+
+**Ce que le niveau spécialisé a appris** (30 novembre 2026, v7.2).
+
+* Le compilateur a les vecteurs et leurs instructions jusqu'à AVX2, mais aucune bibliothèque livrée avec lui ne les
+  nomme : chaque opération se déclare par le nom interne de sa primitive, et l'ordre de ses arguments s'établit par
+  essai (permutation : les rangs d'abord ; rassemblement : échelle, valeur de repli, adresse, rangs, masque). Une
+  primitive mal déclarée ne se signale pas : l'appel reste un appel, vers un symbole que `build.sh` met à zéro.
+* **Une écriture vectorielle à une adresse doit rendre `unit#`** (un type sans représentation), pas `unit` :
+  déclarée avec `unit`, elle fait échouer l'émetteur du compilateur sur une assertion. Rien ne le dit.
+* Pas de barrière d'écriture parmi les primitives : après les écritures non temporelles, une opération atomique
+  (exécutée verrouillée par le processeur) vide comme elle les tampons d'écriture combinée.
+* AVX2 change deux primitives. La permutation d'octets ne sort pas de sa moitié de registre : au décodage, chaque
+  moitié reçoit les 16 octets où commencent ses valeurs. Et sans compression, les positions retenues sont tassées
+  par une permutation lue dans une table, une entrée par masque de 8 bits.
+* T1 passait 42 % de son temps dans ses trois boucles d'expressions (profil), que le compilateur ne vectorise pas :
+  écrites en AVX2 (le produit de 64 bits y est fait de produits de 32), T1 passe de 2,57 à 1,95 fois le temps du
+  niveau spécialisé de C. Le reste est l'agrégation, restée scalaire.
+* Le saut des positions sans candidate rend la main à la boucle par mots de 8 octets, qui est la même aux deux
+  niveaux : une ligne du code commun, sous `special`. Une première forme, qui partageait cette boucle entre un pas
+  de 8 et un pas de 32, coûtait 10 % à C20 au niveau portable ; elle a été retirée.
+* Mesuré hors campagne, moyenne géométrique des onze requêtes : 1,47 fois le temps du niveau spécialisé de C à un
+  fil, 1,48 à quatre (de 1,25 pour C4 à 1,99 pour T1) ; ce niveau va 1,34 fois plus vite que le niveau portable,
+  qui est à 1,97.

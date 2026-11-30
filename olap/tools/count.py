@@ -17,7 +17,7 @@ import os, re, subprocess, sys, zlib
 
 OLAP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP = re.compile(r"(CHECKLIST\.md|build\.sh|go\.mod|\.csproj)$")
-SPECIAL = re.compile(r"(olap_special\.h(pp)?|special\.(rs|go|d|nim|odin|c3|swift|jl)|Special\.(java|cs)|olap_s\.zig|engine-level_s\.adb)$")
+SPECIAL = re.compile(r"(olap_special\.h(pp)?|special\.(rs|go|d|nim|odin|c3|swift|jl|ml)|Special\.(java|cs)|olap_s\.zig|engine-level_s\.adb)$")
 # Commentaires. Par défaut (C, C++, Rust, Go, Java, C#, Zig, D, Odin, C3, Swift, Chapel) : « // » jusqu'à la fin de la
 # ligne et « /* ... */ ».
 # Sinon, par langage : une liste d'expressions dont le texte reconnu est retiré ; quand l'expression a un groupe, il
@@ -84,6 +84,9 @@ SIMD = {
     "odin": r"\bsimd\.\w+|#simd\[|\bintrinsics\.(unaligned_load|unaligned_store|non_temporal_store|prefetch_read_data|count_ones)|_mm_sfence",
     "c3": r"\[<\d+>\]|\bswizzle\(|\bmem::(load|store)\(|\.comp_(eq|ge|le|lt)\(|\.mask_to_int\(|\bmath::select\(|@prefetch\(",
     "mojo": r"\b(I16|U16|I8|L8|W8|B64)\b|\bSIMD\[|\b(compressed_store|pack_bits|permute_bytes|stream_store|fetch)\(|\bprefetch\[",
+    "oxcaml": r"\b(get|set|ld|load)(128|256)q?\b|\bstore_nt\b|\b(splat|broadcast|low|const)(8|32|64)\b|\b(narrow|shuffle8|permute32|"
+              r"and256|or256|add32h?|add64|sub64|mul_even(_u)?|s[rl]lv(32|64)|s[rl]li64|cmpgt(32|64)|cmpeq8|movemask(8|32)|"
+              r"cvtsx|gather|candidates|prefetch(_addr)?)\b",
     "swift": r"\bSIMD\d+<|\b_mm\d*_\w+|\bBuiltin\.int_\w+|\b(bits|wide|narrow|maskedAdd|prefetch|searchCandidates)\(",
     "julia": r"\bVec\{|\bv(add|sub|mul|and|or|shl|shr|eq|ge|le|cast|widen|narrow|sum|fill|load|store)\("
              r"|\b(masked_add|permute_bytes|gather|compress_store|stream_store|sfence|prefetch)\(",

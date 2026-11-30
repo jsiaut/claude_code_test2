@@ -1,237 +1,16 @@
-(* v7 (docs/V7.md ; olap/SPEC.md) : banc OLAP en OxCaml, porté de la référence C (olap/c/olap.c), même architecture.
-   Niveau portable : aucune vectorisation explicite, aucune construction propre à une famille de processeurs.
+(* v7 (docs/V7.md ; olap/SPEC.md) : banc OLAP en OxCaml, porté de la référence C (olap/c/olap.c), même architecture,
+   aux deux niveaux. base.ml porte ce que tout partage (primitives d'adresse, mémoire, fils, colonnes) ; le module
+   Level, les primitives qui ont deux formes : portable.ml (aucune vectorisation explicite, aucune construction
+   propre à une famille de processeurs) ou special.ml, selon ce que build.sh compile sous ce nom.
 
    Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
      requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
      sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
-                le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
+                le FNV-1a 64 bits du résultat canonique, que --print écrit aussi. *)
+open Base
+open Level
 
-   Rien des données ne vit sur le tas du ramasse-miettes. Colonnes, arènes, tables et tampons sont de la mémoire du
-   système, désignée par son adresse (un entier) et lue par les primitives d'adresse du compilateur ; les vecteurs de
-   travail sont des tableaux d'entiers non boxés (int32_u, int64_u). Les entiers de 64 bits des données (hachages, clés,
-   sommes) sont des int64_u ; les indices, comptes et adresses sont des int. *)
-module I64 = Stdlib_upstream_compatible.Int64_u
-module I32 = Stdlib_upstream_compatible.Int32_u
-module N = Stdlib_upstream_compatible.Nativeint_u
-
-let pbits = 10                 (* bits de partition *)
-let vec = 2048                 (* lignes d'un vecteur *)
-let chunk = 16384              (* octets utiles d'un morceau de tampon de partition *)
-let block = 65536              (* lignes d'un bloc : un morceau *)
-let npart = 1 lsl pbits        (* partitions des grandes tables *)
-let maxt = 64                  (* fils au plus *)
-let arena_block = 32 lsl 20    (* octets d'un bloc d'arène *)
-let huge_page = 1 lsl 21       (* octets d'une page large *)
-let[@inline always] k1 () = #0x9E3779B97F4A7C15L
-let[@inline always] k2 () = #0xC2B2AE3D27D4EB4FL
-
-let die msg = prerr_endline ("olap : " ^ msg); exit 2
-
-(* ------------------------------------------------------------------------------------------------ primitives *)
-(* Tableaux d'éléments non boxés : les vecteurs de travail. *)
-external[@layout_poly] aget : ('a : any mod separable). 'a array -> int -> 'a = "%array_unsafe_get"
-external[@layout_poly] aset : ('a : any mod separable). 'a array -> int -> 'a -> unit = "%array_unsafe_set"
-external[@layout_poly] amake : ('a : any mod separable). int -> 'a -> 'a array = "%makearray_dynamic"
-let[@inline always] geta (a : int32_u array) i = I32.to_int (aget a i)
-let[@inline always] seta (a : int32_u array) i v = aset a i (I32.of_int v)
-
-(* Mémoire désignée par son adresse : le compilateur remplace ces fonctions par une instruction ([@@builtin]) ;
-   build.sh donne leurs symboles à l'éditeur de liens, sans code C. *)
-external ld64 : nativeint_u -> int64_u = "olap_unused" "caml_native_pointer_load_unboxed_int64"
-  [@@noalloc] [@@builtin] [@@no_effects]
-external st64 : nativeint_u -> int64_u -> unit = "olap_unused" "caml_native_pointer_store_unboxed_int64"
-  [@@noalloc] [@@builtin] [@@no_coeffects]
-external ld32 : nativeint_u -> int32_u = "olap_unused" "caml_native_pointer_load_unboxed_int32"
-  [@@noalloc] [@@builtin] [@@no_effects]
-external st32 : nativeint_u -> int32_u -> unit = "olap_unused" "caml_native_pointer_store_unboxed_int32"
-  [@@noalloc] [@@builtin] [@@no_coeffects]
-external ld8 : nativeint_u -> (int[@untagged]) = "olap_unused" "caml_native_pointer_load_unsigned_int8"
-  [@@noalloc] [@@builtin] [@@no_effects]
-external ctz : int64_u -> (int[@untagged]) = "olap_unused" "caml_int64_ctz_unboxed_to_untagged"
-  [@@noalloc] [@@builtin] [@@no_effects] [@@no_coeffects]
-let[@inline always] get64 a = ld64 (N.of_int a)
-let[@inline always] set64 a v = st64 (N.of_int a) v
-let[@inline always] get32 a = ld32 (N.of_int a)
-let[@inline always] set32 a v = st32 (N.of_int a) v
-let[@inline always] get8 a = ld8 (N.of_int a)
-let[@inline always] geti a = I64.to_int (get64 a)                  (* un mot de 64 bits lu comme un int *)
-let[@inline always] seti a v = set64 a (I64.of_int v)
-let[@inline always] geti32 a = I32.to_int (get32 a)                (* un mot de 32 bits, signé *)
-let[@inline always] seti32 a v = set32 a (I32.of_int v)
-
-(* Fonctions de la bibliothèque C, appelées directement : arguments et résultats sont des entiers de la machine. *)
-external c_aligned_alloc : (int[@untagged]) -> (int[@untagged]) -> (int[@untagged]) = "olap_unused" "aligned_alloc"
-  [@@noalloc]
-external c_madvise : (int[@untagged]) -> (int[@untagged]) -> (int[@untagged]) -> (int[@untagged])
-  = "olap_unused" "madvise" [@@noalloc]
-external c_memset : (int[@untagged]) -> (int[@untagged]) -> (int[@untagged]) -> (int[@untagged])
-  = "olap_unused" "memset" [@@noalloc]
-external c_memcpy : (int[@untagged]) -> (int[@untagged]) -> (int[@untagged]) -> (int[@untagged])
-  = "olap_unused" "memcpy" [@@noalloc]
-external c_memcmp : (int[@untagged]) -> (int[@untagged]) -> (int[@untagged]) -> (int32[@unboxed])
-  = "olap_unused" "memcmp" [@@noalloc]
-external c_pread : (int[@untagged]) -> (int[@untagged]) -> (int[@untagged]) -> (int[@untagged]) -> (int[@untagged])
-  = "olap_unused" "pread" [@@noalloc]
-
-(* ------------------------------------------------------------------------------------------------ mémoire, arènes *)
-(* Toute la mémoire des données (colonnes chargées, arènes) vient du système par zones alignées sur 2 Mio et
-   signalées comme pages larges : les accès dispersés (tampons de partition, tables, octets des chaînes) y coûtent
-   moins de défauts de TLB. *)
-let huge_alloc bytes =
-  let n = (bytes + huge_page - 1) land lnot (huge_page - 1) in
-  let p = c_aligned_alloc huge_page n in
-  if p = 0 then die "mémoire";
-  ignore (c_madvise p n 14);  (* MADV_HUGEPAGE *)
-  p
-
-(* Une arène par fil : allocation par déplacement d'un pointeur, remise à zéro du pointeur à chaque exécution ; la
-   mémoire est gardée d'une répétition à l'autre. Un bloc commence par 64 octets : suivant, capacité, octets pris. *)
-type arena = { mutable first : int; mutable acur : int }
-
-let rec arena_alloc a bytes =
-  let n = (bytes + 63) land lnot 63 in
-  let b = a.acur in
-  if b <> 0 && geti (b + 16) + n <= geti (b + 8) then begin
-    let used = geti (b + 16) in
-    seti (b + 16) (used + n);
-    b + 64 + used
-  end
-  else if b <> 0 && geti b <> 0 && geti (geti b + 8) >= n then begin
-    a.acur <- geti b;
-    seti (a.acur + 16) 0;
-    arena_alloc a bytes
-  end
-  else begin
-    let cap = if n > arena_block - 64 then n else arena_block - 64 in
-    let nb = huge_alloc (64 + cap) in
-    seti (nb + 8) cap;
-    seti (nb + 16) 0;
-    if b <> 0 then begin seti nb (geti b); seti b nb end else begin seti nb 0; a.first <- nb end;
-    a.acur <- nb;
-    arena_alloc a bytes
-  end
-
-let arena_reset a =
-  a.acur <- a.first;
-  if a.acur <> 0 then seti (a.acur + 16) 0
-
-(* ------------------------------------------------------------------------------------------------ fils persistants *)
-(* Un domaine par fil ; le fil principal est le fil 0. *)
-let pool_mu = Mutex.create ()
-let pool_work = Condition.create ()
-let pool_done = Condition.create ()
-let pool_fn : (int -> unit) ref = ref (fun _ -> ())
-let pool_gen = ref 0
-let pool_pending = ref 0
-let pool_n = ref 1
-
-let worker tid =
-  let seen = ref 0 in
-  while true do
-    Mutex.lock pool_mu;
-    while !pool_gen = !seen do Condition.wait pool_work pool_mu done;
-    seen := !pool_gen;
-    let fn = !pool_fn in
-    Mutex.unlock pool_mu;
-    fn tid;
-    Mutex.lock pool_mu;
-    decr pool_pending;
-    if !pool_pending = 0 then Condition.signal pool_done;
-    Mutex.unlock pool_mu
-  done
-
-let pool_start n =
-  pool_n := n;
-  for i = 1 to n - 1 do ignore (Domain.spawn (fun () -> worker i)) done
-
-(* Exécute fn sur tous les fils et attend la fin de tous. *)
-let run fn =
-  if !pool_n > 1 then begin
-    Mutex.lock pool_mu;
-    pool_fn := fn;
-    pool_pending := !pool_n - 1;
-    incr pool_gen;
-    Condition.broadcast pool_work;
-    Mutex.unlock pool_mu
-  end;
-  fn 0;
-  if !pool_n > 1 then begin
-    Mutex.lock pool_mu;
-    while !pool_pending <> 0 do Condition.wait pool_done pool_mu done;
-    Mutex.unlock pool_mu
-  end
-
-(* Compteur de morceaux partagé. *)
-let ctr_next = Atomic.make 0
-let ctr_n = ref 0
-let counter_set n = Atomic.set ctr_next 0; ctr_n := n
-let[@inline always] take () =
-  let i = Atomic.fetch_and_add ctr_next 1 in
-  if i < !ctr_n then i else -1
-
-(* ------------------------------------------------------------------------------------------------ colonnes *)
-(* Une entrée du répertoire des blocs occupe 40 octets : minimum, maximum, position des données, position dans la
-   zone annexe, largeur et compte (32 bits chacun). *)
-type col = { base : int; size : int; kind : int; vtype : int; nrows : int; nblocks : int; aux_count : int;
-             dir : int; data : int; aux : int }
-let no_col = { base = 0; size = 0; kind = 0; vtype = 0; nrows = 0; nblocks = 0; aux_count = 0; dir = 0; data = 0; aux = 0 }
-
-let data_dir = ref ""  (* répertoire des données *)
-
-let col_open table name =
-  let path = Printf.sprintf "%s/%s/%s.msc" !data_dir table name in
-  let fd = try Unix.openfile path [ Unix.O_RDONLY ] 0 with Unix.Unix_error (e, _, _) -> die (path ^ " : " ^ Unix.error_message e) in
-  let size = (Unix.fstat fd).Unix.st_size in
-  let base = huge_alloc size in  (* la colonne est lue en entier : données chaudes, en pages larges *)
-  let off = ref 0 in
-  while !off < size do
-    let r = c_pread (Obj.magic fd : int) (base + !off) (size - !off) !off in
-    if r <= 0 then die "lecture";
-    off := !off + r
-  done;
-  Unix.close fd;
-  if geti32 base <> 0x3143534D then die "format";  (* « MSC1 » *)
-  let h32 i = geti32 (base + 4 + 4 * i) and h64 i = geti (base + 16 + 8 * i) in
-  if h32 2 <> block then die "taille de bloc";
-  { base; size; kind = h32 0; vtype = h32 1; nrows = h64 0; nblocks = h64 1; dir = base + h64 2; data = base + h64 3;
-    aux = base + h64 4; aux_count = h64 5 }
-
-let[@inline always] e_min c b = geti (c.dir + 40 * b)
-let[@inline always] e_max c b = geti (c.dir + 40 * b + 8)
-let[@inline always] e_data_off c b = geti (c.dir + 40 * b + 16)
-let[@inline always] e_aux_off c b = geti (c.dir + 40 * b + 24)
-let[@inline always] e_width c b = geti32 (c.dir + 40 * b + 32)
-let[@inline always] e_count c b = geti32 (c.dir + 40 * b + 36)
-let[@inline always] block_words c b = c.data + e_data_off c b
-(* Octets des chaînes (genre 2) : la zone annexe ; ceux d'une colonne en dictionnaire suivent sa table de positions. *)
-let dict_pos c code = c.aux + 4 * (c.aux_count + 1) + geti32 (c.aux + 4 * code)
-let dict_len c code = geti32 (c.aux + 4 * code + 4) - geti32 (c.aux + 4 * code)
-
-(* ------------------------------------------------------------------------------------------------ décodage *)
-(* Les routines par largeur sont dans unpack_gen.ml. Décode n valeurs du bloc b à partir de la ligne start (multiple
-   de 64) ; écrit des groupes entiers de 64. *)
-let unpack c b start n (out : int32_u array) =
-  let w = e_width c b in
-  let base = I32.of_int (e_min c b) in
-  if w = 0 then for i = 0 to n - 1 do aset out i base done
-  else Unpack_gen.unpack w (block_words c b + 8 * (start / 64 * w)) out n base
-
-(* Décode les valeurs du bloc b aux positions pos (lignes dans le bloc, à partir du rang p0 du vecteur), dans
-   l'ordre : out[i] est celle de pos[p0 + i]. *)
-let[@inline always] unpack_sel c b (pos : int32_u array) p0 n (out : int32_u array) =
-  let w = e_width c b in
-  let base = I32.of_int (e_min c b) in
-  if w = 0 then for i = 0 to n - 1 do aset out i base done
-  else begin
-    let inp = block_words c b in
-    let mask = I64.sub (I64.shift_left #1L w) #1L in
-    for i = 0 to n - 1 do
-      let bit = geta pos (p0 + i) * w in
-      let a = inp + 8 * (bit lsr 6) and sh = bit land 63 in
-      let v = I64.logor (I64.shift_right_logical (get64 a) sh) (I64.shift_left (I64.shift_left (get64 (a + 8)) 1) (63 - sh)) in
-      aset out i (I32.add (I64.to_int32_u (I64.logand v mask)) base)
-    done
-  end
+let ahead = 16  (* tuples d'avance pour le préchargement du niveau spécialisé *)
 
 (* ------------------------------------------------------------------------------------------------ hachage *)
 let[@inline always] rotl x r = I64.logor (I64.shift_left x r) (I64.shift_right_logical x (64 - r))
@@ -413,89 +192,6 @@ let[@inline always] smap_add m hash ikey ref len =
     else i <- (i + 1) land mask
   done
 
-(* ------------------------------------------------------------------------------------------------ sélection, T1 *)
-(* Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement. *)
-let[@inline always] sel_between (v : int32_u array) n lo hi base (pos : int32_u array) =
-  let mutable k = 0 in
-  for i = 0 to n - 1 do
-    let x = geta v i in
-    seta pos k (base + i);
-    k <- k + (Bool.to_int (x >= lo) land Bool.to_int (x <= hi))
-  done;
-  k
-
-(* Parmi n entrées (position, charge) : garde celles dont la valeur v[i] est entre lo et hi. *)
-let[@inline always] keep_between (v : int32_u array) (pos_in : int32_u array) (pay_in : int32_u array) n lo hi
-    (pos_out : int32_u array) (pay_out : int32_u array) =
-  let mutable k = 0 in
-  for i = 0 to n - 1 do
-    let x = geta v i in
-    aset pos_out k (aget pos_in i);
-    aset pay_out k (aget pay_in i);
-    k <- k + (Bool.to_int (x >= lo) land Bool.to_int (x <= hi))
-  done;
-  k
-
-(* Agrégation de T1 : un vecteur de n lignes dans le tableau des six groupes (8 mots par groupe : quantité, prix,
-   prix remisé, prix taxé, remise, compte) ; filter : seules comptent les lignes dont la date (ship) ne dépasse pas
-   cut (vecteur de sélection dans sel). *)
-let[@inline always] t1_add (agg : int64_u array) (grp : int32_u array) (qty : int32_u array) (ext : int32_u array)
-    (disc : int32_u array) (dp : int64_u array) (ch : int64_u array) i =
-  let g = 8 * geta grp i in
-  aset agg g (I64.add (aget agg g) (I64.of_int32_u (aget qty i)));
-  aset agg (g + 1) (I64.add (aget agg (g + 1)) (I64.of_int32_u (aget ext i)));
-  aset agg (g + 2) (I64.add (aget agg (g + 2)) (aget dp i));
-  aset agg (g + 3) (I64.add (aget agg (g + 3)) (aget ch i));
-  aset agg (g + 4) (I64.add (aget agg (g + 4)) (I64.of_int32_u (aget disc i)));
-  aset agg (g + 5) (I64.add (aget agg (g + 5)) #1L)
-
-let t1_aggregate agg grp qty ext disc dp ch filter (ship : int32_u array) cut n (sel : int32_u array) =
-  if not filter then for i = 0 to n - 1 do t1_add agg grp qty ext disc dp ch i done
-  else begin
-    let k = sel_between ship n min_int cut 0 sel in
-    for j = 0 to k - 1 do t1_add agg grp qty ext disc dp ch (geta sel j) done
-  end
-
-(* ------------------------------------------------------------------------------------------------ partitions *)
-(* Tampons d'un fil : pour chaque partition, une liste de morceaux de CHUNK octets pris dans son arène. Un morceau
-   commence par 64 octets : suivant, octets pris (32 bits). *)
-type parts = { pcur : int array; plim : int array; phead : int array; ptail : int array; mutable tsize : int; parena : arena }
-
-let parts_init p tsize =
-  Array.fill p.pcur 0 npart 0;
-  Array.fill p.plim 0 npart 0;
-  Array.fill p.phead 0 npart 0;
-  Array.fill p.ptail 0 npart 0;
-  p.tsize <- tsize
-
-let parts_chunk p k =
-  let c = arena_alloc p.parena (64 + chunk) in
-  seti c 0;
-  seti32 (c + 8) 0;
-  let t = Array.unsafe_get p.ptail k in
-  if t <> 0 then begin
-    seti32 (t + 8) (Array.unsafe_get p.pcur k - (t + 64));
-    seti t c
-  end
-  else Array.unsafe_set p.phead k c;
-  Array.unsafe_set p.ptail k c;
-  Array.unsafe_set p.pcur k (c + 64);
-  Array.unsafe_set p.plim k (c + 64 + chunk / p.tsize * p.tsize);
-  c + 64
-
-(* Rend l'adresse du prochain tuple de la partition k. *)
-let[@inline always] parts_push p (cur : int array) (lim : int array) tsize k =
-  let t = Array.unsafe_get cur k in
-  let t = if t = Array.unsafe_get lim k then parts_chunk p k else t in
-  Array.unsafe_set cur k (t + tsize);
-  t
-
-let parts_close p =
-  for k = 0 to npart - 1 do
-    let t = Array.unsafe_get p.ptail k in
-    if t <> 0 then seti32 (t + 8) (Array.unsafe_get p.pcur k - (t + 64))
-  done
-
 let parts_count (ps : parts array) nt k =
   let n = ref 0 in
   for t = 0 to nt - 1 do
@@ -518,11 +214,7 @@ let make_scratch n nb =
     x = w (); y = w (); h = w (); len = amake nb #0l; rows = amake nb #0l }
 
 let nt = ref 1
-let arenas = Array.init maxt (fun _ -> { first = 0; acur = 0 })
 let scratch = Array.make maxt (make_scratch 0 0)
-let make_parts t =
-  { pcur = Array.make npart 0; plim = Array.make npart 0; phead = Array.make npart 0; ptail = Array.make npart 0;
-    tsize = 0; parena = arenas.(t) }
 let parts = Array.init maxt make_parts
 let parts2 = Array.init maxt make_parts
 (* Les enregistrements modifiables d'un fil (table, liste, dix premiers) sont créés par sa tâche : alloués d'avance
@@ -591,6 +283,9 @@ let search_block buf nbytes (len : int32_u array) needle (rows : int32_u array) 
   let mutable i = 0 in
   while i < stop do
     let mutable cand = #0L in
+    (* niveau spécialisé : les positions sans candidate sont sautées par registres entiers, jusqu'au groupe de huit
+       positions où est la première candidate ; la suite est la même aux deux niveaux *)
+    if special then i <- search_skip buf i m nbytes n0 n1;
     (* boucle serrée sur les mots sans candidate *)
     while i + 8 <= stop
           && (cand <- zero_bytes (I64.logor (I64.logxor (get64 (buf + i)) first) (I64.logxor (get64 (buf + i + m - 1)) last));
@@ -671,6 +366,26 @@ let top_add bytes t count ikey len ref =
 let[@inline always] vec_n count st = if count - st < vec then count - st else vec
 
 (* ================================================================================================ T1 (TPC-H Q1) *)
+(* Agrégation de T1 : un vecteur de n lignes dans le tableau des six groupes (8 mots par groupe : quantité, prix,
+   prix remisé, prix taxé, remise, compte) ; filter : seules comptent les lignes dont la date (ship) ne dépasse pas
+   cut (vecteur de sélection dans sel). Commune aux deux niveaux : seule sa sélection change. *)
+let[@inline always] t1_add (agg : int64_u array) (grp : int32_u array) (qty : int32_u array) (ext : int32_u array)
+    (disc : int32_u array) (dp : int64_u array) (ch : int64_u array) i =
+  let g = 8 * geta grp i in
+  aset agg g (I64.add (aget agg g) (I64.of_int32_u (aget qty i)));
+  aset agg (g + 1) (I64.add (aget agg (g + 1)) (I64.of_int32_u (aget ext i)));
+  aset agg (g + 2) (I64.add (aget agg (g + 2)) (aget dp i));
+  aset agg (g + 3) (I64.add (aget agg (g + 3)) (aget ch i));
+  aset agg (g + 4) (I64.add (aget agg (g + 4)) (I64.of_int32_u (aget disc i)));
+  aset agg (g + 5) (I64.add (aget agg (g + 5)) #1L)
+
+let t1_aggregate agg grp qty ext disc dp ch filter (ship : int32_u array) cut n (sel : int32_u array) =
+  if not filter then for i = 0 to n - 1 do t1_add agg grp qty ext disc dp ch i done
+  else begin
+    let k = sel_between ship n min_int cut 0 sel in
+    for j = 0 to k - 1 do t1_add agg grp qty ext disc dp ch (geta sel j) done
+  end
+
 type t1_state = { mutable q1_ship : col; mutable q1_rf : col; mutable q1_ls : col; mutable q1_qty : col;
                   mutable q1_ext : col; mutable q1_disc : col; mutable q1_tax : col; mutable q1_cut : int;
                   q1_agg : int64_u array }
@@ -699,9 +414,7 @@ let t1_task tid =
         unpack ext b st n vd;
         unpack disc b st n ve;
         unpack tax b st n vf;
-        for i = 0 to n - 1 do aset vx i (I64.mul (I64.of_int32_u (aget vd i)) (I64.of_int (100 - geta ve i))) done;
-        for i = 0 to n - 1 do aset vy i (I64.mul (aget vx i) (I64.of_int (100 + geta vf i))) done;
-        for i = 0 to n - 1 do seta vg i ((geta va i * 2) + geta vb i) done;
+        t1_exprs vd ve vf va vb vx vy vg n;
         if not all then unpack ship b st n s.pos;
         t1_aggregate agg vg s.c vd ve vx vy (not all) s.pos cut n s.sel;
         st <- st + vec
@@ -907,6 +620,12 @@ let t9_line_task tid =
           unpack_sel l_qty b s.pos 0 k s.e;
           unpack_sel l_ext b s.pos 0 k s.f;
           unpack_sel l_disc b s.pos 0 k s.g;
+          if special then  (* les cases des deux tables sont préchargées pour tout le vecteur *)
+            for i = 0 to k - 1 do
+              let supp = geta s.c i in
+              prefetch (t9.ps.cells + 16 * slot (hash_int ((geta s.b i lsl 32) lor supp)) t9.ps.mask);
+              prefetch (t9.supp.cells + 16 * slot (hash_int supp) t9.supp.mask)
+            done;
           for i = 0 to k - 1 do
             let supp = geta s.c i and okey = aget s.d i in
             let cost = geti (map_find t9.ps (I64.of_int ((geta s.b i lsl 32) lor supp)) + 8) in
@@ -993,6 +712,8 @@ let t9_join_task tid =
             let mutable p = c + 64 in
             let e = c + 64 + geti32 (c + 8) in
             while p < e do
+              if special && p + 8 * ahead < e then
+                prefetch (m.cells + 16 * slot (hash64 (I64.of_int32_u (get32 (p + 8 * ahead)))) m.mask);
               let cell = map_find m (I64.of_int32_u (get32 p)) in
               if cell <> 0 then begin
                 let year = year_of (geti32 (p + 4)) in
@@ -1165,6 +886,8 @@ let t18_agg_task tid =  (* une partition : somme par commande ; garde celles de 
           let mutable p = c + 64 in
           let e = c + 64 + geti32 (c + 8) in
           while p < e do
+            if special && p + 8 * ahead < e then
+              prefetch (m.cells + 16 * slot (hash64 (I64.of_int32_u (get32 (p + 8 * ahead)))) m.mask);
             let sum = map_upsert m (I64.of_int32_u (get32 p)) + 8 in
             set64 sum (I64.add (get64 sum) (I64.of_int32_u (get32 (p + 4))));
             p <- p + 8
@@ -1593,6 +1316,7 @@ let c4_count_task tid =
           let mutable p = c + 64 in
           let e = c + 64 + geti32 (c + 8) in
           while p < e do
+            if special && p + 8 * ahead < e then prefetch (m.cells + 16 * slot (hash64 (get64 (p + 8 * ahead))) m.mask);
             let key = get64 p in
             (* la valeur qui marque les cases vides est comptée à part *)
             if I64.equal key (-#1L) then minus1 <- 1 else ignore (map_upsert m key);
@@ -1722,6 +1446,14 @@ let cs_agg_task tid =
           let mutable p = c + 64 in
           let e = c + 64 + geti32 (c + 8) in
           while p < e do
+            if special && p + 32 * ahead < e then begin
+              (* à ahead tuples : la case et les octets du tuple ; à mi-distance : les octets de la case *)
+              let far = p + 32 * ahead and h = get64 (p + 16 * ahead) in
+              prefetch (m.scells + 32 * slot (get64 far) m.smask);
+              prefetch (bytes + geti (far + 16));
+              let c = m.scells + 32 * slot h m.smask in
+              if I64.equal (get64 c) h then prefetch (bytes + geti (c + 16))
+            end;
             smap_add m (get64 p) (get64 (p + 8)) (geti (p + 16)) (geti32 (p + 24));
             p <- p + 32
           done;
@@ -1803,7 +1535,7 @@ let () =
   data_dir := args.(4);
   let print = Array.length args > 5 && args.(5) = "--print" in
   if !nt < 1 || !nt > maxt then die "nombre de fils";
-  for t = 0 to !nt - 1 do scratch.(t) <- make_scratch vec block done;
+  for t = 0 to !nt - 1 do scratch.(t) <- make_scratch (vec + 16) (block + 16) done;  (* 16 cases de marge *)
   let run_query =
     match q with
     | "t1" -> t1_open (); t1_run
@@ -1827,7 +1559,7 @@ let () =
     run_query ();
     let dt = Unix.gettimeofday () -. t0 in
     let text = Buffer.contents res in
-    Printf.printf "RESULT;%s;p;%d;%d;%.6f;%016Lx\n" q !nt r dt (I64.to_int64 (fnv1a text));
+    Printf.printf "RESULT;%s;%s;%d;%d;%.6f;%016Lx\n" q level !nt r dt (I64.to_int64 (fnv1a text));
     if print && r = reps - 1 then print_string text;
     flush stdout
   done;
