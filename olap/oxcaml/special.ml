@@ -11,7 +11,11 @@
      3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 32 positions à la fois, pour
         sauter d'un trait celles d'où ne part aucune candidate ;
      4. répartition : un tampon de 64 octets par partition, vidé par deux écritures non temporelles ;
-     5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.ml, sous special).
+     5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.ml, sous special) ;
+     6. produit scalaire de VK : huit voies par registre, deux registres, multiplication et addition fusionnées.
+
+   La somme préfixe des blocs en deltas reste scalaire : à 256 bits, décaler les voies demande une permutation et un
+   masque par addition.
 
    Chaque opération vectorielle est une primitive du compilateur ([@@builtin]) déclarée ici : il remplace l'appel par
    une instruction. Les vecteurs sont des valeurs non boxées ; un seul type par taille sert à toutes les largeurs de
@@ -58,6 +62,14 @@ external permute32 : v -> v -> v = "olap_unused" "caml_avx2_vec256_permutev_32" 
 external and256 : v -> v -> v = "olap_unused" "caml_avx_vec256_and" [@@noalloc] [@@builtin]
 external or256 : v -> v -> v = "olap_unused" "caml_avx_vec256_or" [@@noalloc] [@@builtin]
 external add32 : v -> v -> v = "olap_unused" "caml_avx2_int32x8_add" [@@noalloc] [@@builtin]
+external fmadd8 : v -> v -> v -> v = "olap_unused" "caml_fma_float32x8_mul_add" [@@noalloc] [@@builtin]  (* a x b + c *)
+external addf8 : v -> v -> v = "olap_unused" "caml_avx_float32x8_add" [@@noalloc] [@@builtin]
+external mulf8 : v -> v -> v = "olap_unused" "caml_avx_float32x8_mul" [@@noalloc] [@@builtin]
+external addf4 : h -> h -> h = "olap_unused" "caml_sse_float32x4_add" [@@noalloc] [@@builtin]
+external haddf4 : h -> h -> h = "olap_unused" "caml_sse3_float32x4_hadd" [@@noalloc] [@@builtin]
+external high128 : (int[@untagged]) -> v -> h = "olap_unused" "caml_avx_vec256_extract_128" [@@noalloc] [@@builtin]
+external high_to_low : h -> h -> h = "olap_unused" "caml_sse_vec128_high_64_to_low_64" [@@noalloc] [@@builtin]
+external low_float : h -> F32.t = "olap_unused" "caml_float32x4_low_to_float32" [@@noalloc] [@@builtin]
 external add32h : h -> h -> h = "olap_unused" "caml_sse2_int32x4_add" [@@noalloc] [@@builtin]
 external add64 : v -> v -> v = "olap_unused" "caml_avx2_int64x4_add" [@@noalloc] [@@builtin]
 external sub64 : v -> v -> v = "olap_unused" "caml_avx2_int64x4_sub" [@@noalloc] [@@builtin]
@@ -114,22 +126,23 @@ let utab =
   done;
   t
 
-(* Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 8. *)
-let unpack c b start n (out : int32_u array) =
-  let w = e_width c b in
-  let base = splat32 (e_min c b) in
-  let mutable i = 0 in
+(* Décode n valeurs de w bits, compactées à partir de l'adresse inp, vers out à partir du rang off, et leur ajoute
+   base ; écrit des groupes entiers de 8. *)
+let unpack_bits inp w n base (out : int32_u array) off =
+  let base = splat32 base in
+  let mutable i = off in
+  let stop = off + n in
   if w = 0 then
-    while i < n do
+    while i < stop do
       set256 out i base;
       i <- i + 8
     done
   else begin
     let e = utab + 128 * w in
-    let mutable p = block_words c b + 8 * (start / 64 * w) in
+    let mutable p = inp in
     if w <= 25 then begin
       let idx = ld256 e and sh = ld256 (e + 32) and mask = splat32 ((1 lsl w) - 1) and second = (4 * w) lsr 3 in
-      while i < n do
+      while i < stop do
         let x = shuffle8 (insert 1 (wide (ld128 p)) (ld128 (p + second))) idx in
         set256 out i (add32 (and256 (srlv32 x sh) mask) base);
         p <- p + w;
@@ -140,7 +153,7 @@ let unpack c b start n (out : int32_u array) =
       let idx0 = ld256 e and sh0 = ld256 (e + 32) and idx1 = ld256 (e + 64) and sh1 = ld256 (e + 96) in
       let mask = splat64 ((1 lsl w) - 1) and base = low base in
       let o1 = (2 * w) lsr 3 and o2 = (4 * w) lsr 3 and o3 = (6 * w) lsr 3 in
-      while i < n do
+      while i < stop do
         let x0 = shuffle8 (insert 1 (wide (ld128 p)) (ld128 (p + o1))) idx0 in
         let x1 = shuffle8 (insert 1 (wide (ld128 (p + o2))) (ld128 (p + o3))) idx1 in
         set128 out i (add32h (narrow (and256 (srlv64 x0 sh0) mask)) base);
@@ -151,19 +164,17 @@ let unpack c b start n (out : int32_u array) =
     end
   end
 
-(* Décode les valeurs du bloc b aux positions pos (lignes dans le bloc, à partir du rang p0 du vecteur), dans
+(* Les mêmes valeurs aux positions pos (rangs à partir de l'adresse inp, lus à partir du rang p0 du vecteur), dans
    l'ordre : out[i] est celle de pos[p0 + i]. Quatre positions à la fois : les deux mots où tient chaque valeur
    sont lus par rassemblement, dans les seules voies qui portent une ligne. *)
-let[@inline always] unpack_sel c b (pos : int32_u array) p0 n (out : int32_u array) =
-  let w = e_width c b in
+let[@inline always] sel_bits inp w base (pos : int32_u array) p0 n (out : int32_u array) =
   if w = 0 then begin
-    let base = I32.of_int (e_min c b) in
+    let base = I32.of_int base in
     for i = 0 to n - 1 do aset out i base done
   end
   else begin
-    let inp = block_words c b in
     let word = N.of_int inp and next = N.of_int (inp + 8) in
-    let vw = splat64 w and mask = splat64 ((1 lsl w) - 1) and base = low (splat32 (e_min c b)) in
+    let vw = splat64 w and mask = splat64 ((1 lsl w) - 1) and base = low (splat32 base) in
     let c63 = splat64 63 and zero = splat64 0 and iota = const64 #0L #1L #2L #3L in
     let mutable i = 0 in
     while i < n do
@@ -175,6 +186,48 @@ let[@inline always] unpack_sel c b (pos : int32_u array) p0 n (out : int32_u arr
       i <- i + 4
     done
   end
+
+(* Deltas : out porte, à partir du rang off, les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première
+   étant celle du jalon. *)
+let prefix_sum (out : int32_u array) off n first =
+  let mutable v = first in
+  seta out off first;
+  for i = off + 1 to off + n - 1 do
+    v <- v + geta out i;
+    seta out i v
+  done
+
+(* ------------------------------------------------------------------------------------------------ 6. produit scalaire *)
+(* Les vecteurs de VK sont lus en place : leur adresse. *)
+type vecs = int
+
+let vecs_of_col c = c.data
+
+(* Produit scalaire du vecteur de rang i de a et du vecteur de rang j de b : seize voies dans deux registres de
+   256 bits, multiplication et addition fusionnées ; puis réduction par moitiés. Les huit pas sont écrits : le
+   compilateur ne déroule pas de boucle. *)
+let[@inline always] dot (a : vecs) i (b : vecs) j =
+  let x = N.of_int (a + 4 * vk_dim * i) and y = N.of_int (b + 4 * vk_dim * j) in  (* adresses de la machine *)
+  let s = mulf8 (load256 x) (load256 y) in
+  let t = mulf8 (load256 (N.add x #32n)) (load256 (N.add y #32n)) in
+  let s = fmadd8 (load256 (N.add x #64n)) (load256 (N.add y #64n)) s in
+  let t = fmadd8 (load256 (N.add x #96n)) (load256 (N.add y #96n)) t in
+  let s = fmadd8 (load256 (N.add x #128n)) (load256 (N.add y #128n)) s in
+  let t = fmadd8 (load256 (N.add x #160n)) (load256 (N.add y #160n)) t in
+  let s = fmadd8 (load256 (N.add x #192n)) (load256 (N.add y #192n)) s in
+  let t = fmadd8 (load256 (N.add x #224n)) (load256 (N.add y #224n)) t in
+  let s = fmadd8 (load256 (N.add x #256n)) (load256 (N.add y #256n)) s in
+  let t = fmadd8 (load256 (N.add x #288n)) (load256 (N.add y #288n)) t in
+  let s = fmadd8 (load256 (N.add x #320n)) (load256 (N.add y #320n)) s in
+  let t = fmadd8 (load256 (N.add x #352n)) (load256 (N.add y #352n)) t in
+  let s = fmadd8 (load256 (N.add x #384n)) (load256 (N.add y #384n)) s in
+  let t = fmadd8 (load256 (N.add x #416n)) (load256 (N.add y #416n)) t in
+  let s = fmadd8 (load256 (N.add x #448n)) (load256 (N.add y #448n)) s in
+  let t = fmadd8 (load256 (N.add x #480n)) (load256 (N.add y #480n)) t in
+  let s8 = addf8 s t in
+  let s4 = addf4 (low s8) (high128 1 s8) in
+  let s2 = addf4 s4 (high_to_low s4 s4) in
+  low_float (haddf4 s2 s2)
 
 (* ------------------------------------------------------------------------------------------------ 1. sélection *)
 (* Tassement : pour chaque masque de 8 bits, les rangs de ses bits à un, dans l'ordre ; la permutation qui les lit

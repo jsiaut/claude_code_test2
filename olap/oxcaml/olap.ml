@@ -4,13 +4,79 @@
    propre à une famille de processeurs) ou special.ml, selon ce que build.sh compile sous ce nom.
 
    Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-     requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+     requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench) vk (SIFT1M)
      sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
                 le FNV-1a 64 bits du résultat canonique, que --print écrit aussi. *)
 open Base
 open Level
 
 let ahead = 16  (* tuples d'avance pour le préchargement du niveau spécialisé *)
+
+(* ------------------------------------------------------------------------------------------------ encodages *)
+(* Dictionnaire : chaque code devient sa valeur. *)
+let dict_map dict (out : int32_u array) n =
+  for i = 0 to n - 1 do aset out i (get32 (dict + 4 * geta out i)) done
+
+(* Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon. Le bloc
+   porte ses jalons, puis ses par valeurs, puis leurs fins. *)
+let fill_runs marks par start n (out : int32_u array) =
+  let vals = marks + 4 * (block / step) in
+  let ends = vals + 4 * par and stop = start + n in
+  let mutable r = geti32 (marks + 4 * (start / step)) in
+  let mutable row = start in
+  while row < stop do
+    let e = geti32 (ends + 4 * r) in
+    let e = if e < stop then e else stop in
+    let v = get32 (vals + 4 * r) in
+    for i = row - start to e - start - 1 do aset out i v done;
+    row <- e;
+    r <- r + 1
+  done
+
+(* Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de step si le bloc est en plages ou en
+   deltas). Hors plages, écrit des groupes entiers. *)
+let unpack c b start n (out : int32_u array) =
+  let inp = block_words c b and w = e_width c b and enc = e_enc c b in
+  if enc = enc_for then unpack_bits (inp + 8 * (start / 64 * w)) w n (e_min c b) out 0
+  else if enc = enc_dict then begin  (* le dictionnaire, complété à un mot, puis les codes *)
+    unpack_bits (inp + 8 * ((e_par c b + 1) / 2 + start / 64 * w)) w n 0 out 0;
+    dict_map inp out n
+  end
+  else if enc = enc_rle then fill_runs inp (e_par c b) start n out
+  else begin  (* deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts *)
+    let dmin = geti32 (inp + 4 * (block / step)) and deltas = inp + 8 * ((block / step + 2) / 2) in
+    let mutable o = 0 in
+    while o < n do  (* vecteur par vecteur : chacun repart de son jalon *)
+      let m = if n - o < step then n - o else step in
+      unpack_bits (deltas + 8 * ((start + o) / 64 * w)) w m dmin out o;
+      prefix_sum out o m (geti32 (inp + 4 * ((start + o) / step)));
+      o <- o + step
+    done
+  end
+
+(* Décode les valeurs du bloc b aux positions pos (lignes dans le bloc, à partir du rang p0 du vecteur), dans
+   l'ordre : out[i] est celle de pos[p0 + i]. Sur un bloc en plages ou en deltas, le vecteur qui porte la position
+   est décodé en entier dans tmp. *)
+let unpack_sel c b (pos : int32_u array) p0 n (out : int32_u array) (tmp : int32_u array) =
+  let inp = block_words c b and enc = e_enc c b in
+  if enc = enc_for then sel_bits inp (e_width c b) (e_min c b) pos p0 n out
+  else if enc = enc_dict then begin
+    sel_bits (inp + 8 * ((e_par c b + 1) / 2)) (e_width c b) 0 pos p0 n out;
+    dict_map inp out n
+  end
+  else begin
+    let count = e_count c b in
+    let mutable cur = -1 in
+    for i = 0 to n - 1 do
+      let p = geta pos (p0 + i) in
+      let v = p / step in
+      if v <> cur then begin
+        cur <- v;
+        unpack c b (v * step) (if count - v * step < step then count - v * step else step) tmp
+      end;
+      aset out i (aget tmp (p land (step - 1)))
+    done
+  end
 
 (* ------------------------------------------------------------------------------------------------ hachage *)
 let[@inline always] rotl x r = I64.logor (I64.shift_left x r) (I64.shift_right_logical x (64 - r))
@@ -206,11 +272,12 @@ let parts_count (ps : parts array) nt k =
 (* ------------------------------------------------------------------------------------------------ état des fils *)
 type scratch = { a : int32_u array; b : int32_u array; c : int32_u array; d : int32_u array; e : int32_u array;
                  f : int32_u array; g : int32_u array; sel : int32_u array; sel2 : int32_u array; sel3 : int32_u array;
-                 pos : int32_u array; x : int64_u array; y : int64_u array; h : int64_u array; len : int32_u array;
-                 rows : int32_u array }
+                 pos : int32_u array; tmp : int32_u array; x : int64_u array; y : int64_u array; h : int64_u array;
+                 len : int32_u array; rows : int32_u array }
 let make_scratch n nb =
   let v () = amake n #0l and w () = amake n #0L in
   { a = v (); b = v (); c = v (); d = v (); e = v (); f = v (); g = v (); sel = v (); sel2 = v (); sel3 = v (); pos = v ();
+    tmp = v ();
     x = w (); y = w (); h = w (); len = amake nb #0l; rows = amake nb #0l }
 
 let nt = ref 1
@@ -473,13 +540,13 @@ let t6_task tid =
         unpack ship b st n s.a;
         let k = sel_between s.a n lo (hi - 1) st s.pos in
         if k > 0 then begin
-          unpack_sel disc b s.pos 0 k s.b;
+          unpack_sel disc b s.pos 0 k s.b s.tmp;
           let k2 = keep_between s.b s.pos s.b k 5 7 s.sel s.c in
           if k2 > 0 then begin
-            unpack_sel qty b s.sel 0 k2 s.d;
+            unpack_sel qty b s.sel 0 k2 s.d s.tmp;
             let k3 = keep_between s.d s.sel s.c k2 min_int 2399 s.sel2 ve in
             if k3 > 0 then begin
-              unpack_sel ext b s.sel2 0 k3 vf;
+              unpack_sel ext b s.sel2 0 k3 vf s.tmp;
               for i = 0 to k3 - 1 do
                 sum <- I64.add sum (I64.mul (I64.of_int32_u (aget vf i)) (I64.of_int32_u (aget ve i)))
               done
@@ -544,7 +611,7 @@ let t9_part_task tid =
       let mutable i = 0 in
       while i < k do
         let n = vec_n k i in
-        unpack_sel partkey b s.rows i n s.a;
+        unpack_sel partkey b s.rows i n s.a s.tmp;
         for j = 0 to n - 1 do list_push l1 (geta s.a j) done;
         i <- i + vec
       done
@@ -584,8 +651,8 @@ let t9_ps_task tid =
         unpack ps_partkey b st n s.a;
         let k = semi t9.part t9.fpart s.a n st s.pos s.b in
         if k > 0 then begin
-          unpack_sel ps_suppkey b s.pos 0 k s.c;
-          unpack_sel ps_cost b s.pos 0 k s.d;
+          unpack_sel ps_suppkey b s.pos 0 k s.c s.tmp;
+          unpack_sel ps_cost b s.pos 0 k s.d s.tmp;
           for i = 0 to k - 1 do
             list_push l1 ((geta s.b i lsl 32) lor geta s.c i);
             list_push l2 (geta s.d i)
@@ -615,11 +682,11 @@ let t9_line_task tid =
         unpack l_partkey b st n s.a;
         let k = semi t9.part t9.fpart s.a n st s.pos s.b in
         if k > 0 then begin
-          unpack_sel l_suppkey b s.pos 0 k s.c;
-          unpack_sel l_orderkey b s.pos 0 k s.d;
-          unpack_sel l_qty b s.pos 0 k s.e;
-          unpack_sel l_ext b s.pos 0 k s.f;
-          unpack_sel l_disc b s.pos 0 k s.g;
+          unpack_sel l_suppkey b s.pos 0 k s.c s.tmp;
+          unpack_sel l_orderkey b s.pos 0 k s.d s.tmp;
+          unpack_sel l_qty b s.pos 0 k s.e s.tmp;
+          unpack_sel l_ext b s.pos 0 k s.f s.tmp;
+          unpack_sel l_disc b s.pos 0 k s.g s.tmp;
           if special then  (* les cases des deux tables sont préchargées pour tout le vecteur *)
             for i = 0 to k - 1 do
               let supp = geta s.c i in
@@ -923,9 +990,9 @@ let t18_orders_task tid =  (* commandes retenues : client, date, prix *)
         unpack o_orderkey b st n s.a;
         let k = semi t18.big t18.fbig s.a n st s.pos s.b in
         if k > 0 then begin
-          unpack_sel o_custkey b s.pos 0 k s.c;
-          unpack_sel o_orderdate b s.pos 0 k s.d;
-          unpack_sel o_totalprice b s.pos 0 k s.e;
+          unpack_sel o_custkey b s.pos 0 k s.c s.tmp;
+          unpack_sel o_orderdate b s.pos 0 k s.d s.tmp;
+          unpack_sel o_totalprice b s.pos 0 k s.e s.tmp;
           for i = 0 to k - 1 do
             list_push l1 (geta s.b i);
             list_push l2 (geta s.c i);
@@ -991,7 +1058,7 @@ let t18_sum_task tid =  (* lineitem des commandes retenues : somme des quantité
         unpack l_orderkey b st n s.a;
         let k = semi t18.big t18.fbig s.a n st s.pos s.b in
         if k > 0 then begin
-          unpack_sel l_qty b s.pos 0 k s.c;
+          unpack_sel l_qty b s.pos 0 k s.c s.tmp;
           for i = 0 to k - 1 do
             let sum = map_upsert m (I64.of_int32_u (aget s.b i)) + 8 in
             set64 sum (I64.add (get64 sum) (I64.of_int32_u (aget s.c i)))
@@ -1387,9 +1454,9 @@ let cs_scatter_task tid =
           unpack cs.counter b st n s.b;
           k <- sel_between s.b n 62 62 st s.pos;
           if k > 0 then begin
-            unpack_sel cs.cdate b s.pos 0 k s.c;
-            unpack_sel cs.dch b s.pos 0 k s.d;
-            unpack_sel cs.refresh b s.pos 0 k s.e;
+            unpack_sel cs.cdate b s.pos 0 k s.c s.tmp;
+            unpack_sel cs.dch b s.pos 0 k s.d s.tmp;
+            unpack_sel cs.refresh b s.pos 0 k s.e s.tmp;
             let mutable k2 = 0 in
             for i = 0 to k - 1 do
               let j = geta s.pos i - st in
@@ -1525,6 +1592,91 @@ let c20_run () =
   for t = 0 to !nt - 1 do count := !count + c20.c20_count.(8 * t) done;
   out "%d\n" !count
 
+(* ================================================================================================ VK *)
+(* Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
+   de la base. Morceaux de vec vecteurs de base : leurs normes, puis, par tranche de vk_tile vecteurs, pour chaque
+   requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
+   Chaque fil garde, par requête, ses dix meilleurs, triés par (distance, identifiant), dans un tableau d'entiers où
+   les couples se suivent : la distance, entière, est convertie dès son calcul (le langage compare les entiers par
+   une instruction, les flottants de 32 bits par un appel). *)
+type vk_state = { mutable vbase : col; mutable vquery : col; mutable vbv : vecs; mutable vqv : vecs; mutable vqn : int;
+                  mutable vbest : int array array }
+let vk = { vbase = no_col; vquery = no_col; vbv = vecs_of_col no_col; vqv = vecs_of_col no_col; vqn = 0; vbest = [||] }
+
+(* Le couple (d, id) précède-t-il celui qui commence en o ? *)
+let[@inline always] near_before d id (b : int array) o =
+  let x = Array.unsafe_get b o in
+  d < x || (d = x && id < Array.unsafe_get b (o + 1))
+
+(* Insère (d, id) à sa place parmi les dix couples qui commencent en o. *)
+let near_insert (b : int array) o d id =
+  let mutable j = vk_k - 1 in
+  while j > 0 && near_before d id b (o + 2 * (j - 1)) do
+    Array.unsafe_set b (o + 2 * j) (Array.unsafe_get b (o + 2 * j - 2));
+    Array.unsafe_set b (o + 2 * j + 1) (Array.unsafe_get b (o + 2 * j - 1));
+    j <- j - 1
+  done;
+  Array.unsafe_set b (o + 2 * j) d;
+  Array.unsafe_set b (o + 2 * j + 1) id
+
+let vk_task tid =
+  let base = vk.vbase and nq = vk.vquery.nrows and bv = vk.vbv and qv = vk.vqv and qn = vk.vqn in
+  let best = vk.vbest.(tid) in
+  Array.fill best 0 (2 * vk_k * nq) max_int;
+  let norm = arena_alloc arenas.(tid) (4 * vec) in
+  let mutable fin = false in
+  while not fin do
+    let m = take () in
+    if m < 0 then fin <- true
+    else begin
+      let row = m * vec in
+      let n = if base.nrows - row < vec then base.nrows - row else vec in
+      for i = 0 to n - 1 do setf (norm + 4 * i) (dot bv (row + i) bv (row + i)) done;
+      let mutable t = 0 in
+      while t < n do  (* tranche de vecteurs qui tient dans le cache de premier niveau *)
+        let te = if t + vk_tile < n then t + vk_tile else n in
+        for q = 0 to nq - 1 do
+          let xn = getf (qn + 4 * q) and o = 2 * vk_k * q in
+          for i = t to te - 1 do
+            let p = dot qv q bv (row + i) in
+            let d = F32.to_int (F32.sub (F32.add xn (getf (norm + 4 * i))) (F32.mul #2.0s p)) in
+            if near_before d (row + i) best (o + 2 * (vk_k - 1)) then near_insert best o d (row + i)
+          done
+        done;
+        t <- t + vk_tile
+      done
+    end
+  done
+
+let vk_open () =
+  vk.vbase <- col_open "base" "vec";
+  vk.vquery <- col_open "query" "vec";
+  if vk.vbase.kind <> 3 || vk.vquery.kind <> 3 || vk.vbase.aux_count <> vk_dim || vk.vquery.aux_count <> vk_dim then
+    die "vecteurs";
+  vk.vbv <- vecs_of_col vk.vbase;
+  vk.vqv <- vecs_of_col vk.vquery;
+  vk.vqn <- huge_alloc (4 * vk.vquery.nrows);
+  vk.vbest <- Array.init !nt (fun _ -> Array.make (2 * vk_k * vk.vquery.nrows) max_int)
+
+let vk_run () =
+  let nq = vk.vquery.nrows in
+  for q = 0 to nq - 1 do setf (vk.vqn + 4 * q) (dot vk.vqv q vk.vqv q) done;
+  counter_set ((vk.vbase.nrows + vec - 1) / vec);
+  run vk_task;
+  let top = Array.make (2 * vk_k) max_int in
+  for q = 0 to nq - 1 do  (* fusion des dix meilleurs de chaque fil *)
+    Array.fill top 0 (2 * vk_k) max_int;
+    for t = 0 to !nt - 1 do
+      let b = vk.vbest.(t) in
+      for j = vk_k * q to vk_k * q + vk_k - 1 do
+        if near_before b.(2 * j) b.(2 * j + 1) top (2 * (vk_k - 1)) then near_insert top 0 b.(2 * j) b.(2 * j + 1)
+      done
+    done;
+    for j = 0 to vk_k - 1 do
+      if top.(2 * j + 1) <> max_int then out "%d|%d|%d|%d\n" q (j + 1) top.(2 * j + 1) top.(2 * j)
+    done
+  done
+
 (* ================================================================================================ principal *)
 let () =
   let args = Sys.argv in
@@ -1549,6 +1701,7 @@ let () =
     | "c33" -> cs_open 33; cs_run
     | "c36" -> cs_open 36; cs_run
     | "c20" -> c20_open (); c20_run
+    | "vk" -> vk_open (); vk_run
     | _ -> die "requête inconnue"
   in
   pool_start !nt;

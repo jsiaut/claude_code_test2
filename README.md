@@ -262,7 +262,7 @@ tampons hors du tas, pas au langage. Le langage se voit dans la mémoire de dép
 | mojo | 2141 | 0 | 0 | 14038 | pointeurs non vérifiés : 294 ; adresses entières : 1 ; fonctions du système : 9 ; module privé de l'exécutif : 1 ; intrinsèque de LLVM par son nom, assembleur en ligne : 3 | 63 |
 | nim | 1687 | 196 | 0 | 14167 | cast : 70 ; addr : 105 ; fonctions importées : 37 ; gcsafe forcé : 19 | 79 |
 | odin | 2303 | 243 | 0 | 14561 | conversions de pointeurs : 49 ; fonctions du système déclarées : 7 | 56 |
-| oxcaml | 1955 | 266 | 2791 | 16864 | accès par adresse : 233 ; primitives du compilateur : 46 ; fonctions C appelées directement : 6 ; Obj.magic : 1 | 184 |
+| oxcaml | 2162 | 303 | 2791 | 18893 | accès par adresse : 243 ; primitives du compilateur : 54 ; fonctions C appelées directement : 6 ; Obj.magic : 1 | 216 |
 | pascal | 2769 | 0 | 2440 | 14638 | pointeurs (^ et @) : 656 ; fonctions du système : 3 | 0 |
 | rust | 2365 | 272 | 0 | 17752 | unsafe : 191 ; accès sans borne : 23 ; fonctions du système : 1 | 91 |
 | swift | 1949 | 260 | 2488 | 15809 | pointeurs non vérifiés : 200 ; mémoire réinterprétée : 47 ; état partagé hors contrôle : 20 ; intrinsèques de clang, module Builtin : 16 | 109 |

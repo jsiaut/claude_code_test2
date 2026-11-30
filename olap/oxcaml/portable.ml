@@ -10,22 +10,19 @@ let[@inline always] search_skip (_ : int) i (_ : int) (_ : int) (_ : int) (_ : i
 let[@inline always] prefetch (_ : int) = ()
 
 (* ------------------------------------------------------------------------------------------------ décodage *)
-(* Les routines par largeur sont dans unpack_gen.ml. Décode n valeurs du bloc b à partir de la ligne start (multiple
-   de 64) ; écrit des groupes entiers de 64. *)
-let unpack c b start n (out : int32_u array) =
-  let w = e_width c b in
-  let base = I32.of_int (e_min c b) in
-  if w = 0 then for i = 0 to n - 1 do aset out i base done
-  else Unpack_gen.unpack w (block_words c b + 8 * (start / 64 * w)) out n base
+(* Les routines par largeur sont dans unpack_gen.ml. Décode n valeurs de w bits, compactées à partir de l'adresse
+   inp, vers out à partir du rang off, et leur ajoute base ; écrit des groupes entiers de 64. *)
+let unpack_bits inp w n base (out : int32_u array) off =
+  let base = I32.of_int base in
+  if w = 0 then for i = off to off + n - 1 do aset out i base done
+  else Unpack_gen.unpack w inp out off n base
 
-(* Décode les valeurs du bloc b aux positions pos (lignes dans le bloc, à partir du rang p0 du vecteur), dans
+(* Les mêmes valeurs aux positions pos (rangs à partir de l'adresse inp, lus à partir du rang p0 du vecteur), dans
    l'ordre : out[i] est celle de pos[p0 + i]. *)
-let[@inline always] unpack_sel c b (pos : int32_u array) p0 n (out : int32_u array) =
-  let w = e_width c b in
-  let base = I32.of_int (e_min c b) in
+let[@inline always] sel_bits inp w base (pos : int32_u array) p0 n (out : int32_u array) =
+  let base = I32.of_int base in
   if w = 0 then for i = 0 to n - 1 do aset out i base done
   else begin
-    let inp = block_words c b in
     let mask = I64.sub (I64.shift_left #1L w) #1L in
     for i = 0 to n - 1 do
       let bit = geta pos (p0 + i) * w in
@@ -34,6 +31,55 @@ let[@inline always] unpack_sel c b (pos : int32_u array) p0 n (out : int32_u arr
       aset out i (I32.add (I64.to_int32_u (I64.logand v mask)) base)
     done
   end
+
+(* Deltas : out porte, à partir du rang off, les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première
+   étant celle du jalon. *)
+let prefix_sum (out : int32_u array) off n first =
+  let mutable v = first in
+  seta out off first;
+  for i = off + 1 to off + n - 1 do
+    v <- v + geta out i;
+    seta out i v
+  done
+
+(* ------------------------------------------------------------------------------------------------ produit scalaire *)
+(* Les vecteurs de VK. Le compilateur n'a pas de primitive d'adresse pour les flottants de 32 bits : lu par ses bits,
+   chacun passe par un registre entier (10,9 s à un fil pour VK). À l'ouverture, les vecteurs sont donc recopiés dans
+   un tableau de flottants non boxés, que le noyau lit par indice. *)
+type vecs = F32.t array
+
+let vecs_of_col c =
+  let n = c.nrows * vk_dim in
+  let a : vecs = amake n #0.0s in
+  for i = 0 to n - 1 do aset a i (getf (c.data + 4 * i)) done;
+  a
+
+(* Produit scalaire, en simple précision, du vecteur de rang i de a et du vecteur de rang j de b. Huit voies : la
+   composante k va à l'accumulateur k mod 8. Le compilateur ne vectorise pas : huit accumulateurs scalaires. *)
+let[@inline always] dot (a : vecs) i (b : vecs) j =
+  let x = vk_dim * i and y = vk_dim * j in
+  let mutable s0 = #0.0s in
+  let mutable s1 = #0.0s in
+  let mutable s2 = #0.0s in
+  let mutable s3 = #0.0s in
+  let mutable s4 = #0.0s in
+  let mutable s5 = #0.0s in
+  let mutable s6 = #0.0s in
+  let mutable s7 = #0.0s in
+  let mutable k = 0 in
+  while k < vk_dim do
+    s0 <- F32.add s0 (F32.mul (aget a (x + k)) (aget b (y + k)));
+    s1 <- F32.add s1 (F32.mul (aget a (x + k + 1)) (aget b (y + k + 1)));
+    s2 <- F32.add s2 (F32.mul (aget a (x + k + 2)) (aget b (y + k + 2)));
+    s3 <- F32.add s3 (F32.mul (aget a (x + k + 3)) (aget b (y + k + 3)));
+    s4 <- F32.add s4 (F32.mul (aget a (x + k + 4)) (aget b (y + k + 4)));
+    s5 <- F32.add s5 (F32.mul (aget a (x + k + 5)) (aget b (y + k + 5)));
+    s6 <- F32.add s6 (F32.mul (aget a (x + k + 6)) (aget b (y + k + 6)));
+    s7 <- F32.add s7 (F32.mul (aget a (x + k + 7)) (aget b (y + k + 7)));
+    k <- k + 8
+  done;
+  (* réduction par moitiés : les voies j et j + 4, puis j et j + 2, puis 0 et 1 *)
+  F32.add (F32.add (F32.add s0 s4) (F32.add s2 s6)) (F32.add (F32.add s1 s5) (F32.add s3 s7))
 
 (* ------------------------------------------------------------------------------------------------ sélection *)
 (* Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement. *)

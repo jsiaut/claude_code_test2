@@ -1,6 +1,6 @@
 #!/bin/sh
 # OxCaml 5.4.0-ox7 (ocamlopt -O3, optimiseur flambda2), -unsafe (ni bornes ni division vérifiées) ; bibliothèques
-# livrées avec le compilateur : unix, stdlib_upstream_compatible. Trois modules : Base (base.ml), Level et Olap
+# livrées avec le compilateur : unix, stdlib_upstream_compatible, stdlib_stable (flottants de 32 bits). Trois modules : Base (base.ml), Level et Olap
 # (olap.ml) ; Level est portable.ml ou special.ml, copié sous le nom level.ml. unpack_gen.ml (décodage du niveau
 # portable) est engendré par gen_unpack.ml ; il est suivi par git, et régénéré ici. Les fichiers du compilateur
 # vont dans obj_p et obj_s.
@@ -24,7 +24,8 @@ build() {  # niveau, fichier du niveau, modules à compiler dans l'ordre
   # symboles ; --defsym les lui donne, sans code C.
   DEFS=$(grep -oh '"caml_[a-z0-9_]*"' "$@" | tr -d '"' | sort -u |
     sed 's/^/-ccopt -Wl,--defsym,/; s/$/=0/' | tr '\n' ' ')
-  $O -O3 -unsafe $QUIET -I +unix -I +stdlib_upstream_compatible unix.cmxa stdlib_upstream_compatible.cmxa \
+  $O -O3 -unsafe $QUIET -I +unix -I +stdlib_upstream_compatible -I +stdlib_stable unix.cmxa \
+    stdlib_upstream_compatible.cmxa stdlib_stable.cmxa \
     $DEFS "$@" -o ../olap_$level
   cd ..
 }

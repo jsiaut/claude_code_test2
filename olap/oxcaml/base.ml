@@ -9,11 +9,19 @@
 module I64 = Stdlib_upstream_compatible.Int64_u
 module I32 = Stdlib_upstream_compatible.Int32_u
 module N = Stdlib_upstream_compatible.Nativeint_u
+module F32 = Stdlib_stable.Float32_u
 
 let pbits = 10                 (* bits de partition *)
 let vec = 2048                 (* lignes d'un vecteur *)
 let chunk = 16384              (* octets utiles d'un morceau de tampon de partition *)
 let block = 65536              (* lignes d'un bloc : un morceau *)
+let step = 2048                (* lignes entre deux jalons du format ; vec en est un multiple *)
+let enc_for = 0                (* encodages : autour du minimum, *)
+let enc_dict = 1               (* dictionnaire, *)
+let enc_rle = 2                (* plages ; 3 : deltas *)
+let vk_dim = 128               (* VK : composantes d'un vecteur *)
+let vk_k = 10                  (* VK : voisins gardés *)
+let vk_tile = 64               (* VK : vecteurs d'une tranche *)
 let npart = 1 lsl pbits        (* partitions des grandes tables *)
 let maxt = 64                  (* fils au plus *)
 let arena_block = 32 lsl 20    (* octets d'un bloc d'arène *)
@@ -54,6 +62,10 @@ let[@inline always] geti a = I64.to_int (get64 a)                  (* un mot de 
 let[@inline always] seti a v = set64 a (I64.of_int v)
 let[@inline always] geti32 a = I32.to_int (get32 a)                (* un mot de 32 bits, signé *)
 let[@inline always] seti32 a v = set32 a (I32.of_int v)
+(* Un flottant de 32 bits : le compilateur n'a pas de primitive d'adresse pour lui ; ses 32 bits sont lus comme un
+   entier, puis vus comme un flottant. *)
+let[@inline always] getf a = F32.of_bits (get32 a)
+let[@inline always] setf a v = set32 a (F32.to_bits v)
 
 (* Fonctions de la bibliothèque C, appelées directement : arguments et résultats sont des entiers de la machine. *)
 external c_aligned_alloc : (int[@untagged]) -> (int[@untagged]) -> (int[@untagged]) = "olap_unused" "aligned_alloc"
@@ -168,8 +180,8 @@ let[@inline always] take () =
   if i < !ctr_n then i else -1
 
 (* ------------------------------------------------------------------------------------------------ colonnes *)
-(* Une entrée du répertoire des blocs occupe 40 octets : minimum, maximum, position des données, position dans la
-   zone annexe, largeur et compte (32 bits chacun). *)
+(* Une entrée du répertoire des blocs occupe 48 octets : minimum, maximum, position des données, position dans la
+   zone annexe, puis largeur, compte, encodage et paramètre de l'encodage (32 bits chacun). *)
 type col = { base : int; size : int; kind : int; vtype : int; nrows : int; nblocks : int; aux_count : int;
              dir : int; data : int; aux : int }
 let no_col = { base = 0; size = 0; kind = 0; vtype = 0; nrows = 0; nblocks = 0; aux_count = 0; dir = 0; data = 0; aux = 0 }
@@ -190,18 +202,20 @@ let col_open table name =
     off := !off + r
   done;
   Unix.close fd;
-  if geti32 base <> 0x3143534D then die "format";  (* « MSC1 » *)
+  if geti32 base <> 0x3243534D then die "format";  (* « MSC2 » *)
   let h32 i = geti32 (base + 4 + 4 * i) and h64 i = geti (base + 16 + 8 * i) in
   if h32 2 <> block then die "taille de bloc";
   { base; size; kind = h32 0; vtype = h32 1; nrows = h64 0; nblocks = h64 1; dir = base + h64 2; data = base + h64 3;
     aux = base + h64 4; aux_count = h64 5 }
 
-let[@inline always] e_min c b = geti (c.dir + 40 * b)
-let[@inline always] e_max c b = geti (c.dir + 40 * b + 8)
-let[@inline always] e_data_off c b = geti (c.dir + 40 * b + 16)
-let[@inline always] e_aux_off c b = geti (c.dir + 40 * b + 24)
-let[@inline always] e_width c b = geti32 (c.dir + 40 * b + 32)
-let[@inline always] e_count c b = geti32 (c.dir + 40 * b + 36)
+let[@inline always] e_min c b = geti (c.dir + 48 * b)
+let[@inline always] e_max c b = geti (c.dir + 48 * b + 8)
+let[@inline always] e_data_off c b = geti (c.dir + 48 * b + 16)
+let[@inline always] e_aux_off c b = geti (c.dir + 48 * b + 24)
+let[@inline always] e_width c b = geti32 (c.dir + 48 * b + 32)
+let[@inline always] e_count c b = geti32 (c.dir + 48 * b + 36)
+let[@inline always] e_enc c b = geti32 (c.dir + 48 * b + 40)
+let[@inline always] e_par c b = geti32 (c.dir + 48 * b + 44)
 let[@inline always] block_words c b = c.data + e_data_off c b
 (* Octets des chaînes (genre 2) : la zone annexe ; ceux d'une colonne en dictionnaire suivent sa table de positions. *)
 let dict_pos c code = c.aux + 4 * (c.aux_count + 1) + geti32 (c.aux + 4 * code)

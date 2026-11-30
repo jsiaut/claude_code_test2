@@ -13,10 +13,10 @@ external ld16 : nativeint_u -> (int[@untagged]) = "olap_unused" "caml_native_poi
 external ld8 : nativeint_u -> (int[@untagged]) = "olap_unused" "caml_native_pointer_load_unsigned_int8"
   [@@noalloc] [@@builtin] [@@no_effects]
 
-let unpack_1 inp (out : int32_u array) n (base : int32_u) =
+let unpack_1 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     aset out (o + 0) (I32.add (I64.to_int32_u (I64.logand w0 #0x1L)) base);
     aset out (o + 1) (I32.add (I64.to_int32_u (I64.logand (I64.shift_right_logical w0 1) #0x1L)) base);
@@ -86,10 +86,10 @@ let unpack_1 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_2 inp (out : int32_u array) n (base : int32_u) =
+let unpack_2 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     aset out (o + 0) (I32.add (I64.to_int32_u (I64.logand w0 #0x3L)) base);
@@ -160,10 +160,10 @@ let unpack_2 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_3 inp (out : int32_u array) n (base : int32_u) =
+let unpack_3 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -235,10 +235,10 @@ let unpack_3 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_4 inp (out : int32_u array) n (base : int32_u) =
+let unpack_4 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -311,10 +311,10 @@ let unpack_4 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_5 inp (out : int32_u array) n (base : int32_u) =
+let unpack_5 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -388,10 +388,10 @@ let unpack_5 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_6 inp (out : int32_u array) n (base : int32_u) =
+let unpack_6 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -466,10 +466,10 @@ let unpack_6 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_7 inp (out : int32_u array) n (base : int32_u) =
+let unpack_7 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -545,10 +545,10 @@ let unpack_7 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_8 inp (out : int32_u array) n (base : int32_u) =
+let unpack_8 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     aset out (o + 0) (I32.add (I32.of_int (ld8 (N.of_int (i + 0)))) base);
     aset out (o + 1) (I32.add (I32.of_int (ld8 (N.of_int (i + 1)))) base);
     aset out (o + 2) (I32.add (I32.of_int (ld8 (N.of_int (i + 2)))) base);
@@ -617,10 +617,10 @@ let unpack_8 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_9 inp (out : int32_u array) n (base : int32_u) =
+let unpack_9 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -698,10 +698,10 @@ let unpack_9 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_10 inp (out : int32_u array) n (base : int32_u) =
+let unpack_10 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -780,10 +780,10 @@ let unpack_10 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_11 inp (out : int32_u array) n (base : int32_u) =
+let unpack_11 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -863,10 +863,10 @@ let unpack_11 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_12 inp (out : int32_u array) n (base : int32_u) =
+let unpack_12 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -947,10 +947,10 @@ let unpack_12 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_13 inp (out : int32_u array) n (base : int32_u) =
+let unpack_13 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -1032,10 +1032,10 @@ let unpack_13 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_14 inp (out : int32_u array) n (base : int32_u) =
+let unpack_14 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -1118,10 +1118,10 @@ let unpack_14 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_15 inp (out : int32_u array) n (base : int32_u) =
+let unpack_15 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -1205,10 +1205,10 @@ let unpack_15 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_16 inp (out : int32_u array) n (base : int32_u) =
+let unpack_16 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     aset out (o + 0) (I32.add (I32.of_int (ld16 (N.of_int (i + 0)))) base);
     aset out (o + 1) (I32.add (I32.of_int (ld16 (N.of_int (i + 2)))) base);
     aset out (o + 2) (I32.add (I32.of_int (ld16 (N.of_int (i + 4)))) base);
@@ -1277,10 +1277,10 @@ let unpack_16 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_17 inp (out : int32_u array) n (base : int32_u) =
+let unpack_17 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -1366,10 +1366,10 @@ let unpack_17 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_18 inp (out : int32_u array) n (base : int32_u) =
+let unpack_18 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -1456,10 +1456,10 @@ let unpack_18 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_19 inp (out : int32_u array) n (base : int32_u) =
+let unpack_19 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -1547,10 +1547,10 @@ let unpack_19 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_20 inp (out : int32_u array) n (base : int32_u) =
+let unpack_20 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -1639,10 +1639,10 @@ let unpack_20 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_21 inp (out : int32_u array) n (base : int32_u) =
+let unpack_21 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -1732,10 +1732,10 @@ let unpack_21 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_22 inp (out : int32_u array) n (base : int32_u) =
+let unpack_22 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -1826,10 +1826,10 @@ let unpack_22 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_23 inp (out : int32_u array) n (base : int32_u) =
+let unpack_23 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -1921,10 +1921,10 @@ let unpack_23 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_24 inp (out : int32_u array) n (base : int32_u) =
+let unpack_24 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -2017,10 +2017,10 @@ let unpack_24 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_25 inp (out : int32_u array) n (base : int32_u) =
+let unpack_25 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -2114,10 +2114,10 @@ let unpack_25 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_26 inp (out : int32_u array) n (base : int32_u) =
+let unpack_26 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -2212,10 +2212,10 @@ let unpack_26 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_27 inp (out : int32_u array) n (base : int32_u) =
+let unpack_27 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -2311,10 +2311,10 @@ let unpack_27 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_28 inp (out : int32_u array) n (base : int32_u) =
+let unpack_28 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -2411,10 +2411,10 @@ let unpack_28 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_29 inp (out : int32_u array) n (base : int32_u) =
+let unpack_29 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -2512,10 +2512,10 @@ let unpack_29 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_30 inp (out : int32_u array) n (base : int32_u) =
+let unpack_30 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -2614,10 +2614,10 @@ let unpack_30 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_31 inp (out : int32_u array) n (base : int32_u) =
+let unpack_31 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     let w0 = ld64 (N.of_int (i + 0)) in
     let w1 = ld64 (N.of_int (i + 8)) in
     let w2 = ld64 (N.of_int (i + 16)) in
@@ -2717,10 +2717,10 @@ let unpack_31 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack_32 inp (out : int32_u array) n (base : int32_u) =
+let unpack_32 inp (out : int32_u array) off n (base : int32_u) =
   let mutable i = inp in
-  let mutable o = 0 in
-  while o < n do
+  let mutable o = off in
+  while o < off + n do
     aset out (o + 0) (I32.add (ld32 (N.of_int (i + 0))) base);
     aset out (o + 1) (I32.add (ld32 (N.of_int (i + 4))) base);
     aset out (o + 2) (I32.add (ld32 (N.of_int (i + 8))) base);
@@ -2789,38 +2789,38 @@ let unpack_32 inp (out : int32_u array) n (base : int32_u) =
     o <- o + 64
   done
 
-let unpack w inp (out : int32_u array) n (base : int32_u) =
+let unpack w inp (out : int32_u array) off n (base : int32_u) =
   match w with
-  | 1 -> unpack_1 inp out n base
-  | 2 -> unpack_2 inp out n base
-  | 3 -> unpack_3 inp out n base
-  | 4 -> unpack_4 inp out n base
-  | 5 -> unpack_5 inp out n base
-  | 6 -> unpack_6 inp out n base
-  | 7 -> unpack_7 inp out n base
-  | 8 -> unpack_8 inp out n base
-  | 9 -> unpack_9 inp out n base
-  | 10 -> unpack_10 inp out n base
-  | 11 -> unpack_11 inp out n base
-  | 12 -> unpack_12 inp out n base
-  | 13 -> unpack_13 inp out n base
-  | 14 -> unpack_14 inp out n base
-  | 15 -> unpack_15 inp out n base
-  | 16 -> unpack_16 inp out n base
-  | 17 -> unpack_17 inp out n base
-  | 18 -> unpack_18 inp out n base
-  | 19 -> unpack_19 inp out n base
-  | 20 -> unpack_20 inp out n base
-  | 21 -> unpack_21 inp out n base
-  | 22 -> unpack_22 inp out n base
-  | 23 -> unpack_23 inp out n base
-  | 24 -> unpack_24 inp out n base
-  | 25 -> unpack_25 inp out n base
-  | 26 -> unpack_26 inp out n base
-  | 27 -> unpack_27 inp out n base
-  | 28 -> unpack_28 inp out n base
-  | 29 -> unpack_29 inp out n base
-  | 30 -> unpack_30 inp out n base
-  | 31 -> unpack_31 inp out n base
-  | 32 -> unpack_32 inp out n base
+  | 1 -> unpack_1 inp out off n base
+  | 2 -> unpack_2 inp out off n base
+  | 3 -> unpack_3 inp out off n base
+  | 4 -> unpack_4 inp out off n base
+  | 5 -> unpack_5 inp out off n base
+  | 6 -> unpack_6 inp out off n base
+  | 7 -> unpack_7 inp out off n base
+  | 8 -> unpack_8 inp out off n base
+  | 9 -> unpack_9 inp out off n base
+  | 10 -> unpack_10 inp out off n base
+  | 11 -> unpack_11 inp out off n base
+  | 12 -> unpack_12 inp out off n base
+  | 13 -> unpack_13 inp out off n base
+  | 14 -> unpack_14 inp out off n base
+  | 15 -> unpack_15 inp out off n base
+  | 16 -> unpack_16 inp out off n base
+  | 17 -> unpack_17 inp out off n base
+  | 18 -> unpack_18 inp out off n base
+  | 19 -> unpack_19 inp out off n base
+  | 20 -> unpack_20 inp out off n base
+  | 21 -> unpack_21 inp out off n base
+  | 22 -> unpack_22 inp out off n base
+  | 23 -> unpack_23 inp out off n base
+  | 24 -> unpack_24 inp out off n base
+  | 25 -> unpack_25 inp out off n base
+  | 26 -> unpack_26 inp out off n base
+  | 27 -> unpack_27 inp out off n base
+  | 28 -> unpack_28 inp out off n base
+  | 29 -> unpack_29 inp out off n base
+  | 30 -> unpack_30 inp out off n base
+  | 31 -> unpack_31 inp out off n base
+  | 32 -> unpack_32 inp out off n base
   | _ -> ()

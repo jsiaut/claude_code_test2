@@ -22,11 +22,14 @@
 |---|---|---|
 | Calcul d'expressions | décodage par routines spécialisées par largeur | routines écrites par un programme (`gen_unpack.ml`), en code scalaire : les mots du groupe sont lus, puis ses 64 valeurs écrites ; 8, 16 et 32 bits lus tels quels |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, la somme préfixe reste scalaire (à 256 bits, décaler les voies demande une permutation et un masque par addition) |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires : le compilateur ne vectorise pas (VK portable à 9 × C) ; au niveau spécialisé, AVX2 et FMA : deux registres de huit voies, les huit pas écrits, adresses de la machine (0,88 s à un fil ; C : 0,52 s) |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence, en entiers non boxés (`int64_u`) ; boucles scalaires |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence |
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | colonnes et arènes ; les vecteurs de travail sont des tableaux d'entiers non boxés du tas du langage (quelques dizaines de kilo-octets par fil) |
+| Localité | vecteurs lus sans copie, par tranches qui tiennent dans le cache de premier niveau | niveau portable : recopiés à l'ouverture dans un tableau de flottants non boxés, sur le tas, faute de primitive d'adresse pour les flottants de 32 bits (lus par leurs bits, ils passent par un registre entier : 10,9 s à un fil contre 5,9) ; niveau spécialisé : lus en place |
 | Agrégation | tableau indexé par les codes de deux petites clés | comme la référence |
 | Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; le parcours des tuples est écrit en boucles à chaque emploi |
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
@@ -34,6 +37,7 @@
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
 | Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence ; les tuples sont écrits champ par champ à une adresse |
 | Ordre | tri par comparaison d'une partition qui tient dans le cache | tri écrit pour le tuple de TS, sur la mémoire hors tas, par adresses ; les champs sont comparés en `int64_u` (5 % de mieux qu'en `int` étiquetés) ; la plus grande part est triée par l'appel terminal |
+| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | un tableau d'entiers où les couples se suivent : la distance, entière, est convertie dès son calcul (les entiers se comparent par une instruction, les flottants de 32 bits par un appel) |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | un domaine par fil (`Domain`), `Mutex` et `Condition` ; `Atomic.fetch_and_add` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence ; les enregistrements modifiables d'un fil sont créés par sa tâche |
 

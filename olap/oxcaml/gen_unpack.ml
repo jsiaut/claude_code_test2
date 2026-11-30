@@ -17,8 +17,8 @@ let () =
   ext "ld16" "(int[@untagged])" "unsigned_int16";
   ext "ld8" "(int[@untagged])" "unsigned_int8";
   for w = 1 to 32 do
-    p "\nlet unpack_%d inp (out : int32_u array) n (base : int32_u) =\n" w;
-    p "  let mutable i = inp in\n  let mutable o = 0 in\n  while o < n do\n";
+    p "\nlet unpack_%d inp (out : int32_u array) off n (base : int32_u) =\n" w;
+    p "  let mutable i = inp in\n  let mutable o = off in\n  while o < off + n do\n";
     if w = 8 || w = 16 then
       for j = 0 to 63 do
         p "    aset out (o + %d) (I32.add (I32.of_int (ld%d (N.of_int (i + %d)))) base);\n" j w (j * w / 8)
@@ -39,6 +39,6 @@ let () =
     end;
     p "    i <- i + %d;\n    o <- o + 64\n  done\n" (8 * w)
   done;
-  p "\nlet unpack w inp (out : int32_u array) n (base : int32_u) =\n  match w with\n";
-  for w = 1 to 32 do p "  | %d -> unpack_%d inp out n base\n" w w done;
+  p "\nlet unpack w inp (out : int32_u array) off n (base : int32_u) =\n  match w with\n";
+  for w = 1 to 32 do p "  | %d -> unpack_%d inp out off n base\n" w w done;
   p "  | _ -> ()\n"
