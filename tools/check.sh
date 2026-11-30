@@ -2,12 +2,12 @@
 # Garde-fou du dépôt : sans rien mesurer ni compiler, vérifie que ce qui est publié se retrouve à partir des mesures
 # brutes et que le dépôt est cohérent. À lancer avant et après tout changement des outils, des résultats ou du README.
 #
-#   1. analyse : olap/tools/analyze.py recalcule le rapport et l'analyse de la campagne publiée (results/olap_d) ; ils
+#   1. analyse : olap/tools/analyze.py recalcule le rapport et l'analyse de la campagne publiée (results/olap_e) ; ils
 #      doivent être identiques, à l'octet près, à ceux du dépôt ;
 #   2. résultats : chaque processus retenu de la campagne a rendu, à chaque exécution, l'empreinte du résultat de
 #      référence de sa requête (olap/expected/full) ;
 #   3. implémentations : chaque répertoire de olap/ qui a un build.sh a sa liste de contrôle (sauf la référence C, que
-#      décrit la spécification), et le relevé de la taille du code (results/olap_d/code.md) est celui que redonne
+#      décrit la spécification), et le relevé de la taille du code (results/olap_e/code.md) est celui que redonne
 #      olap/tools/count.py ;
 #   4. README : chaque ligne du classement du rapport s'y retrouve telle quelle.
 #
@@ -17,7 +17,7 @@ set -u
 cd "$(dirname "$0")/.."
 export PYTHONDONTWRITEBYTECODE=1
 PY=${OLAP_PYTHON:-/opt/olap-venv/bin/python}
-C=results/olap_d
+C=results/olap_e
 fail=0
 ok() { echo "  ok     $1"; }
 ko() { echo "  ÉCHEC  $1"; fail=1; }
@@ -26,11 +26,11 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 
 echo "1. analyse"
-mkdir "$T/olap_d"
-cp $C/raw.jsonl $C/calib.json "$T/olap_d/"
-if $PY olap/tools/analyze.py "$T/olap_d" > /dev/null 2> "$T/analyze.err"; then
+mkdir "$T/olap_e"
+cp $C/raw.jsonl $C/calib.json "$T/olap_e/"
+if $PY olap/tools/analyze.py "$T/olap_e" > /dev/null 2> "$T/analyze.err"; then
   for f in report.md analysis.json; do
-    if cmp -s "$T/olap_d/$f" $C/$f; then ok "$C/$f : recalculé à l'identique"; else ko "$C/$f diffère de son recalcul"; fi
+    if cmp -s "$T/olap_e/$f" $C/$f; then ok "$C/$f : recalculé à l'identique"; else ko "$C/$f diffère de son recalcul"; fi
   done
 else
   ko "analyze.py : $(tail -1 "$T/analyze.err")"
