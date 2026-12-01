@@ -36,22 +36,30 @@ pragma(inline, true) void prefixSum(int* outp, uint n, int first) {
 // écrites en mémoire (prepare), puis leur réduction au moment où le produit est demandé (at). Écrits ensemble, les
 // deux temps sont vus d'un bloc par le compilateur, qui part alors de la dernière addition et n'assemble que des
 // registres de deux voies (VK : 1,95 s au lieu de 0,6).
+
+// Les voies des n produits de a + i x astep et de b + i x VK_DIM (astep nul : un même vecteur devant chacun de ceux
+// de b). La composante k va à l'accumulateur k mod 16 ; le compilateur peut fusionner la multiplication et
+// l'addition. Les voies sont écrites sans recouvrir les vecteurs lus : quand astep est nul, le compilateur garde le
+// vecteur a dans des registres d'un produit à l'autre.
+@llvmFastMathFlag("contract") void dotLanes(const(float)* a, size_t astep, const(float)* b, uint n,
+        @restrict float* lanes) {
+    foreach (i; 0 .. n) {
+        const(float)* x = a + i * astep, y = b + cast(size_t)i * VK_DIM;
+        float* o = lanes + cast(size_t)i * 16;
+        float[16] s = 0;
+        for (uint k = 0; k < VK_DIM; k += 16)
+            foreach (j; 0 .. 16)
+                s[j] += x[k + j] * y[k + j];
+        o[0 .. 16] = s[];
+    }
+}
+
 struct Dots {
     float[16 * VK_TILE] lanes = void;
 
-    // Les voies des n produits de a + i x astep et de b + i x VK_DIM (astep nul : un même vecteur devant chacun de
-    // ceux de b ; n <= VK_TILE). La composante k va à l'accumulateur k mod 16 ; le compilateur peut fusionner la
-    // multiplication et l'addition.
-    @llvmFastMathFlag("contract") void prepare(const(float)* a, size_t astep, const(float)* b, uint n) {
-        foreach (i; 0 .. n) {
-            const(float)* x = a + i * astep, y = b + cast(size_t)i * VK_DIM;
-            float* o = lanes.ptr + cast(size_t)i * 16;
-            float[16] s = 0;
-            for (uint k = 0; k < VK_DIM; k += 16)
-                foreach (j; 0 .. 16)
-                    s[j] += x[k + j] * y[k + j];
-            o[0 .. 16] = s[];
-        }
+    // n <= VK_TILE.
+    pragma(inline, true) void prepare(const(float)* a, size_t astep, const(float)* b, uint n) {
+        dotLanes(a, astep, b, n, lanes.ptr);
     }
 
     // Le produit de rang i : réduction par moitiés de ses seize voies (les voies j et j + h s'additionnent).

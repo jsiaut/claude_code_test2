@@ -10,10 +10,11 @@
 //   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
 //   7. somme préfixe des deltas : seize valeurs à la fois, par additions du registre décalé.
 //
-// Les types vectoriels sont ceux du langage (core.simd) et leur arithmétique s'écrit avec ses opérateurs. Trois
-// instructions viennent des fonctions intégrées du compilateur (ldc.gccbuiltins_x86). Ce pour quoi le langage n'a pas
-// de mot (masque d'un bit par voie, chargement masqué, compression, écriture non temporelle) est écrit dans la
-// représentation intermédiaire de LLVM, que le compilateur accepte en ligne (ldc.llvmasm).
+// Les types vectoriels sont ceux du langage (core.simd) et leur arithmétique s'écrit avec ses opérateurs. Quatre
+// instructions viennent des fonctions intégrées du compilateur (ldc.gccbuiltins_x86) ; la permutation de voies et
+// l'opération fusionnée, de sa bibliothèque (ldc.simd, ldc.intrinsics). Ce pour quoi le langage n'a pas de mot
+// (masque d'un bit par voie, chargement masqué, compression, écriture non temporelle, somme des voies) est écrit dans
+// la représentation intermédiaire de LLVM, que le compilateur accepte en ligne (ldc.llvmasm).
 module level;
 
 import core.bitop : popcnt;

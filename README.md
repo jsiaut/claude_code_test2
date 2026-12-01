@@ -253,7 +253,7 @@ tampons hors du tas, pas au langage. Le langage se voit dans la mémoire de dép
 | chapel | 2132 | 335 | 0 | 16220 | pointeurs C : 243 ; déréférencements : 92 ; fonctions du système déclarées : 2 ; types et fonctions de l'en-tête de clang déclarés : 41 | 242 |
 | cpp | 1616 | 189 | 0 | 15559 | reinterpret_cast : 29 | 85 |
 | csharp | 1710 | 227 | 2213 | 16068 | unsafe : 14 ; stackalloc, fixed : 11 ; mémoire native, système : 2 | 161 |
-| d | 2169 | 275 | 0 | 16047 | cast : 190 ; __gshared : 20 ; fonctions du système déclarées : 2 ; IR de LLVM en ligne : 12 | 98 |
+| d | 2175 | 275 | 0 | 16124 | cast : 190 ; __gshared : 20 ; fonctions du système déclarées : 2 ; IR de LLVM en ligne : 12 | 98 |
 | fortran | 2630 | 0 | 0 | 15410 | c_f_pointer, transfer : 51 ; fonctions du système : 2 | 0 |
 | go | 2128 | 240 | 2247 | 15195 | unsafe : 85 ; mémoire hors tas, système : 2 | 86 |
 | haskell | 2005 | 78 | 3010 | 17392 | accès par adresse : 500 ; fonctions C importées : 5 ; primitives non boxées : 173 | 45 |

@@ -6,20 +6,26 @@
   référence l'est : décodage, sélection, agrégation de T1, recherche de sous-chaîne, répartition par tampons et
   écriture non temporelle, préchargement.
 * **Échappatoires** : pointeurs bruts et `cast` partout (colonnes chargées, arènes, tables, tampons) ; variables
-  globales partagées par `__gshared` ; `-boundscheck=off` ; `@restrict` (attribut de LDC) ; fonctions de la
-  bibliothèque C par les liaisons du langage, et `madvise` déclaré (`extern (C)`). Au niveau spécialisé : types
-  vectoriels du langage (`core.simd`), trois fonctions intégrées du compilateur (`ldc.gccbuiltins_x86`), et onze
-  fragments écrits dans la représentation intermédiaire de LLVM (`ldc.llvmasm`).
+  globales partagées par `__gshared` ; `-boundscheck=off` ; `@restrict` et `@llvmFastMathFlag("contract")` (attributs
+  de LDC : pointeurs sans recouvrement, fusion de la multiplication et de l'addition) ; fonctions de la bibliothèque
+  C par les liaisons du langage, et `madvise` déclaré (`extern (C)`). Au niveau spécialisé : types vectoriels du
+  langage (`core.simd`), permutation de voies et opération fusionnée de la bibliothèque du compilateur
+  (`shufflevector` de `ldc.simd`, `llvm_fma` de `ldc.intrinsics`), quatre fonctions intégrées du compilateur
+  (`ldc.gccbuiltins_x86`), et douze fragments écrits dans la représentation intermédiaire de LLVM (`ldc.llvmasm`).
 
 | Famille | Point | Ici |
 |---|---|---|
 | Calcul d'expressions | décodage par routines spécialisées par largeur | comme la référence : instances d'un gabarit paramétré par la largeur ; le groupe est déroulé par `static foreach` |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, la somme préfixe décale les voies par `shufflevector` de `ldc.simd` |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | au niveau portable, en deux temps : les seize voies de chaque produit d'une tranche sont écrites en mémoire, puis réduites par moitiés au moment de la comparaison. Écrits ensemble, comme dans la référence, les deux temps donnent 1,95 s (3 × C) : le vectoriseur de LLVM 21 part de la dernière addition et n'assemble que des registres de deux voies ; huit voies, les opérations de tableaux du langage ou `llvm_fmuladd` n'y changent rien. La fusion est demandée par `@llvmFastMathFlag("contract")`. Au niveau spécialisé, comme la référence : `llvm_fma` sur `float16`, somme des voies par une intrinsèque de LLVM |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | comme la référence (`@restrict`, attribut de LDC, sur « une requête devant une tranche » et sur les voies écrites) : VK à 1,06 × C au niveau portable (0,74 s sans l'attribut, 0,59 avec), 1,04 au niveau spécialisé |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence |
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | comme la référence |
+| Localité | vecteurs lus sans copie, par tranches qui tiennent dans le cache de premier niveau | comme la référence |
 | Agrégation | tableau indexé par les codes de deux petites clés | comme la référence |
 | Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; le parcours des tuples est un gabarit qui reçoit une fonction littérale |
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
@@ -27,6 +33,7 @@
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
 | Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence |
 | Ordre | tri par comparaison d'une partition qui tient dans le cache | comme la référence : gabarit `quickSort(T, alias less)`, la comparaison est un paramètre du gabarit, intégrée en ligne |
+| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | comme la référence |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | `core.thread.Thread`, `Mutex` et `Condition` de `core.sync` ; `core.atomic.atomicFetchAdd` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 

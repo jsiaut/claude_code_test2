@@ -1894,6 +1894,20 @@ pragma(inline, true) void nearInsert(Near* b, float d, int id) {
     b[j].id = id;
 }
 
+// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id. Les quatre pointeurs sont
+// déclarés sans recouvrement : le compilateur peut alors garder la requête dans des registres d'un vecteur à l'autre
+// (sans cela, toute écriture dans les dix meilleurs l'oblige à la relire).
+pragma(inline, true) void vkTile(@restrict const(float)* x, float xn, @restrict const(float)* v,
+        @restrict const(float)* norm, uint n, int id, @restrict Near* b) {
+    Dots dots = void;
+    dots.prepare(x, 0, v, n);
+    foreach (i; 0 .. n) {
+        const float d = xn + norm[i] - 2.0f * dots.at(i);
+        if (nearBefore(d, id + i, b[VK_K - 1]))
+            nearInsert(b, d, id + i);
+    }
+}
+
 void vkTask(int tid) {
     Near* best = vk.best + cast(size_t)tid * vk.nq * VK_K;
     foreach (i; 0 .. vk.nq * VK_K)
@@ -1909,17 +1923,9 @@ void vkTask(int tid) {
             dots.prepare(v, VK_DIM, v, tn);  // normes : chaque vecteur avec lui-même
             foreach (i; 0 .. tn)
                 norm[i] = dots.at(i);
-            foreach (q; 0 .. vk.nq) {
-                const float qn = vk.qn[q];
-                Near* b = best + cast(size_t)q * VK_K;
-                dots.prepare(vk.qv + cast(size_t)q * VK_DIM, 0, v, tn);
-                foreach (i; 0 .. tn) {
-                    const float d = qn + norm[i] - 2.0f * dots.at(i);
-                    const int id = cast(int)(row + t + i);
-                    if (nearBefore(d, id, b[VK_K - 1]))
-                        nearInsert(b, d, id);
-                }
-            }
+            foreach (q; 0 .. vk.nq)
+                vkTile(vk.qv + cast(size_t)q * VK_DIM, vk.qn[q], v, norm.ptr, tn, cast(int)(row + t),
+                        best + cast(size_t)q * VK_K);
         }
     }
 }
