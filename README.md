@@ -250,7 +250,7 @@ tampons hors du tas, pas au langage. Le langage se voit dans la mémoire de dép
 | ada | 3046 | 476 | 0 | 20527 | vérifications coupées : 1 ; conversions non vérifiées (instances) : 28 ; adresses : 46 ; fonctions importées : 49 | 276 |
 | c | 1684 | 187 | 0 | 16914 | sans objet : le langage ne vérifie rien | 94 |
 | c3 | 2441 | 255 | 0 | 16147 | conversions de pointeurs : 20 ; fonctions du système déclarées : 6 | 126 |
-| chapel | 2132 | 335 | 0 | 16220 | pointeurs C : 243 ; déréférencements : 92 ; fonctions du système déclarées : 2 ; types et fonctions de l'en-tête de clang déclarés : 41 | 242 |
+| chapel | 2161 | 348 | 0 | 16442 | pointeurs C : 256 ; déréférencements : 92 ; fonctions du système déclarées : 2 ; types et fonctions de l'en-tête de clang déclarés : 41 | 247 |
 | cpp | 1616 | 189 | 0 | 15559 | reinterpret_cast : 29 | 85 |
 | csharp | 1710 | 227 | 2213 | 16068 | unsafe : 14 ; stackalloc, fixed : 11 ; mémoire native, système : 2 | 161 |
 | d | 2175 | 275 | 0 | 16124 | cast : 190 ; __gshared : 20 ; fonctions du système déclarées : 2 ; IR de LLVM en ligne : 12 | 98 |
@@ -265,7 +265,7 @@ tampons hors du tas, pas au langage. Le langage se voit dans la mémoire de dép
 | oxcaml | 2162 | 303 | 2791 | 18893 | accès par adresse : 243 ; primitives du compilateur : 54 ; fonctions C appelées directement : 6 ; Obj.magic : 1 | 216 |
 | pascal | 2769 | 0 | 2440 | 14638 | pointeurs (^ et @) : 656 ; fonctions du système : 3 | 0 |
 | rust | 2369 | 272 | 0 | 17799 | unsafe : 191 ; accès sans borne : 23 ; fonctions du système : 1 | 91 |
-| swift | 2130 | 280 | 2488 | 17501 | pointeurs non vérifiés : 233 ; mémoire réinterprétée : 57 ; état partagé hors contrôle : 21 ; intrinsèques de clang, module Builtin : 34 | 130 |
+| swift | 2176 | 300 | 2488 | 17805 | pointeurs non vérifiés : 243 ; mémoire réinterprétée : 57 ; état partagé hors contrôle : 21 ; intrinsèques de clang, module Builtin : 60 | 156 |
 | zig | 2114 | 2 | 0 | 16127 | conversions de pointeurs : 55 ; appels du système : 9 ; assembleur : 3 | 45 |
 
 Lignes non vides hors commentaires ; octets du même texte compressé par zlib ; occurrences des constructions qui

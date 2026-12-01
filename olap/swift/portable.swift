@@ -41,8 +41,9 @@ let LEVEL = "p"
 
 // Produit scalaire de deux vecteurs de VK, en simple précision. Seize voies : la composante k va à l'accumulateur
 // k mod 16 ; puis réduction par moitiés. addingProduct demande la multiplication et l'addition fusionnées, que le
-// langage ne fait pas de lui-même. Le compilateur n'en tire que des registres de 128 bits à deux voies (1,7 s à un
-// fil pour VK) ; huit voies, des variables locales ou des pointeurs avancés ne font pas mieux.
+// langage ne fait pas de lui-même. Écrit ainsi, d'un seul tenant, le compilateur n'en tire que des registres de 128
+// bits à deux voies : cette fonction ne sert plus qu'aux normes ; devant une tranche, vkTile écrit les voies en
+// mémoire et les réduit à part (VK : 1,70 s -> 0,63 s).
 @inline(__always) func dot(_ a: UnsafePointer<Float>, _ b: UnsafePointer<Float>) -> Float {
     var s = InlineArray<16, Float>(repeating: 0)
     var k = 0
@@ -56,6 +57,41 @@ let LEVEL = "p"
         h /= 2
     }
     return s[0]
+}
+
+// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0. Le langage n'a pas de quoi dire
+// que deux pointeurs ne se recouvrent pas : la requête est copiée dans un tableau local, que le compilateur garde dans
+// des registres d'un vecteur à l'autre. En deux temps : les seize voies de chaque produit sont écrites dans lanes,
+// puis réduites par moitiés au moment de la comparaison ; d'un seul tenant, le compilateur part de la dernière
+// addition et n'assemble que des registres de deux voies.
+@inline(__always) func vkTile(_ x: UnsafePointer<Float>, _ xn: Float, _ v: UnsafePointer<Float>,
+                              _ norm: UnsafePointer<Float>, _ n: Int, _ id0: Int32, _ b: UnsafeMutablePointer<Near>,
+                              _ lanes: UnsafeMutablePointer<Float>) {
+    var q = InlineArray<128, Float>(repeating: 0)  // VK_DIM composantes
+    for k in 0..<VK_DIM { q[k] = x[k] }
+    for i in 0..<n {
+        let y = v + i * VK_DIM, o = lanes + 16 * i
+        var s = InlineArray<16, Float>(repeating: 0)
+        var k = 0
+        while k < VK_DIM {
+            for j in 0..<16 { s[j] = s[j].addingProduct(q[k &+ j], y[k &+ j]) }
+            k &+= 16
+        }
+        for j in 0..<16 { o[j] = s[j] }
+    }
+    for i in 0..<n {
+        let l = lanes + 16 * i
+        var s = InlineArray<16, Float>(repeating: 0)
+        for j in 0..<16 { s[j] = l[j] }
+        var h = 8
+        while h >= 1 {
+            for j in 0..<h { s[j] += s[j &+ h] }
+            h /= 2
+        }
+        let d = xn + norm[i] - 2 * s[0]
+        let id = id0 &+ Int32(truncatingIfNeeded: i)
+        if nearBefore(d, id, b[VK_K - 1]) { nearInsert(b, d, id) }
+    }
 }
 
 // Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.

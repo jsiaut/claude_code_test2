@@ -174,6 +174,30 @@ nonisolated(unsafe) let unpackTab: UnsafeMutablePointer<UnpackEntry> = {  // bâ
     return _mm512_reduce_add_ps(s)
 }
 
+// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0. Le langage n'a pas de quoi dire
+// que deux pointeurs ne se recouvrent pas : la requête est chargée une fois dans huit registres ; le produit est fait
+// au moment de la comparaison, comme dans la référence. lanes ne sert qu'au niveau portable.
+@inline(__always) func vkTile(_ x: UnsafePointer<Float>, _ xn: Float, _ v: UnsafePointer<Float>,
+                              _ norm: UnsafePointer<Float>, _ n: Int, _ id0: Int32, _ b: UnsafeMutablePointer<Near>,
+                              _ lanes: UnsafeMutablePointer<Float>) {
+    let q0 = _mm512_loadu_ps(x), q1 = _mm512_loadu_ps(x + 16), q2 = _mm512_loadu_ps(x + 32), q3 = _mm512_loadu_ps(x + 48)
+    let q4 = _mm512_loadu_ps(x + 64), q5 = _mm512_loadu_ps(x + 80), q6 = _mm512_loadu_ps(x + 96), q7 = _mm512_loadu_ps(x + 112)
+    for i in 0..<n {
+        let y = v + i * VK_DIM
+        var s = _mm512_fmadd_ps(q0, _mm512_loadu_ps(y), _mm512_setzero_ps())
+        s = _mm512_fmadd_ps(q1, _mm512_loadu_ps(y + 16), s)
+        s = _mm512_fmadd_ps(q2, _mm512_loadu_ps(y + 32), s)
+        s = _mm512_fmadd_ps(q3, _mm512_loadu_ps(y + 48), s)
+        s = _mm512_fmadd_ps(q4, _mm512_loadu_ps(y + 64), s)
+        s = _mm512_fmadd_ps(q5, _mm512_loadu_ps(y + 80), s)
+        s = _mm512_fmadd_ps(q6, _mm512_loadu_ps(y + 96), s)
+        s = _mm512_fmadd_ps(q7, _mm512_loadu_ps(y + 112), s)
+        let d = xn + norm[i] - 2 * _mm512_reduce_add_ps(s)
+        let id = id0 &+ Int32(truncatingIfNeeded: i)
+        if nearBefore(d, id, b[VK_K - 1]) { nearInsert(b, d, id) }
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ 1. sélection
 // Voies qui portent encore une ligne, quand il en reste left.
 @inline(__always) func live16(_ left: Int) -> UInt16 { left >= 16 ? 0xFFFF : UInt16(truncatingIfNeeded: (1 << left) - 1) }

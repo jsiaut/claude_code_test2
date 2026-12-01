@@ -1842,10 +1842,38 @@ proc nearClear(b: c_ptr(Near), n: int) {
     b[i].id = max(int(32));
   }
 }
+// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0 (niveau portable ; l'autre est
+// dans special.chpl). Le langage n'a pas de quoi dire que deux pointeurs ne se recouvrent pas : la requête est copiée
+// dans un n-uplet local, que le compilateur garde dans des registres d'un vecteur à l'autre. En deux temps : les seize
+// voies de chaque produit sont écrites dans lanes, puis réduites par moitiés au moment de la comparaison ; d'un seul
+// tenant, le compilateur n'en tire pas les registres de C (1,69 s au lieu de 0,62). L'accumulation reste une boucle
+// par blocs de seize : entièrement déroulée à la compilation, elle est compilée bien plus mal (3,2 s).
+inline proc vkTile(x: c_ptr(real(32)), xn: real(32), v: c_ptr(real(32)), norm: c_ptr(real(32)), n: int, id0: int(32),
+                   b: c_ptr(Near), lanes: c_ptr(real(32))) where !special {
+  var q: VK_DIM * real(32);
+  for param k in 0..<VK_DIM do q(k) = x[k];
+  for i in 0..#n {
+    const y = v + i * VK_DIM, o = lanes + 16 * i;
+    var s: 16 * real(32);
+    for k in 0..<VK_DIM by 16 do
+      for param j in 0..15 do s(j) += q(k + j) * y[k + j];
+    for param j in 0..15 do o[j] = s(j);
+  }
+  for i in 0..#n {
+    const l = lanes + 16 * i;
+    var s: 16 * real(32);
+    for param j in 0..7 do s(j) = l[j] + l[j + 8];
+    for param j in 0..3 do s(j) += s(j + 4);
+    const d = xn + norm[i] - 2.0: real(32) * ((s(0) + s(2)) + (s(1) + s(3)));
+    const id = id0 + i: int(32);
+    if nearBefore(d, id, b[VK_K - 1]) then nearInsert(b, d, id);
+  }
+}
 proc vkTask(tid: int) {
   const mine = vkBest + tid * vkNq * VK_K;
   nearClear(mine, vkNq * VK_K);
   const norm = arenaAlloc(arena[tid], 4 * VEC): c_ptr(real(32));
+  const lanes = arenaAlloc(arena[tid], 4 * 16 * VK_TILE): c_ptr(real(32));
   var m = take();
   while m >= 0 {
     const row = m * VEC, n = min(vkBase.nrows - row, VEC);
@@ -1854,14 +1882,8 @@ proc vkTask(tid: int) {
     var t = 0;
     while t < n {  // tranche de vecteurs qui tient dans le cache de premier niveau
       const te = min(t + VK_TILE, n);
-      for q in 0..#vkNq {
-        const x = vkQv + q * VK_DIM, xn = vkQn[q], b = mine + q * VK_K;
-        for i in t..<te {
-          const d = xn + norm[i] - 2.0: real(32) * dot(x, v + i * VK_DIM);
-          const id = (row + i): int(32);
-          if nearBefore(d, id, b[VK_K - 1]) then nearInsert(b, d, id);
-        }
-      }
+      for q in 0..#vkNq do
+        vkTile(vkQv + q * VK_DIM, vkQn[q], v + t * VK_DIM, norm + t, te - t, (row + t): int(32), mine + q * VK_K, lanes);
       t += VK_TILE;
     }
     m = take();

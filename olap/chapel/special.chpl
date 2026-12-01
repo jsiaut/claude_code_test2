@@ -170,6 +170,23 @@ module Level {
     return _mm512_reduce_add_ps(s);
   }
 
+  // Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0. Le langage n'a pas de quoi dire
+  // que deux pointeurs ne se recouvrent pas : la requête est chargée une fois dans huit registres ; le produit est
+  // fait au moment de la comparaison, comme dans la référence. lanes ne sert qu'au niveau portable.
+  inline proc vkTile(x: c_ptr(real(32)), xn: real(32), v: c_ptr(real(32)), norm: c_ptr(real(32)), n: int,
+                     id0: int(32), b: c_ptr(Near), lanes: c_ptr(real(32))) {
+    var q: 8 * __m512;
+    for param k in 0..7 do q(k) = _mm512_loadu_ps((x + 16 * k): c_ptr(void): c_ptrConst(void));
+    for i in 0..#n {
+      const y = v + i * VK_DIM;
+      var s = _mm512_setzero_ps();
+      for param k in 0..7 do s = _mm512_fmadd_ps(q(k), _mm512_loadu_ps((y + 16 * k): c_ptr(void): c_ptrConst(void)), s);
+      const d = xn + norm[i] - 2.0: real(32) * _mm512_reduce_add_ps(s);
+      const id = id0 + i: int(32);
+      if nearBefore(d, id, b[VK_K - 1]) then nearInsert(b, d, id);
+    }
+  }
+
   // ---------------------------------------------------------------------------------------------- 1. sélection
   const iota16 = allocate(int(32), 16, alignment=64);
   for i in 0..15 do iota16[i] = i: int(32);

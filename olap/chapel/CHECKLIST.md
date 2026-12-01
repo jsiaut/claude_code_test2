@@ -18,7 +18,8 @@
 | Calcul d'expressions | décodage par routines spécialisées par largeur | une procédure à paramètre de compilation (`param W`), les deux formes de la référence ; le groupe est déroulé par `for param` |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par permutation masquée |
-| Calcul d'expressions | produit scalaire à seize voies, en simple précision | comme la référence (un tuple de seize flottants, indexé par des constantes de compilation) ; le compilateur n'en tire pas les registres de C : VK portable à 2,7 × C, et ni huit voies, ni un tableau, ni la boucle simple (10 s) ne font mieux ; au niveau spécialisé, à parité avec C |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | comme la référence (un n-uplet de seize flottants, indexé par des constantes de compilation). Devant une tranche, en deux temps : les seize voies de chaque produit sont écrites en mémoire, puis réduites par moitiés au moment de la comparaison. D'un seul tenant, le compilateur n'en tirait pas les registres de C (1,69 s ; ni huit voies, ni un tableau, ni la boucle simple ne faisaient mieux) ; entièrement déroulée à la compilation, l'accumulation est pire encore (3,2 s). Au niveau spécialisé, à parité avec C |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | le langage n'a pas de quoi dire que deux pointeurs ne se recouvrent pas : « une requête devant une tranche » devient une primitive du niveau, qui charge d'abord la requête dans des valeurs locales (un n-uplet de 128 flottants au niveau portable, huit registres au niveau spécialisé). VK passe de 1,69 à 0,62 s au niveau portable (1,10 × C) et de 0,52 à 0,47 s au niveau spécialisé (0,98 × C) |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
@@ -67,7 +68,7 @@ Mesuré à part, à côté de C : 0,98 fois le temps de son niveau spécialisé 
 | 3. sous-chaînes, 64 positions à la fois | comme la référence ; la boucle large est une procédure à part (`searchWide`) |
 | 4. répartition par tampons de 64 octets, écriture non temporelle | comme la référence ; `_mm_sfence` est déclarée sans corps dans l'en-tête : la barrière est `atomicFence()` |
 | 5. préchargement | comme la référence, par le module `Prefetch` ; le parcours des tuples (`iter partsAhead`) rend avec chaque tuple celui qui est seize places plus loin dans le même morceau |
-| 6. produit scalaire de VK (v7.4) | comme la référence : `_mm512_fmadd_ps`, `_mm512_reduce_add_ps` |
+| 6. produit scalaire de VK (v7.4) | comme la référence : `_mm512_fmadd_ps`, `_mm512_reduce_add_ps` ; devant une tranche, la requête est chargée une fois dans huit registres |
 | 7. somme préfixe des deltas (v7.4) | comme la référence ; le décalage de voies de clang est une macro, hors d'atteinte : une permutation dont le masque met à zéro les premières voies |
 | décodage aux positions retenues | celui du niveau portable : les lectures dispersées de clang sont des macros (leur facteur d'échelle est un immédiat), hors d'atteinte ; T6 est tout de même à hauteur de C |
 

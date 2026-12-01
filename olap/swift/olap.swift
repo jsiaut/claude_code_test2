@@ -1720,6 +1720,7 @@ func vkTask(_ tid: Int) {
     let mine = q.best + tid * q.nq * VK_K
     for i in 0..<q.nq * VK_K { mine[i] = NO_NEAR }
     let norm = arenaNew(arena + tid, VEC, Float.self)
+    let lanes = arenaNew(arena + tid, 16 * VK_TILE, Float.self)
     while true {
         let m = take()
         if m < 0 { break }
@@ -1730,13 +1731,9 @@ func vkTask(_ tid: Int) {
         var t = 0
         while t < n {  // tranche de vecteurs qui tient dans le cache de premier niveau
             let te = min(t + VK_TILE, n)
-            for qi in 0..<q.nq {
-                let x = q.qv + qi * VK_DIM, xn = q.qn[qi], b = mine + qi * VK_K
-                for i in t..<te {
-                    let d = xn + norm[i] - 2 * dot(x, v + i * VK_DIM)
-                    let id = Int32(truncatingIfNeeded: row &+ i)
-                    if nearBefore(d, id, b[VK_K - 1]) { nearInsert(b, d, id) }
-                }
+            for qi in 0..<q.nq {  // une requête devant une tranche : vkTile, du niveau
+                vkTile(q.qv + qi * VK_DIM, q.qn[qi], v + t * VK_DIM, norm + t, te - t, Int32(truncatingIfNeeded: row &+ t),
+                       mine + qi * VK_K, lanes)
             }
             t += VK_TILE
         }
