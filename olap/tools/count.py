@@ -11,7 +11,10 @@ fichiers de projet) :
     hors fichiers engendrés ;
   * échappatoires : occurrences, dans le code écrit à la main, des constructions par lesquelles l'implémentation sort
     de ce que le langage vérifie ou gère (code non vérifié, mémoire hors tas, appels du système ou natifs, assembleur),
-    et des primitives vectorielles explicites.
+    et des primitives vectorielles explicites ;
+  * parmi ces primitives, celles qui sont propres à x86 (docs/V7.md, 29) : intrinsèques et fonctions intégrées de
+    x86, paquets ou interfaces réservés à cette architecture, intrinsèques de LLVM nommées pour elle, assembleur.
+    Le reste (types vectoriels du langage, opérations génériques) se recompilerait pour une autre architecture.
 La mesure est grossière : elle compare des ordres de grandeur, pas des lignes."""
 import os, re, subprocess, sys, zlib
 
@@ -78,23 +81,43 @@ ESCAPES = {
 }
 SIMD = {
     "c": r"_mm\d*_\w+", "cpp": r"_mm\d*_\w+", "rust": r"_mm\d*_\w+", "go": r"\barchsimd\.\w+",
-    "java": r"\b(IntVector|LongVector|ByteVector|VectorMask|VectorShuffle)\b", "csharp": r"\b(Avx512\w*|Avx2|Sse)\.\w+|\bVector(256|512)\b",
+    "java": r"\b(IntVector|LongVector|ByteVector|FloatVector|VectorMask|VectorShuffle)\b",
+    "csharp": r"\b(Avx512\w*|Avx2|Sse)\.\w+|\bVector(128|256|512)\b",
     "zig": r"@Vector|@shuffle|@select|@reduce|@prefetch",
-    "d": r"\b(int16|int8|long8|byte64|ubyte64)\b|__builtin_ia32_\w+|\b__ir(Ex)?(_pure)?!|llvm_prefetch",
-    "nim": r"\b(M512|M256)\b|importc: \"_mm\w+\"|__builtin_prefetch",
+    "d": r"\b(int16|int8|long8|byte64|ubyte64|float16)\b|__builtin_ia32_\w+|\b__ir(Ex)?(_pure)?!|llvm_prefetch|\bllvm_fma\b"
+         r"|\bshufflevector!",
+    "nim": r"\b(M512F|M512|M256)\b|importc: \"_mm\w+\"|__builtin_prefetch",
     "odin": r"\bsimd\.\w+|#simd\[|\bintrinsics\.(unaligned_load|unaligned_store|non_temporal_store|prefetch_read_data|count_ones)|_mm_sfence",
-    "c3": r"\[<\d+>\]|\bswizzle\(|\bmem::(load|store)\(|\.comp_(eq|ge|le|lt)\(|\.mask_to_int\(|\bmath::select\(|@prefetch\(",
-    "mojo": r"\b(I16|U16|I8|L8|W8|B64)\b|\bSIMD\[|\b(compressed_store|pack_bits|permute_bytes|stream_store|fetch)\(|\bprefetch\[",
-    "haskell": r"\b\w+X64#|\bprefetch(Addr3#|Cell)?\b|\bsearchSkip\b|\bcandidates\b",
-    "ada": r"\b(V16|L8|Y8|B64)\b|\b(Store32|Compress_Store|Stream_Store|Permute8|Widen|Narrow|Cmp8|Cmp32|Gather64|Fill(8|32|64)?|"
-           r"Add32|Add64|Sub64|Mul64|And32|And64|Or64|Srlv32|Srlv64|Sllv64|Sfence|Builtin_Prefetch|Prefetch|Search_Candidates)\b",
+    "c3": r"\[<\d+>\]|\bswizzle2?\(|\bmem::(load|store)\(|\.comp_(eq|ge|le|lt)\(|\.mask_to_int\(|\bmath::(select|fma)\(|@prefetch\(",
+    "mojo": r"\b(I16|U16|I8|L8|W8|B64|F16)\b|\bSIMD\[|\b(compressed_store|pack_bits|permute_bytes|stream_store|fetch)\(|\bprefetch\[",
+    "haskell": r"\b\w+X(16|64)#|\bprefetch(Addr3#|Cell)?\b|\bsearchSkip\b|\bcandidates\b",
+    "ada": r"\b(V16|L8|Y8|B64|F16|F8|F4)\b|\b(Store32|Compress_Store|Stream_Store|Permute8|Widen|Narrow|Cmp8|Cmp32|Gather64|"
+           r"Fill(8|32|64)?|Add32|Add64|Sub64|Mul64|And32|And64|Or64|Srlv32|Srlv64|Sllv64|Sfence|Builtin_Prefetch|Prefetch|"
+           r"Search_Candidates|Fmadd|Half|Addf|Align32|Permute32)\b",
     "oxcaml": r"\b(get|set|ld|load)(128|256)q?\b|\bstore_nt\b|\b(splat|broadcast|low|const)(8|32|64)\b|\b(narrow|shuffle8|permute32|"
               r"and256|or256|add32h?|add64|sub64|mul_even(_u)?|s[rl]lv(32|64)|s[rl]li64|cmpgt(32|64)|cmpeq8|movemask(8|32)|"
-              r"cvtsx|gather|candidates|prefetch(_addr)?)\b",
+              r"cvtsx|gather|candidates|prefetch(_addr)?|fmadd8|mulf8|addf8|addf4|haddf4|high128|high_to_low|low_float)\b",
     "chapel": r"\b_mm\d*_\w+|\b__m(512|256)i\b|\b(load512|load256|prefetch|atomicFence|searchCandidates|searchWide)\(",
     "swift": r"\bSIMD\d+<|\b_mm\d*_\w+|\bBuiltin\.int_\w+|\b(bits|wide|narrow|maskedAdd|prefetch|searchCandidates)\(",
     "julia": r"\bVec\{|\bv(add|sub|mul|and|or|shl|shr|eq|ge|le|cast|widen|narrow|sum|fill|load|store)\("
-             r"|\b(masked_add|permute_bytes|gather|compress_store|stream_store|sfence|prefetch)\(",
+             r"|\b(masked_add|permute_bytes|gather|compress_store|stream_store|sfence|prefetch|fmadd|fsum|lanes_up)\(",
+}
+# Parmi les primitives vectorielles : celles qui n'existent que sur x86. Sans entrée : aucune (types vectoriels du
+# langage et opérations génériques).
+X86 = {
+    "c": r"_mm\d*_\w+", "cpp": r"_mm\d*_\w+", "rust": r"_mm\d*_\w+",
+    "go": r"\barchsimd\.\w+",  # le paquet n'existe que pour amd64
+    "csharp": r"\b(Avx512\w*|Avx2|Sse\w*)\.\w+",
+    "zig": r"\basm\b",
+    "d": r"__builtin_ia32_\w+",
+    "nim": r"importc: \"_mm\w+\"",
+    "odin": r"_mm_\w+",
+    "mojo": r"llvm\.x86\.[\w.]+|\binlined_assembly\[",
+    "ada": r"__builtin_ia32_\w+",
+    "oxcaml": r"\bcaml_\w*(avx|sse|bmi|simd)\w*",
+    "chapel": r"\b_mm\d*_\w+",
+    "swift": r"\b_mm\d*_\w+",
+    "julia": r"llvm\.x86\.[\w.]+",
 }
 
 
@@ -128,18 +151,20 @@ def count(impl):
     for name, pattern in ESCAPES.get(impl, []):
         r["escapes"][name] = len(re.findall(pattern, hand))
     r["simd"] = len(re.findall(SIMD[impl], hand)) if impl in SIMD else 0
+    r["x86"] = len(re.findall(X86[impl], hand)) if impl in X86 else 0
     return r
 
 
 def main():
     impls = sys.argv[1:] or sorted(d for d in os.listdir(OLAP) if os.path.exists(os.path.join(OLAP, d, "build.sh")))
     print("| Implémentation | Lignes de code, écrites à la main | dont niveau spécialisé (fichiers à part) | Lignes engendrées | "
-          "Octets compressés | Échappatoires (occurrences) | Primitives vectorielles explicites |")
-    print("|---|---:|---:|---:|---:|---|---:|")
+          "Octets compressés | Échappatoires (occurrences) | Primitives vectorielles explicites | dont propres à x86 |")
+    print("|---|---:|---:|---:|---:|---|---:|---:|")
     for impl in impls:
         r = count(impl)
         esc = " ; ".join(f"{k} : {v}" for k, v in r["escapes"].items()) or "sans objet : le langage ne vérifie rien"
-        print(f"| {impl} | {r['common'] + r['special']} | {r['special']} | {r['generated']} | {r['zlib']} | {esc} | {r['simd']} |")
+        print(f"| {impl} | {r['common'] + r['special']} | {r['special']} | {r['generated']} | {r['zlib']} | {esc} | {r['simd']} | "
+              f"{r['x86']} |")
 
 
 if __name__ == "__main__":
