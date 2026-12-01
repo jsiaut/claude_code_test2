@@ -244,6 +244,10 @@ VK calcule en simple précision, sur des vecteurs de 128 composantes.
   produit au lieu de 32 ; en C, VK y gagne 13 % au niveau portable et 8 % au niveau spécialisé). Un portage le dit
   dans sa langue (`restrict`, `noalias`, références exclusives) ; à défaut, il copie la requête dans un tableau
   local, ou, au niveau spécialisé, charge lui-même ses registres avant la tranche ; il le consigne.
+* **Produits en deux temps** : quand son compilateur ne vectorise pas le produit écrit d'un seul tenant, un portage
+  peut, au niveau portable, écrire les seize voies de chaque produit d'une tranche en mémoire, puis les réduire par
+  moitiés au moment de la comparaison ; il le consigne. L'ordre des comparaisons et les résultats ne changent pas.
+  La référence garde la forme d'un seul tenant.
 * **Dix meilleurs** : un tableau de dix couples (distance, identifiant), trié par distance croissante puis identifiant
   croissant, qui part de dix couples (infini, plus grand entier). Un candidat qui précède le dernier est inséré à sa
   place par décalage.
