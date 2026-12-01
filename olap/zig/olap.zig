@@ -2145,6 +2145,24 @@ inline fn nearInsert(b: *Best, d: f32, id: i32) void {
     while (j > 0 and nearBefore(d, id, &b[j - 1])) : (j -= 1) b[j] = b[j - 1];
     b[j] = .{ .d = d, .id = id };
 }
+/// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id. Les quatre pointeurs sont
+/// déclarés sans recouvrement : le compilateur peut alors garder la requête dans des registres d'un vecteur à l'autre
+/// (sans cela, toute écriture dans les dix meilleurs l'oblige à la relire).
+fn vkTile(
+    noalias x: *const [VK_DIM]f32,
+    xn: f32,
+    noalias v: [*]const [VK_DIM]f32,
+    noalias norm: [*]const f32,
+    n: usize,
+    id: i32,
+    noalias b: *Best,
+) void {
+    for (0..n) |i| {
+        const d = xn + norm[i] - 2.0 * dot(x, &v[i]);
+        const c = id + @as(i32, @intCast(i));
+        if (nearBefore(d, c, &b[VK_K - 1])) nearInsert(b, d, c);
+    }
+}
 const VK = struct {
     base: Col,
     query: Col,
@@ -2177,16 +2195,7 @@ const VK = struct {
             var t: usize = 0;
             while (t < n) : (t += VK_TILE) { // tranche de vecteurs qui tient dans le cache de premier niveau
                 const te = @min(t + VK_TILE, n);
-                for (0..q.nq) |qi| {
-                    const x = &q.qv[qi];
-                    const xn = q.qn[qi];
-                    const b = &mine[qi];
-                    for (t..te) |i| {
-                        const d = xn + norm[i] - 2.0 * dot(x, &v[i]);
-                        const id: i32 = @intCast(row + i);
-                        if (nearBefore(d, id, &b[VK_K - 1])) nearInsert(b, d, id);
-                    }
-                }
+                for (0..q.nq) |qi| vkTile(&q.qv[qi], q.qn[qi], v + t, norm + t, te - t, @intCast(row + t), &mine[qi]);
             }
         }
     }

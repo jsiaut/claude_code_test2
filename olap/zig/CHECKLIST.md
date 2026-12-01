@@ -15,6 +15,7 @@
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par `@Vector(16, i32)` et `@shuffle` |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit voies, et `@mulAdd` pour la fusion : à seize voies, le compilateur prend des registres de 512 bits, plus lents ici (0,93 s à un fil contre 0,71) ; au niveau spécialisé, `@Vector(16, f32)` et `@mulAdd` |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | comme la référence (`noalias` sur les paramètres d'une fonction « une requête devant une tranche ») : VK passe de 0,71 à 0,69 s au niveau portable (1,23 × C) et de 0,55 à 0,50 s au niveau spécialisé (1,05 × C) |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |

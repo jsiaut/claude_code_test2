@@ -16,7 +16,7 @@
 # unsafe_store! lisent et écrivent sans alignement, mais la bibliothèque de base n'offre rien pour calculer dessus.
 # Chaque opération est donc écrite en IR de LLVM (Base.llvmcall), une fois, pour tout nombre de voies et tout type
 # d'entier : son texte est bâti à la compilation de la méthode (fonction @generated).
-using Base.Cartesian: @nexprs
+using Base.Cartesian: @nexprs, @ntuple
 
 const LEVEL = "s"
 const AHEAD = 16  # tuples d'avance pour le préchargement
@@ -233,6 +233,15 @@ end
 @inline function dot(a::Ptr{Float32}, b::Ptr{Float32})
     s = vfill(Val(16), 0.0f0)
     @nexprs 8 k -> s = fmadd(vload(Vec{16,Float32}, a + 64 * (k - 1)), vload(Vec{16,Float32}, b + 64 * (k - 1)), s)
+    return fsum(s)
+end
+
+# La requête de VK, chargée une fois dans huit registres, et son produit avec un vecteur lu en place.
+const Query = NTuple{8,Vec{16,Float32}}
+@inline load_query(x::Ptr{Float32}) = @ntuple 8 k -> vload(Vec{16,Float32}, x + 64 * (k - 1))
+@inline function dotq(q::Query, b::Ptr{Float32})
+    s = vfill(Val(16), 0.0f0)
+    @nexprs 8 k -> s = fmadd(q[k], vload(Vec{16,Float32}, b + 64 * (k - 1)), s)
     return fsum(s)
 end
 

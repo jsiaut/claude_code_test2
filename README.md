@@ -258,15 +258,15 @@ tampons hors du tas, pas au langage. Le langage se voit dans la mémoire de dép
 | go | 2128 | 240 | 2247 | 15195 | unsafe : 85 ; mémoire hors tas, système : 2 | 86 |
 | haskell | 2005 | 78 | 3010 | 17392 | accès par adresse : 500 ; fonctions C importées : 5 ; primitives non boxées : 173 | 45 |
 | java | 1822 | 192 | 2743 | 15729 | accès par adresse (Unsafe, segment FFM) : 224 ; fonctions natives : 4 | 86 |
-| julia | 2408 | 329 | 0 | 16741 | pointeurs bruts : 266 ; fonctions natives : 11 ; bornes non vérifiées : 75 ; IR de LLVM en ligne : 16 | 225 |
+| julia | 2428 | 336 | 0 | 16916 | pointeurs bruts : 276 ; fonctions natives : 11 ; bornes non vérifiées : 76 ; IR de LLVM en ligne : 16 | 231 |
 | mojo | 2348 | 0 | 0 | 15556 | pointeurs non vérifiés : 342 ; adresses entières : 1 ; fonctions du système : 9 ; module privé de l'exécutif : 1 ; intrinsèque de LLVM par son nom, assembleur en ligne : 3 | 66 |
 | nim | 1860 | 220 | 0 | 15804 | cast : 88 ; addr : 112 ; fonctions importées : 44 ; gcsafe forcé : 20 | 89 |
 | odin | 2553 | 273 | 0 | 16388 | conversions de pointeurs : 59 ; fonctions du système déclarées : 11 | 65 |
 | oxcaml | 2162 | 303 | 2791 | 18893 | accès par adresse : 243 ; primitives du compilateur : 54 ; fonctions C appelées directement : 6 ; Obj.magic : 1 | 216 |
 | pascal | 2769 | 0 | 2440 | 14638 | pointeurs (^ et @) : 656 ; fonctions du système : 3 | 0 |
-| rust | 2365 | 272 | 0 | 17752 | unsafe : 191 ; accès sans borne : 23 ; fonctions du système : 1 | 91 |
+| rust | 2369 | 272 | 0 | 17799 | unsafe : 191 ; accès sans borne : 23 ; fonctions du système : 1 | 91 |
 | swift | 2130 | 280 | 2488 | 17501 | pointeurs non vérifiés : 233 ; mémoire réinterprétée : 57 ; état partagé hors contrôle : 21 ; intrinsèques de clang, module Builtin : 34 | 130 |
-| zig | 2108 | 2 | 0 | 16065 | conversions de pointeurs : 55 ; appels du système : 9 ; assembleur : 3 | 45 |
+| zig | 2114 | 2 | 0 | 16127 | conversions de pointeurs : 55 ; appels du système : 9 ; assembleur : 3 | 45 |
 
 Lignes non vides hors commentaires ; octets du même texte compressé par zlib ; occurrences des constructions qui
 sortent de ce que le langage vérifie ou gère (`olap/tools/count.py`). Les vingt textes pèsent de 13 à 18 Ko

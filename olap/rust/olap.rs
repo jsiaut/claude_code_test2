@@ -2176,6 +2176,19 @@ fn near_insert(b: &mut Best, x: Near) {
     }
     b[j] = x;
 }
+/// Une requête devant une tranche de vecteurs, dont le premier a l'identifiant id0. Derrière une frontière de
+/// fonction, les références disent au compilateur que les dix meilleurs, seuls modifiés, ne recouvrent pas la
+/// requête : il peut la garder dans des registres d'un vecteur à l'autre (sans cela, toute écriture dans les dix
+/// meilleurs l'oblige à la relire).
+#[inline]
+fn vk_tile(q: &[f32; VK_DIM], qn: f32, tile: &[[f32; VK_DIM]], tnorm: &[f32], id0: i32, b: &mut Best) {
+    for (i, (x, &xn)) in tile.iter().zip(tnorm).enumerate() {
+        let c = Near { d: qn + xn - 2.0 * dot(q, x), id: id0 + i as i32 };
+        if c.before(&b[VK_K - 1]) {
+            near_insert(b, c);
+        }
+    }
+}
 struct VK {
     base: Col,
     query: Col,
@@ -2209,12 +2222,7 @@ impl VK {
                 for (t, (tile, tnorm)) in v.chunks(VK_TILE).zip(norm.chunks(VK_TILE)).enumerate() {
                     let id0 = (row + t * VK_TILE) as i32;
                     for ((q, &qn), b) in qv.iter().zip(&qn).zip(best.iter_mut()) {
-                        for (i, (x, &xn)) in tile.iter().zip(tnorm).enumerate() {
-                            let c = Near { d: qn + xn - 2.0 * dot(q, x), id: id0 + i as i32 };
-                            if c.before(&b[VK_K - 1]) {
-                                near_insert(b, c);
-                            }
-                        }
+                        vk_tile(q, qn, tile, tnorm, id0, b);
                     }
                 }
             }

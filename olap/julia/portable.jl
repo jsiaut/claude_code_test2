@@ -119,6 +119,17 @@ end
     return s
 end
 
+# La requête de VK, chargée une fois dans une valeur immuable, et son produit avec un vecteur lu en place.
+const Query = NTuple{VK_DIM,Float32}
+@inline load_query(x::Ptr{Float32}) = unsafe_load(Ptr{Query}(x))
+@inline function dotq(q::Query, b::Ptr{Float32})
+    s = 0.0f0
+    @inbounds @simd for k in 0:VK_DIM-1
+        s = muladd(q[k+1], at(b, k), s)
+    end
+    return s
+end
+
 # ------------------------------------------------------------------------------------------------ sélection, T1
 # Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.
 @inline function sel_between(v::Ptr{Int32}, n::Int, lo::Int32, hi::Int32, base::Int, pos::Ptr{Int32})

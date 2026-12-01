@@ -22,6 +22,7 @@
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par `shufflevector`, en IR de LLVM |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | boucle `@simd` avec `muladd` : le compilateur choisit ses accumulateurs (seize accumulateurs écrits, qu'il ne peut pas réordonner : 1,72 s à un fil contre 0,70) ; au niveau spécialisé, `llvm.fma.v16f32` et réduction par `llvm.vector.reduce.fadd` |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | le langage n'a pas de quoi dire que deux pointeurs ne se recouvrent pas : la requête est chargée une fois par tranche dans une valeur immuable (un n-uplet de 128 flottants au niveau portable, de huit vecteurs au niveau spécialisé), que le compilateur garde dans des registres. VK passe de 0,71 à 0,65 s au niveau portable (1,15 × C) et de 0,55 à 0,51 s au niveau spécialisé (1,06 × C) |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; les boucles d'expressions portent `@simd ivdep` |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |

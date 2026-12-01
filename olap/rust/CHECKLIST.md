@@ -15,6 +15,7 @@
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit voies, et `mul_add` pour la fusion : à seize voies, rustc prend des registres de 512 bits, plus lents ici (0,97 s à un fil contre 0,73) |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | une fonction à références : `&` pour la requête, la tranche et les normes, `&mut` pour les dix meilleurs, seuls modifiés. Derrière cette frontière le compilateur garde la requête dans des registres ; dans la fermeture d'origine, où tout venait de pointeurs bruts, il la relisait. VK passe de 0,73 à 0,69 s au niveau portable (1,23 × C) et de 0,55 à 0,50 s au niveau spécialisé (1,05 × C). Les voies écrites en mémoire puis réduites à part, comme en D, donnent 0,75 s : rustc vectorise alors en travers des vecteurs, par lectures dispersées |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence (tranches de même longueur, parcourues ensemble) |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |

@@ -1989,6 +1989,21 @@ const vk = VKState()
     return nothing
 end
 
+# Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0. Le langage n'a pas de quoi dire
+# que deux pointeurs ne se recouvrent pas : la requête est chargée une fois dans une valeur immuable (load_query, du
+# niveau), que le compilateur garde dans des registres d'un vecteur à l'autre. Lue par son pointeur, elle est relue à
+# chaque produit, toute écriture dans les dix meilleurs pouvant l'avoir changée.
+@inline function vk_tile(x::Ptr{Float32}, xn::Float32, v::Ptr{Float32}, norm::Ptr{Float32}, n::Int, id0::Int32,
+                         b::Ptr{Near})
+    q = load_query(x)
+    for i in 0:n-1
+        d = xn + at(norm, i) - 2.0f0 * dotq(q, v + 4 * VK_DIM * i)
+        id = id0 + i % Int32
+        near_before(d, id, at(b, VK_K - 1)) && near_insert(b, d, id)
+    end
+    return nothing
+end
+
 function vk_task(tid::Int)
     base, nq, qn = vk.base, vk.query.nrows, vk.qn
     bv, qv = Ptr{Float32}(base.data), Ptr{Float32}(vk.query.data)  # les vecteurs sont lus en place
@@ -2011,14 +2026,8 @@ function vk_task(tid::Int)
         while t < n  # tranche de vecteurs qui tient dans le cache de premier niveau
             te = min(t + VK_TILE, n)
             for q in 0:nq-1
-                x = qv + 4 * VK_DIM * q
-                xn = at(qn, q)
-                b = mine + 8 * VK_K * q
-                for i in t:te-1
-                    d = xn + at(norm, i) - 2.0f0 * dot(x, v + 4 * VK_DIM * i)
-                    id = (row + i) % Int32
-                    near_before(d, id, at(b, VK_K - 1)) && near_insert(b, d, id)
-                end
+                vk_tile(qv + 4 * VK_DIM * q, at(qn, q), v + 4 * VK_DIM * t, norm + 4 * t, te - t, (row + t) % Int32,
+                        mine + 8 * VK_K * q)
             end
             t += VK_TILE
         end
