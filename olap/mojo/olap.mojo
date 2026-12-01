@@ -2497,6 +2497,53 @@ def near_clear(b: P, n: Int):
         pf(b, 8 * i)[unsafe_offset=0] = Float32.MAX
         w32(b, 8 * i + 4, 0x7FFFFFFF)
 
+# Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0. Le langage n'a pas de quoi dire
+# que deux pointeurs ne se recouvrent pas : la requête est d'abord chargée dans des valeurs locales, que le compilateur
+# garde dans des registres d'un vecteur à l'autre (lue par son pointeur, elle est relue après chaque écriture possible
+# dans les dix meilleurs). Niveau spécialisé : huit registres, et le produit fait au moment de la comparaison, comme
+# la référence. Niveau portable, en deux temps : les seize voies de chaque produit sont écrites dans lanes, puis
+# réduites par moitiés au moment de la comparaison ; d'un seul tenant, le compilateur traduit la réduction du registre
+# en treize permutations. L'accumulation y est déroulée à la compilation : en boucle, que le compilateur ne déroule
+# pas, la requête resterait relue en mémoire à chaque tour.
+def vk_tile(x: PF, xn: Float32, v: PF, norm: PF, n: Int, id0: Int, b: P, lanes: PF):
+    comptime if SPECIAL:
+        var q = Array[F16, 8](fill=F16(0))
+        comptime for k in range(8):
+            q[k] = x.unsafe_load[width=16, alignment=4](16 * k)
+        for i in range(n):
+            var y = v.unsafe_offset(i * VK_DIM)
+            var acc = F16(0)
+            comptime for k in range(8):
+                acc = q[k].fma(y.unsafe_load[width=16, alignment=4](16 * k), acc)
+            var d = xn + norm[unsafe_offset=i] - 2.0 * acc.reduce_add()
+            if near_before(d, id0 + i, b, VK_K - 1):
+                near_insert(b, d, id0 + i)
+    else:
+        var q = Array[Float32, VK_DIM](fill=0)
+        var c = 0
+        while c < VK_DIM:  # copie par blocs de seize, que le compilateur vectorise
+            comptime for j in range(16):
+                q[c + j] = x[unsafe_offset=c + j]
+            c += 16
+        for i in range(n):
+            var y = v.unsafe_offset(i * VK_DIM)
+            var s = Array[Float32, 16](fill=0)
+            comptime for k in range(0, VK_DIM, 16):
+                comptime for j in range(16):
+                    s[j] += q[k + j] * y[unsafe_offset=k + j]
+            comptime for j in range(16):
+                lanes[unsafe_offset=16 * i + j] = s[j]
+        for i in range(n):
+            var l = lanes.unsafe_offset(16 * i)
+            var s = Array[Float32, 16](fill=0)
+            comptime for j in range(8):
+                s[j] = l[unsafe_offset=j] + l[unsafe_offset=j + 8]
+            comptime for j in range(4):
+                s[j] += s[j + 4]
+            var d = xn + norm[unsafe_offset=i] - 2.0 * ((s[0] + s[2]) + (s[1] + s[3]))
+            if near_before(d, id0 + i, b, VK_K - 1):
+                near_insert(b, d, id0 + i)
+
 def vk_task(c: Ctx, tid: Int):
     var base = c.cols[unsafe_offset=0]
     var nq = c.cols[unsafe_offset=1].nrows
@@ -2506,6 +2553,7 @@ def vk_task(c: Ctx, tid: Int):
     var mine = at(rp(c.shared, 8), 8 * VK_K * nq * tid)
     near_clear(mine, nq * VK_K)
     var norm = pf(arena_alloc(arena_of(c, tid), 4 * VEC), 0)
+    var lanes = pf(arena_alloc(arena_of(c, tid), 4 * 16 * VK_TILE), 0)
     while True:
         var m = take(c)
         if m < 0:
@@ -2519,13 +2567,10 @@ def vk_task(c: Ctx, tid: Int):
         while t < n:  # tranche de vecteurs qui tient dans le cache de premier niveau
             var te = min(t + VK_TILE, n)
             for q in range(nq):
-                var x = qv.unsafe_offset(q * VK_DIM)
-                var xn = qn[unsafe_offset=q]
-                var b = at(mine, 8 * VK_K * q)
-                for i in range(t, te):
-                    var d = xn + norm[unsafe_offset=i] - 2.0 * dot(x, v.unsafe_offset(i * VK_DIM))
-                    if near_before(d, row + i, b, VK_K - 1):
-                        near_insert(b, d, row + i)
+                vk_tile(
+                    qv.unsafe_offset(q * VK_DIM), qn[unsafe_offset=q], v.unsafe_offset(t * VK_DIM),
+                    norm.unsafe_offset(t), te - t, row + t, at(mine, 8 * VK_K * q), lanes,
+                )
             t += VK_TILE
 
 def vk_open(mut c: Ctx, data: String) raises:
