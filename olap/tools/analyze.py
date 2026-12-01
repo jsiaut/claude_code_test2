@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Analyse d'une campagne du banc OLAP (docs/V7.md, 10 et 20) : note, incertitude, colonnes « à côté ».
+"""Analyse d'une campagne du banc OLAP (docs/V7.md, 10, 20 et 29) : note, incertitude, colonnes « à côté ».
 
 Usage : analyze.py <répertoire de la campagne> [--variants=20000] [--seed=7]
 
@@ -7,23 +7,26 @@ Lit raw.jsonl et calib.json (campaign.py) ; écrit dans le répertoire de la cam
 analysis.json (les mêmes nombres). Rien n'est mesuré ici.
 
 Temps d'une cellule : médiane, sur les passes, du temps médian de chaque processus. Débit : lignes de la table de
-faits par seconde. Note d'un langage : moyenne géométrique des débits des requêtes, niveau portable, tous cœurs ; elle fixe
+faits par seconde (pour VK : couples d'une requête et d'un vecteur). Note d'un langage : moyenne géométrique des débits des requêtes, niveau portable, tous cœurs ; elle fixe
 l'ordre. Incertitude : chaque variante tire, pour chaque cellule, autant de processus qu'elle en a, avec remise, et
 prend leur médiane ; puis un jeu de poids, à parts égales entre trois familles (poids de chaque requête tiré
-uniformément entre 0,5 et 1,5 ; TPC-H et ClickBench à égalité ; une requête retirée). Rang plausible : du 5e au 95e
+uniformément entre 0,5 et 1,5 ; TPC-H et ClickBench à égalité, VK gardant son poids d'une requête ; une requête
+retirée). Rang plausible : du 5e au 95e
 centile du rang. Devance le suivant : part des variantes où un langage a une meilleure note que le suivant de l'ordre
 publié. Marche : entre deux voisins quand chaque langage au-dessus devance chaque langage au-dessous dans 95 % des
-variantes au moins."""
+variantes au moins.
+Le froid (docs/V7.md, 29, points 6 et 13), quand la campagne l'a relevé : première exécution du processus rapportée
+à son temps à chaud, et démarrage, durée du processus moins la somme de ses exécutions."""
 import json, math, os, statistics, sys
 import numpy as np
 
-ALL_QUERIES = ["t1", "t6", "t9", "t18", "ts", "c4", "c12", "c16", "c20", "c33", "c36"]
-NUMBER = {10: "dix", 11: "onze"}
-ROWS = {"t": 59986052, "c": 20000000}
-ENGINES = ("duckdb", "clickhouse")
+ALL_QUERIES = ["t1", "t6", "t9", "t18", "ts", "c4", "c12", "c16", "c20", "c33", "c36", "vk"]
+NUMBER = {10: "dix", 11: "onze", 12: "douze"}
+ROWS = {"t": 59986052, "c": 20000000, "v": 100000000}  # VK : couples (requête, vecteur) évalués
+ENGINES = ("duckdb", "clickhouse", "faiss")  # FAISS : repère de la seule requête VK
 NAMES = {"c": "C", "cpp": "C++", "rust": "Rust", "zig": "Zig", "go": "Go", "java": "Java", "csharp": "C#", "fortran": "Fortran",
          "ada": "Ada", "pascal": "Pascal", "d": "D", "nim": "Nim", "odin": "Odin", "c3": "C3", "swift": "Swift", "julia": "Julia",
-         "oxcaml": "OxCaml", "haskell": "Haskell", "chapel": "Chapel", "mojo": "Mojo", "duckdb": "DuckDB", "clickhouse": "ClickHouse"}
+         "oxcaml": "OxCaml", "haskell": "Haskell", "chapel": "Chapel", "mojo": "Mojo", "duckdb": "DuckDB", "clickhouse": "ClickHouse", "faiss": "FAISS"}
 STEP = 0.95
 
 
@@ -45,7 +48,7 @@ def opt(name, default):
 
 
 def load(out):
-    cells, rss, base, stamps, bad, retried = {}, {}, {}, set(), 0, 0
+    cells, rss, base, cold, stamps, bad, retried = {}, {}, {}, {}, set(), 0, 0
     for r in map(json.loads, open(os.path.join(out, "raw.jsonl"))):
         if not r["ok"]:
             if r.get("error") == "vol de temps":
@@ -57,9 +60,12 @@ def load(out):
         cells.setdefault(k, {})[r["pass"]] = r["median"]
         rss[k] = max(rss.get(k, 0), r["maxrss_kb"])
         base[k] = r.get("base_rss_kb") or 0
+        if "first" in r:  # première exécution rapportée au temps à chaud ; démarrage, en secondes
+            cold.setdefault(k, {})[r["pass"]] = (r["first"] / r["median"], r["wall"] - r["exec"])
         stamps.add((str(r["machine"]), r["cpu"], r["boot_id"]))
     cells = {k: [v[p] for p in sorted(v)] for k, v in cells.items()}
-    return cells, rss, base, stamps, bad, retried
+    cold = {k: tuple(statistics.median(x[j] for x in v.values()) for j in (0, 1)) for k, v in cold.items()}
+    return cells, rss, base, cold, stamps, bad, retried
 
 
 def geo(v):
@@ -69,7 +75,7 @@ def geo(v):
 def main():
     out = sys.argv[1]
     n_var, seed = int(opt("variants", "20000")), int(opt("seed", "7"))
-    cells, rss, base, stamps, bad, retried = load(out)
+    cells, rss, base, cold, stamps, bad, retried = load(out)
     med = {k: statistics.median(v) for k, v in cells.items()}
     QUERIES = [q for q in ALL_QUERIES if any(k[3] == q for k in med)]  # les requêtes que la campagne a mesurées
     count = NUMBER.get(len(QUERIES), str(len(QUERIES)))
@@ -88,6 +94,7 @@ def main():
     score = {i: rate(i, "p", top) for i in langs}
     order = sorted(langs, key=lambda i: -score[i])
     engines.sort(key=lambda e: -(rate(e, "-", top) or 0))
+    ranked = [e for e in engines if rate(e, "-", top) is not None]  # les moteurs qui savent toutes les requêtes
 
     # variantes : rééchantillonnage des processus de chaque cellule, puis poids des requêtes
     rng = np.random.default_rng(seed)
@@ -99,8 +106,11 @@ def main():
             logr[:, a, b] = np.log(ROWS[q[0]] / np.median(draw, axis=1))
     family = rng.integers(0, 3, size=n_var)
     w = rng.uniform(0.5, 1.5, size=(n_var, len(QUERIES)))
-    n_tpch = sum(q[0] == "t" for q in QUERIES)  # TPC-H et ClickBench à égalité : la moitié du poids de chaque côté
-    halves = np.array([1 / (2 * n_tpch) if q[0] == "t" else 1 / (2 * (len(QUERIES) - n_tpch)) for q in QUERIES])
+    # TPC-H et ClickBench à égalité : la moitié du poids de chaque côté ; une autre requête (VK) garde le sien
+    n_tpch, n_hits = (sum(q[0] == f for q in QUERIES) for f in "tc")
+    both = (n_tpch + n_hits) / len(QUERIES)
+    halves = np.array([both / (2 * n_tpch) if q[0] == "t" else both / (2 * n_hits) if q[0] == "c" else 1 / len(QUERIES)
+                       for q in QUERIES])
     w[family == 1] = halves
     dropped = rng.integers(0, len(QUERIES), size=n_var)
     for n in np.nonzero(family == 2)[0]:
@@ -135,7 +145,7 @@ def main():
         nxt = f"{100 * beats[k, k + 1]:.0f} %" if k + 1 < len(order) else ""
         p(f"| {k + 1} | {name(i)} | {fr(score[i], 0)} | {fr(score[order[0]] / score[i])} | {lo[k]} à {hi[k]} | {nxt} | {floors[k]} | "
           f"{cell(rate(i, 'p', 1))} | {cell(rate(i, 's', top))} | {cell(rate(i, 's', 1))} |")
-    for e in engines:
+    for e in ranked:
         p(f"| | *{name(e)}* | *{cell(rate(e, '-', top))}* | | | | | *{cell(rate(e, '-', 1))}* | | |")
     p("")
     if steps:
@@ -157,10 +167,10 @@ def main():
             row = [med[(i, "p", nt, q)] for q in QUERIES]
             p(f"| {name(i)} | " + " | ".join(("**%s**" if t == best[q] else "%s") % fr(1e3 * t, 1 if t < 0.1 else 0)
                                               for q, t in zip(QUERIES, row)) + " |")
-        for e in engines:
-            if all((e, "-", nt, q) in med for q in QUERIES):
-                p(f"| *{name(e)}* | " + " | ".join(f"*{fr(1e3 * med[(e, '-', nt, q)], 1 if med[(e, '-', nt, q)] < 0.1 else 0)}*"
-                                                   for q in QUERIES) + " |")
+        for e in engines:  # un repère qui ne sait qu'une requête laisse les autres cases vides
+            t = [med.get((e, "-", nt, q)) for q in QUERIES]
+            if any(x is not None for x in t):
+                p(f"| *{name(e)}* | " + " | ".join("" if x is None else f"*{fr(1e3 * x, 1 if x < 0.1 else 0)}*" for x in t) + " |")
         p("")
 
     ref = "c" if "c" in order else order[0]
@@ -201,10 +211,48 @@ def main():
         p(f"| {name(i)} | {fr(work[i][q], 0)} | {q.upper()} | {fr(work[i][q] / max(1.0, work[ref][q]))} | {fr(over, 0)} |")
     p("")
 
+    without = None
+    if "vk" in QUERIES and len(QUERIES) > 1:
+        rest = [q for q in QUERIES if q != "vk"]
+        without = {i: geo([ROWS[q[0]] / med[(i, "p", top, q)] for q in rest]) / 1e6 for i in order}
+        rank_without = {i: k + 1 for k, i in enumerate(sorted(order, key=lambda i: -without[i]))}
+        to_ref = lambda i, lv, nt: med[(i, lv, nt, "vk")] / med[(ref, lv, nt, "vk")] if (i, lv, nt, "vk") in med else None  # noqa: E731
+        p("## Ce que VK change\n")
+        p(f"Sans VK : la note et le rang sur les {NUMBER.get(len(rest), str(len(rest)))} autres requêtes, niveau portable, "
+          f"{top} fils. Temps de VK rapporté à celui de {name(ref)}, au même niveau et au même nombre de fils.\n")
+        p(f"| Langage | Rang | Rang sans VK | Débit sans VK | Temps rapporté au premier, sans VK | VK, portable, {top} fils | "
+          f"VK, portable, 1 fil | VK, spécialisé, {top} fils | VK, spécialisé, 1 fil |")
+        p("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for k, i in enumerate(order):
+            p(f"| {name(i)} | {k + 1} | {rank_without[i]} | {fr(without[i], 0)} | {fr(max(without.values()) / without[i])} | "
+              + " | ".join(cell(to_ref(i, lv, nt), 2) for lv in "ps" for nt in (top, 1)) + " |")
+        p("")
+
+    cold_js = None
+    if all((i, "p", top, q) in cold for i in order for q in QUERIES):
+        p("## Première exécution et démarrage\n")
+        p(f"Niveau portable, {top} fils. Première exécution : temps de la première exécution du processus rapporté à son "
+          f"temps à chaud, médiane des passes ; moyenne géométrique des {count} requêtes, et la pire. Démarrage : durée du "
+          "processus moins la somme de ses exécutions (lancement, chargement des colonnes, création des fils, arrêt), "
+          f"médiane des passes ; moyenne géométrique des {count} requêtes.\n")
+        p(f"| Langage | Première exécution / temps à chaud | Pire requête | Démarrage, ms | Rapporté à {name(ref)} |")
+        p("|---|---:|---|---:|---:|")
+        first = {i: {q: cold[(i, "p", top, q)][0] for q in QUERIES} for i in order}
+        start = {i: 1e3 * geo([cold[(i, "p", top, q)][1] for q in QUERIES]) for i in order}
+        cold_js = {}
+        for i in order:
+            q = max(QUERIES, key=lambda x: first[i][x])
+            cold_js[i] = {"first_ratio": geo(list(first[i].values())), "first_worst": [q, first[i][q]], "startup_ms": start[i]}
+            p(f"| {name(i)} | {fr(cold_js[i]['first_ratio'])} | {q.upper()} : {fr(first[i][q])} | {fr(start[i], 0)} | "
+              f"{fr(start[i] / start[ref])} |")
+        p("")
+
     worst = None
     if engines:
-        p("## Repère : DuckDB et ClickHouse\n")
-        p("Rapport du meilleur temps écrit à la main (tous langages, tous niveaux) au meilleur des deux moteurs ; critère "
+        faiss = "faiss" in engines
+        p("## Repère : DuckDB, ClickHouse et, pour VK, FAISS\n" if faiss else "## Repère : DuckDB et ClickHouse\n")
+        p("Rapport du meilleur temps écrit à la main (tous langages, tous niveaux) au meilleur des deux moteurs"
+          + (" (des trois repères pour VK)" if faiss else "") + " ; critère "
           "de la section 11 : au plus 2.\n")
         p("| Requête | " + " | ".join(f"{fils(nt)} : meilleur écrit à la main | meilleur moteur | rapport" for nt in threads) + " |")
         p("|---|" + "---|---|---:|" * len(threads))
@@ -241,10 +289,14 @@ def main():
                             "portable_1": rate(i, "p", 1), "special_top": rate(i, "s", top), "special_1": rate(i, "s", 1)}
                         for k, i in enumerate(order)},
           "beats": {order[a]: {order[b]: float(beats[a, b]) for b in range(len(order)) if b != a} for a in range(len(order))},
-          "engines": {e: {str(nt): rate(e, "-", nt) for nt in threads} for e in engines}, "criterion_worst": worst,
+          "engines": {e: {str(nt): rate(e, "-", nt) for nt in threads} for e in ranked}, "criterion_worst": worst,
           "times": {"/".join(map(str, k)): v for k, v in sorted(med.items())}}
+    if without:
+        js["without_vk"] = {i: {"score": without[i], "rank": rank_without[i]} for i in order}
+    if cold_js:
+        js["cold"] = cold_js
     json.dump(js, open(os.path.join(out, "analysis.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1, sort_keys=True)
-    print("\n".join(L[: 8 + len(order) + len(engines)]))
+    print("\n".join(L[: 8 + len(order) + len(ranked)]))
 
 
 if __name__ == "__main__":
