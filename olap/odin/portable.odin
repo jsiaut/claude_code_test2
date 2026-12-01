@@ -17,7 +17,59 @@ when !SPECIAL {
 		return 0
 	}
 
-	unpack :: unpack_portable
+	unpack_bits :: unpack_bits_portable
+
+	// Deltas : out porte les écarts d'un vecteur ; il reçoit ses valeurs, la première étant celle du jalon.
+	prefix_sum :: #force_inline proc "contextless" (out: [^]i32, n: u32, first: i32) {
+		v := u32(first)
+		out[0] = first
+		for i in 1 ..< n {
+			v += u32(out[i])
+			out[i] = i32(v)
+		}
+	}
+
+	// Produits scalaires d'une tranche de VK, en simple précision, en deux temps : les seize voies de chaque produit,
+	// écrites en mémoire (dots_prepare), puis leur réduction au moment où le produit est demandé (dots_at). Écrits
+	// ensemble, comme dans la référence, les deux temps sont vus d'un bloc par le compilateur, qui part alors de la
+	// dernière addition et n'assemble que des registres de deux voies (VK : 2,1 s).
+	Dots :: struct {
+		lanes: [16 * VK_TILE]f32,
+	}
+
+	// Les voies des n produits de a + i x astep et de b + i x VK_DIM (astep nul : un même vecteur devant chacun de
+	// ceux de b). La composante k va à l'accumulateur k mod 16 ; la multiplication et l'addition sont fusionnées.
+	// Les voies sont écrites sans recouvrir les vecteurs lus, et la procédure est intégrée à son appelant : quand
+	// astep y est nul, le compilateur garde le vecteur a dans des registres d'un produit à l'autre.
+	dot_lanes :: #force_inline proc "contextless" (a: [^]f32, astep: int, b: [^]f32, n: int, #no_alias lanes: [^]f32) {
+		for i in 0 ..< n {
+			x := a[i * astep:]
+			y := b[i * VK_DIM:]
+			s: [16]f32
+			for k := 0; k < VK_DIM; k += 16 {
+				for j in 0 ..< 16 {
+					s[j] = intrinsics.fused_mul_add(x[k + j], y[k + j], s[j])
+				}
+			}
+			(^[16]f32)(&lanes[i * 16])^ = s
+		}
+	}
+
+	// n <= VK_TILE.
+	dots_prepare :: #force_inline proc "contextless" (d: ^Dots, a: [^]f32, astep: int, b: [^]f32, n: int) {
+		dot_lanes(a, astep, b, n, &d.lanes[0])
+	}
+
+	// Le produit de rang i : réduction par moitiés de ses seize voies (les voies j et j + h s'additionnent).
+	dots_at :: #force_inline proc "contextless" (d: ^Dots, i: int) -> f32 {
+		s := (^[16]f32)(&d.lanes[i * 16])^
+		for h := 8; h >= 1; h /= 2 {
+			for j in 0 ..< h {
+				s[j] += s[j + h]
+			}
+		}
+		return s[0]
+	}
 
 	// Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.
 	sel_between :: #force_inline proc "contextless" (v: [^]i32, n: u32, lo, hi: i32, base: u32, pos: [^]i32) -> u32 {

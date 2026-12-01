@@ -2,7 +2,7 @@
 // portable.odin (aucune vectorisation explicite) et special.odin (-define:SPECIAL=true).
 //
 // Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-//   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+//   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench) vk (SIFT1M)
 //   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 //              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 package olap
@@ -23,6 +23,13 @@ PBITS :: 10              // bits de partition
 VEC :: 2048              // lignes d'un vecteur
 CHUNK :: 16384           // octets utiles d'un morceau de tampon de partition
 BLOCK :: 65536           // lignes d'un bloc : un morceau
+STEP :: 2048             // lignes entre deux jalons du format ; VEC en est un multiple
+ENC_FOR :: 0             // encodage d'un bloc : autour du minimum,
+ENC_DICT :: 1            // dictionnaire,
+ENC_RLE :: 2             // plages ; 3 : deltas
+VK_DIM :: 128            // VK : composantes d'un vecteur
+VK_K :: 10               // VK : voisins gardés
+VK_TILE :: 64            // VK : vecteurs de base d'une tranche (32 Kio)
 NPART :: 1 << PBITS      // partitions des grandes tables
 MAXT :: 64               // fils au plus
 ARENA_BLOCK :: 32 << 20  // octets d'un bloc d'arène
@@ -194,10 +201,10 @@ take :: #force_inline proc "contextless" (ctr: ^Counter) -> i64 {
 }
 
 // ------------------------------------------------------------------------------------------------ colonnes
-Entry :: struct { // une entrée du répertoire des blocs : 40 octets
-	min, max:          i64,
-	data_off, aux_off: u64,
-	width, count:      u32,
+Entry :: struct { // une entrée du répertoire des blocs : 48 octets
+	min, max:               i64,
+	data_off, aux_off:      u64,
+	width, count, enc, par: u32,
 }
 
 Col :: struct {
@@ -233,7 +240,7 @@ col_open :: proc "contextless" (table, name: cstring) -> Col {
 	intrinsics.mem_zero(&base[col.size], 64)
 	close(fd)
 	col.base = base
-	if base[0] != 'M' || base[1] != 'S' || base[2] != 'C' || base[3] != '1' {
+	if base[0] != 'M' || base[1] != 'S' || base[2] != 'C' || base[3] != '2' {
 		die("format")
 	}
 	col.kind = intrinsics.unaligned_load((^u32)(&base[4]))
@@ -362,24 +369,19 @@ UNPACK_FN := [33]Unpack_Fn {
 	unpack_32,
 }
 
-// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64.
-unpack_portable :: #force_inline proc "contextless" (col: ^Col, b: i64, start, n: u32, out: [^]i32) {
-	e := &col.dir[b]
-	if e.width == 0 {
+// Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute base ; écrit des groupes entiers de 64.
+unpack_bits_portable :: #force_inline proc "contextless" (inp: [^]u64, w, n, base: u32, out: [^]i32) {
+	if w == 0 {
 		for i in 0 ..< n {
-			out[i] = i32(e.min)
+			out[i] = i32(base)
 		}
 		return
 	}
-	UNPACK_FN[e.width](block_words(col, b)[u64(start / 64) * u64(e.width):], out, n, u32(e.min))
+	UNPACK_FN[w](inp, out, n, base)
 }
 
-// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
-unpack_sel :: #force_inline proc "contextless" (col: ^Col, b: i64, #no_alias pos: [^]i32, n: u32, #no_alias out: [^]i32) {
-	e := &col.dir[b]
-	inp := block_words(col, b)
-	w := e.width
-	base := u32(e.min)
+// Les mêmes valeurs aux positions pos (rangs à partir du mot inp), dans l'ordre : out[i] est celle de pos[i].
+sel_bits :: #force_inline proc "contextless" (inp: [^]u64, w, base: u32, #no_alias pos: [^]i32, n: u32, #no_alias out: [^]i32) {
 	if w == 0 {
 		for i in 0 ..< n {
 			out[i] = i32(base)
@@ -393,6 +395,78 @@ unpack_sel :: #force_inline proc "contextless" (col: ^Col, b: i64, #no_alias pos
 		sh := bit & 63
 		v := (inp[idx] >> sh) | (inp[idx + 1] << 1 << (63 - sh))
 		out[i] = i32(u32(v & mask) + base)
+	}
+}
+
+// ------------------------------------------------------------------------------------------------ encodages
+// Dictionnaire : chaque code devient sa valeur.
+dict_map :: #force_inline proc "contextless" (dict, out: [^]i32, n: u32) {
+	for i in 0 ..< n {
+		out[i] = dict[u32(out[i])]
+	}
+}
+
+// Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon.
+fill_runs :: #force_inline proc "contextless" (marks: [^]u32, val: [^]i32, end: [^]u32, start, n: u32, out: [^]i32) {
+	stop := start + n
+	row := start
+	for r := marks[start / STEP]; row < stop; r += 1 {
+		e := min(end[r], stop)
+		v := val[r]
+		for ; row < e; row += 1 {
+			out[row - start] = v
+		}
+	}
+}
+
+// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de STEP si le bloc est en plages ou en
+// deltas). Hors plages, écrit des groupes entiers de 64 (de 16 au niveau spécialisé).
+unpack :: proc "contextless" (col: ^Col, b: i64, start, n: u32, out: [^]i32) {
+	e := &col.dir[b]
+	inp := block_words(col, b)
+	w := e.width
+	switch e.enc {
+	case ENC_FOR:
+		unpack_bits(inp[u64(start / 64) * u64(w):], w, n, u32(e.min), out)
+	case ENC_DICT: // le dictionnaire, complété à un mot, puis les codes
+		unpack_bits(inp[u64((e.par + 1) / 2) + u64(start / 64) * u64(w):], w, n, 0, out)
+		dict_map(([^]i32)(inp), out, n)
+	case ENC_RLE: // jalons, valeurs, fins
+		marks := ([^]u32)(inp)
+		fill_runs(marks, ([^]i32)(marks[BLOCK / STEP:]), marks[BLOCK / STEP + e.par:], start, n, out)
+	case: // deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts
+		first := ([^]i32)(inp)
+		dmin := u32(first[BLOCK / STEP])
+		deltas := inp[(BLOCK / STEP + 2) / 2:]
+		for o: u32 = 0; o < n; o += STEP { // vecteur par vecteur : chacun repart de son jalon
+			m := min(n - o, STEP)
+			unpack_bits(deltas[u64((start + o) / 64) * u64(w):], w, m, dmin, out[o:])
+			prefix_sum(out[o:], m, first[(start + o) / STEP])
+		}
+	}
+}
+
+// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
+// Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp.
+unpack_sel :: proc "contextless" (col: ^Col, b: i64, #no_alias pos: [^]i32, n: u32, #no_alias out: [^]i32, tmp: [^]i32) {
+	e := &col.dir[b]
+	inp := block_words(col, b)
+	if e.enc == ENC_FOR {
+		sel_bits(inp, e.width, u32(e.min), pos, n, out)
+	} else if e.enc == ENC_DICT {
+		sel_bits(inp[(e.par + 1) / 2:], e.width, 0, pos, n, out)
+		dict_map(([^]i32)(inp), out, n)
+	} else {
+		cur := max(u32)
+		for i in 0 ..< n {
+			p := u32(pos[i])
+			v := p / STEP
+			if v != cur {
+				cur = v
+				unpack(col, b, v * STEP, min(e.count - v * STEP, STEP), tmp)
+			}
+			out[i] = tmp[p % STEP]
+		}
 	}
 }
 
@@ -636,10 +710,10 @@ parts_count :: proc "contextless" (p: [^]Parts, k: u32) -> u64 {
 
 // ------------------------------------------------------------------------------------------------ état des fils
 Scratch :: struct {
-	a, b, c, d, e, f, g, sel, sel2, sel3, pos: [VEC + 16]i32,
-	x, y:                                      [VEC + 16]i64,
-	h:                                         [VEC + 16]u64,
-	len, rows:                                 [BLOCK + 64]i32,
+	a, b, c, d, e, f, g, sel, sel2, sel3, pos, tmp: [VEC + 16]i32,
+	x, y:                                           [VEC + 16]i64,
+	h:                                              [VEC + 16]u64,
+	len, rows:                                      [BLOCK + 64]i32,
 }
 
 Agg1 :: struct { // un groupe de T1
@@ -983,17 +1057,17 @@ t6_task :: proc "contextless" (tid: int) {
 			if k == 0 {
 				continue
 			}
-			unpack_sel(&t6.disc, b, mp(&s.pos), k, mp(&s.b))
+			unpack_sel(&t6.disc, b, mp(&s.pos), k, mp(&s.b), mp(&s.tmp))
 			k2 := keep_between(mp(&s.b), mp(&s.pos), mp(&s.b), k, 5, 7, mp(&s.sel), mp(&s.c))
 			if k2 == 0 {
 				continue
 			}
-			unpack_sel(&t6.qty, b, mp(&s.sel), k2, mp(&s.d))
+			unpack_sel(&t6.qty, b, mp(&s.sel), k2, mp(&s.d), mp(&s.tmp))
 			k3 := keep_between(mp(&s.d), mp(&s.sel), mp(&s.c), k2, min(i32), 2399, mp(&s.sel2), mp(&s.e))
 			if k3 == 0 {
 				continue
 			}
-			unpack_sel(&t6.ext, b, mp(&s.sel2), k3, mp(&s.f))
+			unpack_sel(&t6.ext, b, mp(&s.sel2), k3, mp(&s.f), mp(&s.tmp))
 			for i in 0 ..< k3 {
 				sum += i64(s.f[i]) * i64(s.e[i])
 			}
@@ -1061,7 +1135,7 @@ t9_part_task :: proc "contextless" (tid: int) {
 		k := search_block(t9.p_name.aux[t9.p_name.dir[b].aux_off:], nbytes, mp(&s.len), "green", mp(&s.rows))
 		for i: u32 = 0; i < k; i += VEC {
 			n := min(k - i, VEC)
-			unpack_sel(&t9.p_partkey, b, mp(&s.rows)[i:], n, mp(&s.a))
+			unpack_sel(&t9.p_partkey, b, mp(&s.rows)[i:], n, mp(&s.a), mp(&s.tmp))
 			for j in 0 ..< n {
 				list_push(&t9.l1[tid], i64(s.a[j]))
 			}
@@ -1100,8 +1174,8 @@ t9_ps_task :: proc "contextless" (tid: int) {
 			if k == 0 {
 				continue
 			}
-			unpack_sel(&t9.ps_suppkey, b, mp(&s.pos), k, mp(&s.c))
-			unpack_sel(&t9.ps_cost, b, mp(&s.pos), k, mp(&s.d))
+			unpack_sel(&t9.ps_suppkey, b, mp(&s.pos), k, mp(&s.c), mp(&s.tmp))
+			unpack_sel(&t9.ps_cost, b, mp(&s.pos), k, mp(&s.d), mp(&s.tmp))
 			for i in 0 ..< k {
 				list_push(&t9.l1[tid], i64(s.b[i]) << 32 | i64(s.c[i]))
 				list_push(&t9.l2[tid], i64(s.d[i]))
@@ -1127,11 +1201,11 @@ t9_line_task :: proc "contextless" (tid: int) {
 			if k == 0 {
 				continue
 			}
-			unpack_sel(&t9.l_suppkey, b, mp(&s.pos), k, mp(&s.c))
-			unpack_sel(&t9.l_orderkey, b, mp(&s.pos), k, mp(&s.d))
-			unpack_sel(&t9.l_qty, b, mp(&s.pos), k, mp(&s.e))
-			unpack_sel(&t9.l_ext, b, mp(&s.pos), k, mp(&s.f))
-			unpack_sel(&t9.l_disc, b, mp(&s.pos), k, mp(&s.g))
+			unpack_sel(&t9.l_suppkey, b, mp(&s.pos), k, mp(&s.c), mp(&s.tmp))
+			unpack_sel(&t9.l_orderkey, b, mp(&s.pos), k, mp(&s.d), mp(&s.tmp))
+			unpack_sel(&t9.l_qty, b, mp(&s.pos), k, mp(&s.e), mp(&s.tmp))
+			unpack_sel(&t9.l_ext, b, mp(&s.pos), k, mp(&s.f), mp(&s.tmp))
+			unpack_sel(&t9.l_disc, b, mp(&s.pos), k, mp(&s.g), mp(&s.tmp))
 			when SPECIAL {
 				for i in 0 ..< k { // les cases des deux tables sont préchargées pour tout le vecteur
 					prefetch(&t9.ps.cells[hash_key(i64(s.b[i]) << 32 | i64(s.c[i])) & t9.ps.mask])
@@ -1459,9 +1533,9 @@ t18_orders_task :: proc "contextless" (tid: int) { // commandes retenues : clien
 			if k == 0 {
 				continue
 			}
-			unpack_sel(&t18.o_custkey, b, mp(&s.pos), k, mp(&s.c))
-			unpack_sel(&t18.o_orderdate, b, mp(&s.pos), k, mp(&s.d))
-			unpack_sel(&t18.o_totalprice, b, mp(&s.pos), k, mp(&s.e))
+			unpack_sel(&t18.o_custkey, b, mp(&s.pos), k, mp(&s.c), mp(&s.tmp))
+			unpack_sel(&t18.o_orderdate, b, mp(&s.pos), k, mp(&s.d), mp(&s.tmp))
+			unpack_sel(&t18.o_totalprice, b, mp(&s.pos), k, mp(&s.e), mp(&s.tmp))
 			for i in 0 ..< k {
 				list_push(&t18.l1[tid], i64(s.b[i]))
 				list_push(&t18.l2[tid], i64(s.c[i]))
@@ -1518,7 +1592,7 @@ t18_sum_task :: proc "contextless" (tid: int) { // lineitem des commandes retenu
 			if k == 0 {
 				continue
 			}
-			unpack_sel(&t18.l_qty, b, mp(&s.pos), k, mp(&s.c))
+			unpack_sel(&t18.l_qty, b, mp(&s.pos), k, mp(&s.c), mp(&s.tmp))
 			for i in 0 ..< k {
 				cell, _ := map_upsert(m, i64(s.b[i]))
 				cell.val += i64(s.c[i])
@@ -1947,9 +2021,9 @@ cs_scatter_task :: proc "contextless" (tid: int) {
 				if k == 0 {
 					continue
 				}
-				unpack_sel(&cs.date, b, mp(&s.pos), k, mp(&s.c))
-				unpack_sel(&cs.dch, b, mp(&s.pos), k, mp(&s.d))
-				unpack_sel(&cs.refresh, b, mp(&s.pos), k, mp(&s.e))
+				unpack_sel(&cs.date, b, mp(&s.pos), k, mp(&s.c), mp(&s.tmp))
+				unpack_sel(&cs.dch, b, mp(&s.pos), k, mp(&s.d), mp(&s.tmp))
+				unpack_sel(&cs.refresh, b, mp(&s.pos), k, mp(&s.e), mp(&s.tmp))
 				k2: u32 = 0
 				for i in 0 ..< k {
 					j := u32(s.pos[i]) - st
@@ -2104,6 +2178,143 @@ c20_run :: proc "contextless" () {
 	out_str("\n")
 }
 
+// ================================================================================================ VK
+// Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
+// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
+// requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
+// Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant). Les produits
+// d'une tranche passent par Dots, du niveau : annoncés (dots_prepare), puis demandés un à un (dots_at).
+Near :: struct {
+	d:  f32,
+	id: i32,
+}
+
+VK :: struct {
+	base, query: Col,
+	bv, qv, qn:  [^]f32,
+	nq:          int,
+	best:        [^]Near,
+	ctr:         Counter,
+}
+
+vk: VK
+
+near_before :: #force_inline proc "contextless" (d: f32, id: i32, x: ^Near) -> bool {
+	return d < x.d || (d == x.d && id < x.id)
+}
+
+near_insert :: #force_inline proc "contextless" (b: [^]Near, d: f32, id: i32) {
+	j := VK_K - 1
+	for ; j > 0 && near_before(d, id, &b[j - 1]); j -= 1 {
+		b[j] = b[j - 1]
+	}
+	b[j] = Near{d, id}
+}
+
+near_clear :: proc "contextless" (b: [^]Near, n: int) {
+	for i in 0 ..< n {
+		b[i] = Near{max(f32), max(i32)}
+	}
+}
+
+// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id. Les quatre pointeurs sont
+// déclarés sans recouvrement : le compilateur peut alors garder la requête dans des registres d'un vecteur à l'autre
+// (sans cela, toute écriture dans les dix meilleurs l'oblige à la relire).
+vk_tile :: #force_inline proc "contextless" (
+	#no_alias x: [^]f32,
+	xn: f32,
+	#no_alias v, norm: [^]f32,
+	n: int,
+	id: i32,
+	#no_alias b: [^]Near,
+) {
+	dots: Dots = ---
+	dots_prepare(&dots, x, 0, v, n)
+	for i in 0 ..< n {
+		d := xn + norm[i] - 2 * dots_at(&dots, i)
+		if near_before(d, id + i32(i), &b[VK_K - 1]) {
+			near_insert(b, d, id + i32(i))
+		}
+	}
+}
+
+vk_task :: proc "contextless" (tid: int) {
+	best := vk.best[tid * vk.nq * VK_K:]
+	near_clear(best, vk.nq * VK_K)
+	norm: [VK_TILE]f32 = ---
+	dots: Dots = ---
+	for {
+		m := take(&vk.ctr)
+		if m < 0 {
+			break
+		}
+		row := int(m) * VEC
+		n := min(int(vk.base.nrows) - row, VEC)
+		for t := 0; t < n; t += VK_TILE { // tranche de vecteurs qui tient dans le cache de premier niveau
+			tn := min(n - t, VK_TILE)
+			v := vk.bv[(row + t) * VK_DIM:]
+			dots_prepare(&dots, v, VK_DIM, v, tn) // normes : chaque vecteur avec lui-même
+			for i in 0 ..< tn {
+				norm[i] = dots_at(&dots, i)
+			}
+			for q in 0 ..< vk.nq {
+				vk_tile(vk.qv[q * VK_DIM:], vk.qn[q], v, &norm[0], tn, i32(row + t), best[q * VK_K:])
+			}
+		}
+	}
+}
+
+vk_open :: proc "contextless" () {
+	vk.base = col_open("base", "vec")
+	vk.query = col_open("query", "vec")
+	if vk.base.kind != 3 || vk.query.kind != 3 || vk.base.aux_count != VK_DIM || vk.query.aux_count != VK_DIM {
+		die("vecteurs")
+	}
+	vk.bv = ([^]f32)(vk.base.data)
+	vk.qv = ([^]f32)(vk.query.data)
+	vk.nq = int(vk.query.nrows)
+	vk.qn = ([^]f32)(huge_alloc(uint(vk.nq) * size_of(f32)))
+	vk.best = ([^]Near)(huge_alloc(uint(nt * vk.nq * VK_K) * size_of(Near)))
+}
+
+vk_run :: proc "contextless" () {
+	dots: Dots = ---
+	for o := 0; o < vk.nq; o += VK_TILE { // normes des requêtes
+		m := min(vk.nq - o, VK_TILE)
+		x := vk.qv[o * VK_DIM:]
+		dots_prepare(&dots, x, VK_DIM, x, m)
+		for i in 0 ..< m {
+			vk.qn[o + i] = dots_at(&dots, i)
+		}
+	}
+	counter_set(&vk.ctr, (vk.base.nrows + VEC - 1) / VEC)
+	run(vk_task)
+	for q in 0 ..< vk.nq { // fusion des dix meilleurs de chaque fil
+		top: [VK_K]Near
+		near_clear(&top[0], VK_K)
+		for t in 0 ..< nt {
+			b := vk.best[(t * vk.nq + q) * VK_K:]
+			for j in 0 ..< VK_K {
+				if near_before(b[j].d, b[j].id, &top[VK_K - 1]) {
+					near_insert(&top[0], b[j].d, b[j].id)
+				}
+			}
+		}
+		for j in 0 ..< VK_K {
+			if top[j].id != max(i32) {
+				out_int(i64(q))
+				out_str("|")
+				out_int(i64(j + 1))
+				out_str("|")
+				out_int(i64(top[j].id))
+				out_str("|")
+				out_int(i64(top[j].d))
+				out_str("\n")
+			}
+		}
+	}
+}
+
 // ================================================================================================ principal
 main :: proc() {
 	args := runtime.args__
@@ -2160,6 +2371,9 @@ main :: proc() {
 	case "c20":
 		c20_open()
 		runq = proc() {c20_run()}
+	case "vk":
+		vk_open()
+		runq = proc() {vk_run()}
 	case:
 		die("requête inconnue")
 	}

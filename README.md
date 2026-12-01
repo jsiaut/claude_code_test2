@@ -261,7 +261,7 @@ tampons hors du tas, pas au langage. Le langage se voit dans la mémoire de dép
 | julia | 2408 | 329 | 0 | 16741 | pointeurs bruts : 266 ; fonctions natives : 11 ; bornes non vérifiées : 75 ; IR de LLVM en ligne : 16 | 225 |
 | mojo | 2348 | 0 | 0 | 15556 | pointeurs non vérifiés : 342 ; adresses entières : 1 ; fonctions du système : 9 ; module privé de l'exécutif : 1 ; intrinsèque de LLVM par son nom, assembleur en ligne : 3 | 66 |
 | nim | 1860 | 220 | 0 | 15804 | cast : 88 ; addr : 112 ; fonctions importées : 44 ; gcsafe forcé : 20 | 89 |
-| odin | 2303 | 243 | 0 | 14561 | conversions de pointeurs : 49 ; fonctions du système déclarées : 7 | 56 |
+| odin | 2553 | 273 | 0 | 16388 | conversions de pointeurs : 59 ; fonctions du système déclarées : 11 | 65 |
 | oxcaml | 2162 | 303 | 2791 | 18893 | accès par adresse : 243 ; primitives du compilateur : 54 ; fonctions C appelées directement : 6 ; Obj.magic : 1 | 216 |
 | pascal | 2769 | 0 | 2440 | 14638 | pointeurs (^ et @) : 656 ; fonctions du système : 3 | 0 |
 | rust | 2365 | 272 | 0 | 17752 | unsafe : 191 ; accès sans borne : 23 ; fonctions du système : 1 | 91 |

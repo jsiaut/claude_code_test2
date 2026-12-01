@@ -6,7 +6,9 @@
 //   2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
-//   5. préchargement des cases et des octets à venir (dans olap.odin, sous SPECIAL).
+//   5. préchargement des cases et des octets à venir (dans olap.odin, sous SPECIAL) ;
+//   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   7. somme préfixe des deltas : seize valeurs à la fois, par additions du registre décalé.
 //
 // Tout est écrit avec les vecteurs du langage (#simd[N]T, core:simd) et ses intrinsèques (compression, écriture non
 // temporelle, préchargement). Une seule chose manque : la permutation d'octets sur 512 bits entiers (vpermb). Celle
@@ -32,6 +34,7 @@ when SPECIAL {
 	B16 :: #simd[16]u8
 	B32 :: #simd[32]u8
 	B64 :: #simd[64]u8
+	F16 :: #simd[16]f32
 
 	prefetch :: #force_inline proc "contextless" (p: rawptr) {
 		intrinsics.prefetch_read_data(p, 3)
@@ -97,34 +100,78 @@ when SPECIAL {
 			32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63)
 	}
 
-	unpack :: #force_inline proc "contextless" (col: ^Col, b: i64, start, n: u32, out: [^]i32) {
-		e := &col.dir[b]
-		w := e.width
+	// Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute min ; écrit des groupes entiers de
+	// 16.
+	unpack_bits :: #force_inline proc "contextless" (inp: [^]u64, w, n, min: u32, out: [^]i32) {
 		if w == 0 {
-			base := I16(i32(e.min))
+			base := I16(i32(min))
 			for i: u32 = 0; i < n; i += 16 {
 				intrinsics.unaligned_store((^I16)(&out[i]), base)
 			}
 			return
 		}
-		p := ([^]u8)(block_words(col, b)[u64(start / 64) * u64(w):])
+		p := ([^]u8)(inp)
 		t := &unpack_tab[w]
 		idx := t.idx
 		if w <= 25 {
-			sh, mask, base := t.sh32, U16(u32(1) << w - 1), U16(u32(e.min))
+			sh, mask, base := t.sh32, U16(u32(1) << w - 1), U16(min)
 			for i: u32 = 0; i < n; i += 16 {
 				x := transmute(U16)simd.runtime_swizzle(windows(p, &t.off), idx)
 				intrinsics.unaligned_store((^U16)(&out[i]), (simd.shr_masked(x, sh) & mask) + base)
 				p = p[2 * w:]
 			}
 		} else {
-			sh, mask, base := t.sh64, W8(u64(1) << w - 1), U8(u32(e.min))
+			sh, mask, base := t.sh64, W8(u64(1) << w - 1), U8(min)
 			for i: u32 = 0; i < n; i += 8 {
 				x := transmute(W8)simd.runtime_swizzle(windows(p, &t.off), idx)
 				intrinsics.unaligned_store((^U8)(&out[i]), cast(U8)(simd.shr_masked(x, sh) & mask) + base)
 				p = p[w:]
 			}
 		}
+	}
+
+	// ------------------------------------------------------------------------------------------------ 7. somme préfixe
+	// Deltas : out porte les écarts d'un vecteur ; il reçoit ses valeurs, la première étant celle du jalon. Seize
+	// valeurs à la fois : quatre additions du registre décalé de 1, 2, 4 puis 8 voies, plus la dernière valeur du
+	// registre d'avant. Écrit des groupes entiers de 16.
+	prefix_sum :: #force_inline proc "contextless" (out: [^]i32, n: u32, first: i32) {
+		out[0] = first
+		zero, carry: I16
+		for i: u32 = 0; i < n; i += 16 {
+			x := load(I16, &out[i])
+			x += simd.shuffle(x, zero, 16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
+			x += simd.shuffle(x, zero, 16, 16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
+			x += simd.shuffle(x, zero, 16, 16, 16, 16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+			x += simd.shuffle(x, zero, 16, 16, 16, 16, 16, 16, 16, 16, 0, 1, 2, 3, 4, 5, 6, 7)
+			x += carry
+			intrinsics.unaligned_store((^I16)(&out[i]), x)
+			carry = I16(simd.extract(x, 15))
+		}
+	}
+
+	// ------------------------------------------------------------------------------------------------ 6. produit scalaire
+	dot :: #force_inline proc "contextless" (a, b: [^]f32) -> f32 {
+		s: F16
+		for k := 0; k < VK_DIM; k += 16 {
+			s = simd.fused_mul_add(load(F16, &a[k]), load(F16, &b[k]), s)
+		}
+		return simd.reduce_add_bisect(s)
+	}
+
+	// Produits scalaires d'une tranche de VK : ceux de a + i x astep et de b + i x VK_DIM (astep nul : un même vecteur
+	// devant chacun de ceux de b). Rien n'est calculé d'avance : chaque produit est fait au moment où il est demandé,
+	// comme dans la référence.
+	Dots :: struct {
+		a, b:  [^]f32,
+		astep: int,
+	}
+
+	dots_prepare :: #force_inline proc "contextless" (d: ^Dots, a: [^]f32, astep: int, b: [^]f32, n: int) {
+		d.a, d.astep, d.b = a, astep, b
+	}
+
+	dots_at :: #force_inline proc "contextless" (d: ^Dots, i: int) -> f32 {
+		return dot(d.a[i * d.astep:], d.b[i * VK_DIM:])
 	}
 
 	// ------------------------------------------------------------------------------------------------ 1. sélection
