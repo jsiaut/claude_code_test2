@@ -4,7 +4,7 @@
 # sous -D SPECIAL=true (AVX-512 : F, BW, DQ, VL, VBMI), dans les branches « comptime if SPECIAL ».
 #
 # Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-#   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+#   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench) vk (SIFT1M)
 #   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 #              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 #
@@ -28,6 +28,13 @@ comptime PBITS = 10               # bits de partition
 comptime VEC = 2048               # lignes d'un vecteur
 comptime CHUNK = 16384            # octets utiles d'un morceau de tampon de partition
 comptime BLOCK = 65536            # lignes d'un bloc : un morceau
+comptime STEP = 2048              # lignes entre deux jalons du format ; VEC en est un multiple
+comptime ENC_FOR = 0              # encodages : autour du minimum,
+comptime ENC_DICT = 1             # dictionnaire,
+comptime ENC_RLE = 2              # plages ; 3 : deltas
+comptime VK_DIM = 128             # VK : composantes d'un vecteur
+comptime VK_K = 10                # VK : voisins gardés
+comptime VK_TILE = 64             # VK : vecteurs d'une tranche
 comptime NPART = 1 << PBITS       # partitions des grandes tables
 comptime MAXT = 64                # fils au plus
 comptime ARENA_BLOCK = 32 << 20   # octets d'un bloc d'arène
@@ -46,11 +53,13 @@ comptime I8 = SIMD[DType.int32, 8]
 comptime L8 = SIMD[DType.int64, 8]
 comptime W8 = SIMD[DType.uint64, 8]
 comptime B64 = SIMD[DType.uint8, 64]
+comptime F16 = SIMD[DType.float32, 16]
 
 comptime P = Pointer[UInt8, MutUntrackedOrigin]
 comptime P32 = Pointer[Int32, MutUntrackedOrigin]
 comptime P64 = Pointer[Int64, MutUntrackedOrigin]
 comptime PU64 = Pointer[UInt64, MutUntrackedOrigin]
+comptime PF = Pointer[Float32, MutUntrackedOrigin]
 
 # ------------------------------------------------------------------------------------------------ mémoire
 # Un pointeur du langage n'est jamais nul. Une adresse qui peut manquer (bloc suivant, premier morceau, case absente)
@@ -74,6 +83,10 @@ def p64(p: P, o: Int) -> P64:
 @inline(.always)
 def pu64(p: P, o: Int) -> PU64:
     return p.unsafe_offset(o).unsafe_bitcast[UInt64]()
+
+@inline(.always)
+def pf(p: P, o: Int) -> PF:
+    return p.unsafe_offset(o).unsafe_bitcast[Float32]()
 
 @inline(.always)
 def r64(p: P, o: Int) -> UInt64:
@@ -168,10 +181,11 @@ def arena_reset(a: P):
         wi(to_ptr(first), 16, 0)
 
 # ------------------------------------------------------------------------------------------------ état commun
-# Une colonne : une entrée de son répertoire des blocs occupe 40 octets (minimum, maximum, position des données,
-# position dans la zone annexe, largeur et compte sur 32 bits).
+# Une colonne : une entrée de son répertoire des blocs occupe 48 octets (minimum, maximum, position des données,
+# position dans la zone annexe, puis largeur, compte, encodage et paramètre de l'encodage sur 32 bits).
 @fieldwise_init
 struct Col(ImplicitlyCopyable):
+    var kind: Int
     var nrows: Int
     var nblocks: Int
     var aux_count: Int
@@ -192,6 +206,7 @@ struct Scratch(ImplicitlyCopyable):
     var sel: P32
     var sel2: P32
     var pos: P32
+    var tmp: P32
     var x: P64
     var y: P64
     var h: PU64
@@ -238,7 +253,7 @@ def scratch_of(c: Ctx, tid: Int) -> Scratch:
     comptime V = 4 * VEC
     return Scratch(
         p32(m, 0), p32(m, V), p32(m, 2 * V), p32(m, 3 * V), p32(m, 4 * V), p32(m, 5 * V), p32(m, 6 * V), p32(m, 7 * V),
-        p32(m, 8 * V), p32(m, 10 * V), p64(m, 11 * V), p64(m, 13 * V), pu64(m, 15 * V), p32(m, 17 * V),
+        p32(m, 8 * V), p32(m, 10 * V), p32(m, 9 * V), p64(m, 11 * V), p64(m, 13 * V), pu64(m, 15 * V), p32(m, 17 * V),
         p32(m, 17 * V + 4 * BLOCK),
     )
 
@@ -278,37 +293,45 @@ def col_open(data_dir: String, table: String, name: String) raises -> Col:
             raise Error("lecture de " + path)
         got += n
     _ = external_call["close", Int32](fd)
-    if r32(base, 0) != 0x3143534D:  # « MSC1 »
+    if r32(base, 0) != 0x3243534D:  # « MSC2 »
         raise Error("format")
     if r32(base, 12) != BLOCK:
         raise Error("taille de bloc")
     return Col(
-        ri(base, 16), ri(base, 24), ri(base, 56), at(base, ri(base, 32)), at(base, ri(base, 40)), at(base, ri(base, 48)),
+        r32(base, 4), ri(base, 16), ri(base, 24), ri(base, 56), at(base, ri(base, 32)), at(base, ri(base, 40)), at(base, ri(base, 48)),
     )
 
 @inline(.always)
 def e_min(c: Col, b: Int) -> Int:
-    return ri(c.dir, 40 * b)
+    return ri(c.dir, 48 * b)
 
 @inline(.always)
 def e_max(c: Col, b: Int) -> Int:
-    return ri(c.dir, 40 * b + 8)
+    return ri(c.dir, 48 * b + 8)
 
 @inline(.always)
 def e_data_off(c: Col, b: Int) -> Int:
-    return ri(c.dir, 40 * b + 16)
+    return ri(c.dir, 48 * b + 16)
 
 @inline(.always)
 def e_aux_off(c: Col, b: Int) -> Int:
-    return ri(c.dir, 40 * b + 24)
+    return ri(c.dir, 48 * b + 24)
 
 @inline(.always)
 def e_width(c: Col, b: Int) -> Int:
-    return r32(c.dir, 40 * b + 32)
+    return r32(c.dir, 48 * b + 32)
 
 @inline(.always)
 def e_count(c: Col, b: Int) -> Int:
-    return r32(c.dir, 40 * b + 36)
+    return r32(c.dir, 48 * b + 36)
+
+@inline(.always)
+def e_enc(c: Col, b: Int) -> Int:
+    return r32(c.dir, 48 * b + 40)
+
+@inline(.always)
+def e_par(c: Col, b: Int) -> Int:
+    return r32(c.dir, 48 * b + 44)
 
 # Octets des chaînes (genre 2) : la zone annexe ; ceux d'une colonne en dictionnaire suivent sa table de positions.
 def dict_pos(c: Col, code: Int) -> P:
@@ -401,11 +424,9 @@ def unpack_width_s(w: Int, inp: P, dst: P32, n: Int, base: Int32):
             unpack_s[k](inp, dst, n, base)
             return
 
-# Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64 (de 16 au
-# niveau spécialisé).
-def unpack(c: Col, b: Int, start: Int, n: Int, dst: P32):
-    var w = e_width(c, b)
-    var base = Int32(e_min(c, b))
+# Décode n valeurs de w bits, compactées à partir de l'adresse inp, et leur ajoute base ; écrit des groupes entiers de
+# 64 (de 16 au niveau spécialisé).
+def unpack_bits(inp: P, w: Int, n: Int, base: Int32, dst: P32):
     comptime if SPECIAL:
         if w == 0:
             var i = 0
@@ -413,24 +434,21 @@ def unpack(c: Col, b: Int, start: Int, n: Int, dst: P32):
                 dst.unsafe_offset(i).unsafe_store[alignment=4](0, I16(base))
                 i += 16
             return
-        unpack_width_s(w, at(c.data, e_data_off(c, b) + 8 * ((start >> 6) * w)), dst, n, base)
+        unpack_width_s(w, inp, dst, n, base)
     else:
         if w == 0:
             for i in range(n):
                 dst[unsafe_offset=i] = base
             return
-        unpack_width(w, pu64(c.data, e_data_off(c, b) + 8 * ((start >> 6) * w)), dst, n, base)
+        unpack_width(w, pu64(inp, 0), dst, n, base)
 
-# Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : dst[i] est celle de pos[i].
+# Les mêmes valeurs aux positions pos (rangs à partir de l'adresse inp), dans l'ordre : dst[i] est celle de pos[i].
 @inline(.always)
-def unpack_sel(c: Col, b: Int, pos: P32, n: Int, dst: P32):
-    var w = e_width(c, b)
-    var base = Int32(e_min(c, b))
+def sel_bits(inp: P, w: Int, base: Int32, pos: P32, n: Int, dst: P32):
     if w == 0:
         for i in range(n):
             dst[unsafe_offset=i] = base
         return
-    var inp = at(c.data, e_data_off(c, b))
     var mask = (UInt64(1) << UInt64(w)) - 1
     for i in range(n):
         var bit = Int(pos[unsafe_offset=i]) * w
@@ -438,6 +456,103 @@ def unpack_sel(c: Col, b: Int, pos: P32, n: Int, dst: P32):
         var sh = UInt64(bit & 63)
         var v = (r64(inp, a) >> sh) | ((r64(inp, a + 8) << 1) << (63 - sh))
         dst[unsafe_offset=i] = (v & mask).cast[DType.int32]() + base
+
+# Dictionnaire : chaque code devient sa valeur. La boucle est déroulée par quatre à la main : le compilateur ne la
+# déroule pas.
+@inline(.always)
+def dict_map(dict: P, dst: P32, n: Int):
+    var i = 0
+    while i + 4 <= n:
+        comptime for j in range(4):
+            dst[unsafe_offset=i + j] = Int32(r32(dict, 4 * Int(dst[unsafe_offset=i + j])))
+        i += 4
+    while i < n:
+        dst[unsafe_offset=i] = Int32(r32(dict, 4 * Int(dst[unsafe_offset=i])))
+        i += 1
+
+# Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon. Le bloc porte
+# ses jalons, puis ses par valeurs, puis leurs fins.
+def fill_runs(marks: P, par: Int, start: Int, n: Int, dst: P32):
+    var vals = at(marks, 4 * (BLOCK // STEP))
+    var ends = at(vals, 4 * par)
+    var stop = start + n
+    var r = r32(marks, 4 * (start // STEP))
+    var row = start
+    while row < stop:
+        var e = min(r32(ends, 4 * r), stop)
+        var v = Int32(r32(vals, 4 * r))
+        for i in range(row, e):
+            dst[unsafe_offset=i - start] = v
+        row = e
+        r += 1
+
+# Deltas : dst porte les écarts d'un vecteur de n lignes ; il reçoit ses valeurs, la première étant celle du jalon.
+# Niveau spécialisé : seize valeurs à la fois, par quatre additions du registre décalé de 1, 2, 4 puis 8 voies, plus
+# la dernière valeur du registre d'avant ; écrit des groupes entiers de 16.
+def prefix_sum(dst: P32, n: Int, first: Int32):
+    dst[unsafe_offset=0] = first
+    comptime if SPECIAL:
+        var carry = I16(0)
+        var i = 0
+        while i < n:
+            var x = dst.unsafe_offset(i).unsafe_load[width=16, alignment=4](0)
+            x += x.shift_right[1]()
+            x += x.shift_right[2]()
+            x += x.shift_right[4]()
+            x += x.shift_right[8]()
+            x += carry
+            dst.unsafe_offset(i).unsafe_store[alignment=4](0, x)
+            carry = I16(x[15])
+            i += 16
+    else:
+        var v = first
+        for i in range(1, n):
+            v += dst[unsafe_offset=i]
+            dst[unsafe_offset=i] = v
+
+# Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de STEP si le bloc est en plages ou en
+# deltas). Hors plages, écrit des groupes entiers.
+def unpack(c: Col, b: Int, start: Int, n: Int, dst: P32):
+    var inp = at(c.data, e_data_off(c, b))
+    var w = e_width(c, b)
+    var enc = e_enc(c, b)
+    if enc == ENC_FOR:
+        unpack_bits(at(inp, 8 * ((start >> 6) * w)), w, n, Int32(e_min(c, b)), dst)
+    elif enc == ENC_DICT:  # le dictionnaire, complété à un mot, puis les codes
+        unpack_bits(at(inp, 8 * ((e_par(c, b) + 1) // 2 + (start >> 6) * w)), w, n, Int32(0), dst)
+        dict_map(inp, dst, n)
+    elif enc == ENC_RLE:  # jalons, valeurs, fins
+        fill_runs(inp, e_par(c, b), start, n, dst)
+    else:  # deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts
+        var dmin = Int32(r32(inp, 4 * (BLOCK // STEP)))
+        var deltas = at(inp, 8 * ((BLOCK // STEP + 2) // 2))
+        var o = 0
+        while o < n:  # vecteur par vecteur : chacun repart de son jalon
+            var m = min(n - o, STEP)
+            unpack_bits(at(deltas, 8 * (((start + o) >> 6) * w)), w, m, dmin, dst.unsafe_offset(o))
+            prefix_sum(dst.unsafe_offset(o), m, Int32(r32(inp, 4 * ((start + o) // STEP))))
+            o += STEP
+
+# Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : dst[i] est celle de pos[i].
+# Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp.
+def unpack_sel(c: Col, b: Int, pos: P32, n: Int, dst: P32, tmp: P32):
+    var inp = at(c.data, e_data_off(c, b))
+    var enc = e_enc(c, b)
+    if enc == ENC_FOR:
+        sel_bits(inp, e_width(c, b), Int32(e_min(c, b)), pos, n, dst)
+    elif enc == ENC_DICT:
+        sel_bits(at(inp, 8 * ((e_par(c, b) + 1) // 2)), e_width(c, b), Int32(0), pos, n, dst)
+        dict_map(inp, dst, n)
+    else:
+        var count = e_count(c, b)
+        var cur = -1
+        for i in range(n):
+            var p = Int(pos[unsafe_offset=i])
+            var v = p // STEP
+            if v != cur:
+                cur = v
+                unpack(c, b, v * STEP, min(count - v * STEP, STEP), tmp)
+            dst[unsafe_offset=i] = tmp[unsafe_offset=p - v * STEP]
 
 # ------------------------------------------------------------------------------------------------ hachage
 @inline(.always)
@@ -1272,15 +1387,15 @@ def t6_task(c: Ctx, tid: Int):
             var k = sel_between(s.a, n, Int32(lo), Int32(hi - 1), base, s.pos)
             if k == 0:
                 continue
-            unpack_sel(disc, b, s.pos, k, s.b)
+            unpack_sel(disc, b, s.pos, k, s.b, s.tmp)
             var k2 = keep_between(s.b, s.pos, s.b, k, 5, 7, s.sel, s.c)
             if k2 == 0:
                 continue
-            unpack_sel(qty, b, s.sel, k2, s.d)
+            unpack_sel(qty, b, s.sel, k2, s.d, s.tmp)
             var k3 = keep_between(s.d, s.sel, s.c, k2, Int32.MIN, 2399, s.sel2, s.e)
             if k3 == 0:
                 continue
-            unpack_sel(ext, b, s.sel2, k3, s.f)
+            unpack_sel(ext, b, s.sel2, k3, s.f, s.tmp)
             for i in range(k3):
                 sum += Int(s.f[unsafe_offset=i]) * Int(s.e[unsafe_offset=i])
     wi(per_thread(c.res, tid), 0, sum)
@@ -1327,7 +1442,7 @@ def t9_part_task(c: Ctx, tid: Int):
         var i = 0
         while i < k:
             var n = min(k - i, VEC)
-            unpack_sel(partkey, b, s.rows.unsafe_offset(i), n, s.a)
+            unpack_sel(partkey, b, s.rows.unsafe_offset(i), n, s.a, s.tmp)
             for j in range(n):
                 list_push(l1, Int(s.a[unsafe_offset=j]))
             i += VEC
@@ -1365,8 +1480,8 @@ def t9_ps_task(c: Ctx, tid: Int):
             unpack(ps_partkey, b, st, n, s.a)
             var k = semi(c.shared, at(c.shared, 192), s.a, n, st, s.pos, s.b)
             if k != 0:
-                unpack_sel(ps_suppkey, b, s.pos, k, s.c)
-                unpack_sel(ps_cost, b, s.pos, k, s.d)
+                unpack_sel(ps_suppkey, b, s.pos, k, s.c, s.tmp)
+                unpack_sel(ps_cost, b, s.pos, k, s.d, s.tmp)
                 for i in range(k):
                     list_push(l1, (Int(s.b[unsafe_offset=i]) << 32) | Int(s.c[unsafe_offset=i]))
                     list_push(l2, Int(s.d[unsafe_offset=i]))
@@ -1395,11 +1510,11 @@ def t9_line_task(c: Ctx, tid: Int):
             unpack(l_partkey, b, st, n, s.a)
             var k = semi(c.shared, at(c.shared, 192), s.a, n, st, s.pos, s.b)
             if k != 0:
-                unpack_sel(l_suppkey, b, s.pos, k, s.c)
-                unpack_sel(l_orderkey, b, s.pos, k, s.d)
-                unpack_sel(l_qty, b, s.pos, k, s.e)
-                unpack_sel(l_ext, b, s.pos, k, s.f)
-                unpack_sel(l_disc, b, s.pos, k, s.g)
+                unpack_sel(l_suppkey, b, s.pos, k, s.c, s.tmp)
+                unpack_sel(l_orderkey, b, s.pos, k, s.d, s.tmp)
+                unpack_sel(l_qty, b, s.pos, k, s.e, s.tmp)
+                unpack_sel(l_ext, b, s.pos, k, s.f, s.tmp)
+                unpack_sel(l_disc, b, s.pos, k, s.g, s.tmp)
                 comptime if SPECIAL:
                     for i in range(k):  # les cases des deux tables sont préchargées pour tout le vecteur
                         map_fetch(ps, (Int(s.b[unsafe_offset=i]) << 32) | Int(s.c[unsafe_offset=i]))
@@ -1704,9 +1819,9 @@ def t18_orders_task(c: Ctx, tid: Int):  # commandes retenues : client, date, pri
             unpack(o_orderkey, b, st, n, s.a)
             var k = semi(c.shared, at(c.shared, 128), s.a, n, st, s.pos, s.b)
             if k != 0:
-                unpack_sel(o_custkey, b, s.pos, k, s.c)
-                unpack_sel(o_orderdate, b, s.pos, k, s.d)
-                unpack_sel(o_totalprice, b, s.pos, k, s.e)
+                unpack_sel(o_custkey, b, s.pos, k, s.c, s.tmp)
+                unpack_sel(o_orderdate, b, s.pos, k, s.d, s.tmp)
+                unpack_sel(o_totalprice, b, s.pos, k, s.e, s.tmp)
                 for i in range(k):
                     list_push(l1, Int(s.b[unsafe_offset=i]))
                     list_push(l2, Int(s.c[unsafe_offset=i]))
@@ -1766,7 +1881,7 @@ def t18_sum_task(c: Ctx, tid: Int):  # lineitem des commandes retenues : somme d
             unpack(l_orderkey, b, st, n, s.a)
             var k = semi(c.shared, at(c.shared, 128), s.a, n, st, s.pos, s.b)
             if k != 0:
-                unpack_sel(l_qty, b, s.pos, k, s.c)
+                unpack_sel(l_qty, b, s.pos, k, s.c, s.tmp)
                 for i in range(k):
                     add_to(map_upsert(m, Int(s.b[unsafe_offset=i])), 8, Int(s.c[unsafe_offset=i]))
             st += VEC
@@ -2194,9 +2309,9 @@ def cs_scatter_task(c: Ctx, tid: Int):
                 k = sel_between(s.b, n, 62, 62, base, s.pos)
                 if k == 0:
                     continue
-                unpack_sel(date, b, s.pos, k, s.c)
-                unpack_sel(dch, b, s.pos, k, s.d)
-                unpack_sel(refresh, b, s.pos, k, s.e)
+                unpack_sel(date, b, s.pos, k, s.c, s.tmp)
+                unpack_sel(dch, b, s.pos, k, s.d, s.tmp)
+                unpack_sel(refresh, b, s.pos, k, s.e, s.tmp)
                 var k2 = 0
                 for i in range(k):
                     var j = Int(s.pos[unsafe_offset=i]) - base
@@ -2331,6 +2446,131 @@ def c20_run(c: Ctx, mut res: List[UInt8]):
     out_int(res, count)
     out_text(res, "\n")
 
+# ================================================================================================ VK
+# Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
+# de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
+# requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
+# Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant) : dix couples de
+# 8 octets, un flottant puis un entier de 32 bits. Colonnes : 0 base, 1 query ; c.shared porte l'adresse des normes
+# des requêtes, puis celle des dix meilleurs.
+
+# Produit scalaire de deux vecteurs de VK, en simple précision. Niveau portable, seize voies : la composante k va à
+# l'accumulateur k mod 16 ; puis réduction par moitiés. Niveau spécialisé : seize voies dans un registre,
+# multiplication et addition fusionnées.
+@inline(.always)
+def dot(a: PF, b: PF) -> Float32:
+    comptime if SPECIAL:
+        var acc = F16(0)
+        comptime for k in range(8):
+            acc = a.unsafe_load[width=16, alignment=4](16 * k).fma(b.unsafe_load[width=16, alignment=4](16 * k), acc)
+        return acc.reduce_add()
+    else:
+        var s = Array[Float32, 16](fill=0)
+        var k = 0
+        while k < VK_DIM:
+            comptime for j in range(16):
+                s[j] += a[unsafe_offset=k + j] * b[unsafe_offset=k + j]
+            k += 16
+        comptime for j in range(8):
+            s[j] += s[j + 8]
+        comptime for j in range(4):
+            s[j] += s[j + 4]
+        return (s[0] + s[2]) + (s[1] + s[3])
+
+# Le couple (d, id) précède-t-il le couple de rang j du tableau b ?
+@inline(.always)
+def near_before(d: Float32, id: Int, b: P, j: Int) -> Bool:
+    var x = pf(b, 8 * j)[unsafe_offset=0]
+    return d < x or (d == x and id < r32(b, 8 * j + 4))
+
+# Insère (d, id) à sa place parmi les dix couples de b.
+def near_insert(b: P, d: Float32, id: Int):
+    var j = VK_K - 1
+    while j > 0 and near_before(d, id, b, j - 1):
+        w64(b, 8 * j, r64(b, 8 * (j - 1)))
+        j -= 1
+    pf(b, 8 * j)[unsafe_offset=0] = d
+    w32(b, 8 * j + 4, id)
+
+def near_clear(b: P, n: Int):
+    for i in range(n):
+        pf(b, 8 * i)[unsafe_offset=0] = Float32.MAX
+        w32(b, 8 * i + 4, 0x7FFFFFFF)
+
+def vk_task(c: Ctx, tid: Int):
+    var base = c.cols[unsafe_offset=0]
+    var nq = c.cols[unsafe_offset=1].nrows
+    var bv = pf(base.data, 0)  # les vecteurs sont lus en place
+    var qv = pf(c.cols[unsafe_offset=1].data, 0)
+    var qn = pf(rp(c.shared, 0), 0)
+    var mine = at(rp(c.shared, 8), 8 * VK_K * nq * tid)
+    near_clear(mine, nq * VK_K)
+    var norm = pf(arena_alloc(arena_of(c, tid), 4 * VEC), 0)
+    while True:
+        var m = take(c)
+        if m < 0:
+            break
+        var row = m * VEC
+        var n = min(base.nrows - row, VEC)
+        var v = bv.unsafe_offset(row * VK_DIM)
+        for i in range(n):
+            norm[unsafe_offset=i] = dot(v.unsafe_offset(i * VK_DIM), v.unsafe_offset(i * VK_DIM))
+        var t = 0
+        while t < n:  # tranche de vecteurs qui tient dans le cache de premier niveau
+            var te = min(t + VK_TILE, n)
+            for q in range(nq):
+                var x = qv.unsafe_offset(q * VK_DIM)
+                var xn = qn[unsafe_offset=q]
+                var b = at(mine, 8 * VK_K * q)
+                for i in range(t, te):
+                    var d = xn + norm[unsafe_offset=i] - 2.0 * dot(x, v.unsafe_offset(i * VK_DIM))
+                    if near_before(d, row + i, b, VK_K - 1):
+                        near_insert(b, d, row + i)
+            t += VK_TILE
+
+def vk_open(mut c: Ctx, data: String) raises:
+    c.cols[unsafe_offset=0] = col_open(data, "base", "vec")
+    c.cols[unsafe_offset=1] = col_open(data, "query", "vec")
+    var base = c.cols[unsafe_offset=0]
+    var query = c.cols[unsafe_offset=1]
+    if base.kind != 3 or query.kind != 3 or base.aux_count != VK_DIM or query.aux_count != VK_DIM:
+        raise Error("vecteurs")
+    wp(c.shared, 0, huge_alloc(4 * query.nrows))
+    wp(c.shared, 8, huge_alloc(8 * VK_K * (query.nrows * c.nt + 1)))  # les dix de la fusion suivent ceux des fils
+
+def vk_run(c: Ctx, mut res: List[UInt8]):
+    var base = c.cols[unsafe_offset=0]
+    var nq = c.cols[unsafe_offset=1].nrows
+    var qv = pf(c.cols[unsafe_offset=1].data, 0)
+    var qn = pf(rp(c.shared, 0), 0)
+    var best = rp(c.shared, 8)
+    for q in range(nq):
+        qn[unsafe_offset=q] = dot(qv.unsafe_offset(q * VK_DIM), qv.unsafe_offset(q * VK_DIM))
+    counter_set(c, (base.nrows + VEC - 1) // VEC)
+    run(c, 20)
+    var top = at(best, 8 * VK_K * nq * c.nt)
+    for q in range(nq):  # fusion des dix meilleurs de chaque fil
+        near_clear(top, VK_K)
+        for t in range(c.nt):
+            var b = at(best, 8 * VK_K * (nq * t + q))
+            for j in range(VK_K):
+                var d = pf(b, 8 * j)[unsafe_offset=0]
+                var id = r32(b, 8 * j + 4)
+                if near_before(d, id, top, VK_K - 1):
+                    near_insert(top, d, id)
+        for j in range(VK_K):
+            var id = r32(top, 8 * j + 4)
+            if id == 0x7FFFFFFF:
+                break
+            out_int(res, q)
+            out_text(res, "|")
+            out_int(res, j + 1)
+            out_text(res, "|")
+            out_int(res, id)
+            out_text(res, "|")
+            out_int(res, Int(pf(top, 8 * j)[unsafe_offset=0]))
+            out_text(res, "\n")
+
 # ------------------------------------------------------------------------------------------------ fils
 # Le langage n'a pas d'interface publique de fils : les tâches partent sur les fils de l'exécutif asynchrone
 # (std.runtime._asyncrt, livré avec la bibliothèque standard), créés une fois et gardés d'une phase à l'autre.
@@ -2372,8 +2612,10 @@ def run_task(c: Ctx, phase: Int, tid: Int):
         c20_task(c, tid)
     elif phase == 18:
         ts_scatter_task(c, tid)
-    else:
+    elif phase == 19:
         ts_sort_task(c, tid)
+    else:
+        vk_task(c, tid)
 
 __async def worker(c: Ctx, phase: Int, tid: Int) -> Int:
     run_task(c, phase, tid)
@@ -2434,6 +2676,8 @@ def main() raises:
         cs_open(c, data, 36)
     elif query == "c20":
         c20_open(c, data)
+    elif query == "vk":
+        vk_open(c, data)
     else:
         raise Error("requête inconnue")
     var res = List[UInt8]()
@@ -2456,6 +2700,8 @@ def main() raises:
             c4_run(c, res)
         elif query == "c20":
             c20_run(c, res)
+        elif query == "vk":
+            vk_run(c, res)
         else:
             cs_run(c, res)
         var dt = Int(perf_counter_ns() - t0)

@@ -19,11 +19,14 @@
 |---|---|---|
 | Calcul d'expressions | décodage par routines spécialisées par largeur | une fonction à paramètre de compilation (`unpack_w[W]`), groupe déroulé par `comptime for`, mots du groupe lus d'abord ; le compilateur vectorise ce code en ligne droite |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; la lecture du dictionnaire est déroulée par quatre à la main, faute de dérouleur (T1 spécialisé : 2 % de gagnés) ; au niveau spécialisé, la somme préfixe décale les voies par `shift_right` du type vectoriel |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | seize voies dans un tableau local, le bloc déroulé par `comptime for` ; le compilateur en fait un registre de 512 bits et fusionne la multiplication et l'addition, mais traduit la réduction par moitiés en 22 instructions, dont 13 permutations (VK portable à 1,35 × C ; huit voies, deux tableaux de huit, quatre de quatre, une réduction en boucle ou en ligne, un déroulement complet : rien ne fait mieux) ; au niveau spécialisé, `fma` et `reduce_add` du type vectoriel (1,07 × C) |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | par blocs de 16 valeurs déroulés à la compilation, que le compilateur vectorise (voir les manques) |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence |
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | comme la référence (`unsafe_alloc` aligné sur 2 Mio, `madvise`) ; les colonnes sont lues par `read` droit dans leur zone |
+| Localité | vecteurs lus sans copie, par tranches qui tiennent dans le cache de premier niveau | comme la référence |
 | Agrégation | tableau indexé par les codes de deux petites clés | comme la référence ; le tableau des groupes d'un fil est dans une zone à lui |
 | Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; table, liste et tampons sont des mots à des positions fixes en mémoire, relus à chaque opération |
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
@@ -31,6 +34,7 @@
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
 | Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence ; les tuples sont écrits champ par champ à une adresse |
 | Ordre | tri par comparaison d'une partition qui tient dans le cache | tri écrit pour le tuple de TS, sur la mémoire brute : positions en octets, champs lus par adresse ; la comparaison prend les quatre champs |
+| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | comme la référence ; dix couples de 8 octets lus et écrits par adresse |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | tâches de l'exécutif asynchrone (`create_task`), dont les fils sont gardés d'une phase à l'autre ; le fil principal exécute la tâche 0 ; `Atomic[UInt64].fetch_add` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 
