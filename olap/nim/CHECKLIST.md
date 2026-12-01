@@ -8,18 +8,22 @@
 * **Échappatoires** : `ptr UncheckedArray`, `cast` et `addr` partout (colonnes chargées, arènes, tables, tampons) ;
   `-d:danger` (aucune vérification à l'exécution) ; fonctions POSIX de la bibliothèque standard, et `madvise`,
   `memcmp`, `memset` et `printf` importées du C (`importc`) ; `{.cast(gcsafe).}` dans les tâches, qui lisent des
-  variables globales. Au niveau spécialisé : les types et trente et une intrinsèques de `<immintrin.h>`, importés
+  variables globales. Au niveau spécialisé : les types et trente-six intrinsèques de `<immintrin.h>`, importés
   du C un par un (`importc`), et `__builtin_prefetch`.
 
 | Famille | Point | Ici |
 |---|---|---|
 | Calcul d'expressions | décodage par routines spécialisées par largeur | comme la référence : instances d'un générique sur une constante (`static int`), le groupe déroulé par une macro ; `{.noalias.}` sur ses pointeurs (le `restrict` du C engendré) |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, `_mm512_alignr_epi32` et `_mm512_permutexvar_epi32`, importés du compilateur C comme les autres |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | comme la référence, vectorisé par le compilateur C ; l'accumulation est écrite `s = s + a * b` : avec `+=`, qui passe par une fonction du langage, le compilateur C ne voit plus la multiplication et l'addition ensemble et ne les fusionne pas (VK : 0,66 s au lieu de 0,55). Au niveau spécialisé, `_mm512_fmadd_ps` et `_mm512_reduce_add_ps` importés |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | comme la référence (`{.noalias.}`, que le langage traduit par `restrict`) : VK à 0,98 × C au niveau portable, 1,01 au niveau spécialisé |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence |
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | comme la référence |
+| Localité | vecteurs lus sans copie, par tranches qui tiennent dans le cache de premier niveau | comme la référence |
 | Agrégation | tableau indexé par les codes de deux petites clés | comme la référence |
 | Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; le parcours des tuples est un gabarit (`template`) |
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
@@ -27,6 +31,7 @@
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
 | Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence |
 | Ordre | tri par comparaison d'une partition qui tient dans le cache | comme la référence : `quickSort[T]` générique, la comparaison `less` du type est liée à l'instanciation (`mixin`) et intégrée en ligne |
+| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | comme la référence ; le dixième est comparé par adresse : reçu par valeur, ses deux champs sont lus d'un mot de 64 bits puis séparés par les registres entiers (VK spécialisé : 0,54 s au lieu de 0,47) |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | `createThread`, `Lock` et `Cond` de `std/locks` ; `Atomic[uint64].fetchAdd` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 

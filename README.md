@@ -260,7 +260,7 @@ tampons hors du tas, pas au langage. Le langage se voit dans la mémoire de dép
 | java | 1822 | 192 | 2743 | 15729 | accès par adresse (Unsafe, segment FFM) : 224 ; fonctions natives : 4 | 86 |
 | julia | 2408 | 329 | 0 | 16741 | pointeurs bruts : 266 ; fonctions natives : 11 ; bornes non vérifiées : 75 ; IR de LLVM en ligne : 16 | 225 |
 | mojo | 2348 | 0 | 0 | 15556 | pointeurs non vérifiés : 342 ; adresses entières : 1 ; fonctions du système : 9 ; module privé de l'exécutif : 1 ; intrinsèque de LLVM par son nom, assembleur en ligne : 3 | 66 |
-| nim | 1687 | 196 | 0 | 14167 | cast : 70 ; addr : 105 ; fonctions importées : 37 ; gcsafe forcé : 19 | 79 |
+| nim | 1860 | 220 | 0 | 15804 | cast : 88 ; addr : 112 ; fonctions importées : 44 ; gcsafe forcé : 20 | 89 |
 | odin | 2303 | 243 | 0 | 14561 | conversions de pointeurs : 49 ; fonctions du système déclarées : 7 | 56 |
 | oxcaml | 2162 | 303 | 2791 | 18893 | accès par adresse : 243 ; primitives du compilateur : 54 ; fonctions C appelées directement : 6 ; Obj.magic : 1 | 216 |
 | pascal | 2769 | 0 | 2440 | 14638 | pointeurs (^ et @) : 656 ; fonctions du système : 3 | 0 |

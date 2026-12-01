@@ -2,7 +2,7 @@
 # niveau sont dans un fichier inclus : portable.nim (aucune vectorisation explicite) ou special.nim (-d:special).
 #
 # Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-#   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+#   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench) vk (SIFT1M)
 #   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 #              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 import std/[algorithm, atomics, bitops, locks, macros, monotimes, os, posix, strutils, times]
@@ -12,6 +12,13 @@ const
   VEC = 2048                  # lignes d'un vecteur
   CHUNK = 16384               # octets utiles d'un morceau de tampon de partition
   BLOCK = 65536               # lignes d'un bloc : un morceau
+  STEP = 2048                 # lignes entre deux jalons du format ; VEC en est un multiple
+  ENC_FOR = 0'u32             # encodage d'un bloc : autour du minimum,
+  ENC_DICT = 1'u32            # dictionnaire,
+  ENC_RLE = 2'u32             # plages ; 3 : deltas
+  VK_DIM = 128                # VK : composantes d'un vecteur
+  VK_K = 10                   # VK : voisins gardés
+  VK_TILE = 64                # VK : vecteurs de base d'une tranche (32 Kio)
   NPART = 1 shl PBITS         # partitions des grandes tables
   MAXT = 64                   # fils au plus
   ARENA_BYTES = 32 shl 20     # octets d'un bloc d'arène
@@ -148,10 +155,10 @@ proc take(c: var Counter): int {.inline.} =
 
 # ------------------------------------------------------------------------------------------------ colonnes
 type
-  Entry = object  # une entrée du répertoire des blocs : 40 octets
+  Entry = object  # une entrée du répertoire des blocs : 48 octets
     min, max: int64
     dataOff, auxOff: uint64
-    width, count: uint32
+    width, count, enc, par: uint32
   Col = object
     base: Arr[uint8]
     size: int
@@ -179,7 +186,7 @@ proc colOpen(table, name: string): Col =
   zeroMem(addr base[result.size], 64)
   discard close(fd)
   result.base = base
-  if base[0] != uint8('M') or base[1] != uint8('S') or base[2] != uint8('C') or base[3] != uint8('1'): die("format")
+  if base[0] != uint8('M') or base[1] != uint8('S') or base[2] != uint8('C') or base[3] != uint8('2'): die("format")
   var h32: array[3, uint32]
   var h64: array[6, uint64]
   copyMem(addr h32, addr base[4], 12)
@@ -245,21 +252,16 @@ macro makeUnpackTable(): untyped =
 
 let unpackTab = makeUnpackTable()
 
-# Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64.
-proc unpackPortable(c: Col, b: int, start, n: uint32, outp: Arr[int32]) {.inline, used.} =
-  let e = addr c.dir[b]
-  if e.width == 0:
-    for i in 0 ..< int(n): outp[i] = int32(e.min)
+# Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute base ; écrit des groupes entiers de 64.
+proc unpackBitsPortable(inp: Arr[uint64], w, n, base: uint32, outp: Arr[int32]) {.inline, used.} =
+  if w == 0:
+    for i in 0 ..< int(n): outp[i] = cast[int32](base)
     return
-  unpackTab[e.width](blockWords(c, b) +! (int(start div 64) * int(e.width)), outp, n, cast[uint32](int32(e.min)))
+  unpackTab[w](inp, outp, n, base)
 
-# Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : outp[i] est celle de pos[i].
-proc unpackSel(c: Col, b: int, pos {.noalias.}: Arr[int32], n: uint32, outp {.noalias.}: Arr[int32]) {.inline.} =
-  let
-    e = addr c.dir[b]
-    inp = blockWords(c, b)
-    w = e.width
-    base = cast[uint32](int32(e.min))
+# Les mêmes valeurs aux positions pos (rangs à partir du mot inp), dans l'ordre : outp[i] est celle de pos[i].
+proc selBits(inp: Arr[uint64], w, base: uint32, pos {.noalias.}: Arr[int32], n: uint32,
+             outp {.noalias.}: Arr[int32]) {.inline.} =
   if w == 0:
     for i in 0 ..< int(n): outp[i] = cast[int32](base)
     return
@@ -456,6 +458,77 @@ when defined(special):
 else:
   include portable
 
+# ------------------------------------------------------------------------------------------------ encodages
+# Dictionnaire : chaque code devient sa valeur.
+proc dictMap(dict, outp: Arr[int32], n: uint32) {.inline.} =
+  for i in 0 ..< int(n): outp[i] = dict[cast[uint32](outp[i])]
+
+# Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon.
+proc fillRuns(marks: Arr[uint32], val: Arr[int32], fin: Arr[uint32], start, n: uint32, outp: Arr[int32]) {.inline.} =
+  let stop = start + n
+  var
+    r = marks[start div STEP]
+    row = start
+  while row < stop:
+    let
+      e = min(fin[r], stop)
+      v = val[r]
+    while row < e:
+      outp[row - start] = v
+      inc row
+    inc r
+
+# Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de STEP si le bloc est en plages ou en
+# deltas). Hors plages, écrit des groupes entiers de 64 (de 16 au niveau spécialisé).
+proc unpack(c: Col, b: int, start, n: uint32, outp: Arr[int32]) {.inline.} =
+  let
+    e = addr c.dir[b]
+    w = e.width
+  var inp = blockWords(c, b)
+  case e.enc
+  of ENC_FOR:
+    unpackBits(inp +! (int(start div 64) * int(w)), w, n, cast[uint32](int32(e.min)), outp)
+  of ENC_DICT:  # le dictionnaire, complété à un mot, puis les codes
+    unpackBits(inp +! (int((e.par + 1) div 2) + int(start div 64) * int(w)), w, n, 0'u32, outp)
+    dictMap(cast[Arr[int32]](inp), outp, n)
+  of ENC_RLE:  # jalons, valeurs, fins
+    let marks = cast[Arr[uint32]](inp)
+    fillRuns(marks, cast[Arr[int32]](marks +! (BLOCK div STEP)), marks +! (BLOCK div STEP + int(e.par)), start, n, outp)
+  else:  # deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts
+    let
+      first = cast[Arr[int32]](inp)
+      dmin = cast[uint32](first[BLOCK div STEP])
+    inp = inp +! ((BLOCK div STEP + 2) div 2)
+    var o = 0'u32
+    while o < n:  # vecteur par vecteur : chacun repart de son jalon
+      let m = min(n - o, uint32(STEP))
+      unpackBits(inp +! (int((start + o) div 64) * int(w)), w, m, dmin, outp +! o)
+      prefixSum(outp +! o, m, first[(start + o) div STEP])
+      o += STEP
+
+# Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : outp[i] est celle de pos[i].
+# Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp.
+proc unpackSel(c: Col, b: int, pos {.noalias.}: Arr[int32], n: uint32, outp {.noalias.}: Arr[int32],
+               tmp: Arr[int32]) {.inline.} =
+  let
+    e = addr c.dir[b]
+    inp = blockWords(c, b)
+  if e.enc == ENC_FOR:
+    selBits(inp, e.width, cast[uint32](int32(e.min)), pos, n, outp)
+  elif e.enc == ENC_DICT:
+    selBits(inp +! int((e.par + 1) div 2), e.width, 0'u32, pos, n, outp)
+    dictMap(cast[Arr[int32]](inp), outp, n)
+  else:
+    var cur = high(uint32)
+    for i in 0 ..< int(n):
+      let
+        p = cast[uint32](pos[i])
+        v = p div STEP
+      if v != cur:
+        cur = v
+        unpack(c, b, v * STEP, min(e.count - v * STEP, uint32(STEP)), tmp)
+      outp[i] = tmp[p mod STEP]
+
 proc partsCount(p: var openArray[Parts], k: int): uint64 =
   for t in 0 ..< NT:
     var c = p[t].head[k]
@@ -478,7 +551,7 @@ template partsEach(T: typedesc, t, e: untyped, parts: untyped, k: int, body: unt
 
 # ------------------------------------------------------------------------------------------------ état des fils
 type Scratch = object
-  a, b, c, d, e, f, g, sel, sel2, sel3, pos: array[VEC + 16, int32]
+  a, b, c, d, e, f, g, sel, sel2, sel3, pos, tmp: array[VEC + 16, int32]
   x, y: array[VEC + 16, int64]
   h: array[VEC + 16, uint64]
   len, rows: array[BLOCK + 64, int32]
@@ -745,13 +818,13 @@ proc t6Task(tid: int) {.nimcall, gcsafe.} =
         unpack(t6.ship, b, st0, n, p32(s.a))
         let k = selBetween(p32(s.a), n, t6.lo, t6.hi - 1, st0, p32(s.pos))
         if k == 0: continue
-        unpackSel(t6.disc, b, p32(s.pos), k, p32(s.b))
+        unpackSel(t6.disc, b, p32(s.pos), k, p32(s.b), p32(s.tmp))
         let k2 = keepBetween(p32(s.b), p32(s.pos), p32(s.b), k, 5, 7, p32(s.sel), p32(s.c))
         if k2 == 0: continue
-        unpackSel(t6.qty, b, p32(s.sel), k2, p32(s.d))
+        unpackSel(t6.qty, b, p32(s.sel), k2, p32(s.d), p32(s.tmp))
         let k3 = keepBetween(p32(s.d), p32(s.sel), p32(s.c), k2, low(int32), 2399, p32(s.sel2), p32(s.e))
         if k3 == 0: continue
-        unpackSel(t6.ext, b, p32(s.sel2), k3, p32(s.f))
+        unpackSel(t6.ext, b, p32(s.sel2), k3, p32(s.f), p32(s.tmp))
         for i in 0 ..< int(k3): sum += int64(s.f[i]) * int64(s.e[i])
     t6.sum[tid][0] = sum
 
@@ -805,7 +878,7 @@ proc t9PartTask(tid: int) {.nimcall, gcsafe.} =
       var i = 0
       while i < k:
         let n = min(k - i, VEC)
-        unpackSel(t9.pPartkey, b, p32(s.rows) +! i, uint32(n), p32(s.a))
+        unpackSel(t9.pPartkey, b, p32(s.rows) +! i, uint32(n), p32(s.a), p32(s.tmp))
         for j in 0 ..< n: push(t9.l1[tid], s.a[j])
         i += VEC
 
@@ -837,8 +910,8 @@ proc t9PsTask(tid: int) {.nimcall, gcsafe.} =
         unpack(t9.psPartkey, b, st0, n, p32(s.a))
         let k = semi(t9.fpart, t9.part, p32(s.a), n, st0, p32(s.pos), p32(s.b))
         if k == 0: continue
-        unpackSel(t9.psSuppkey, b, p32(s.pos), k, p32(s.c))
-        unpackSel(t9.psCost, b, p32(s.pos), k, p32(s.d))
+        unpackSel(t9.psSuppkey, b, p32(s.pos), k, p32(s.c), p32(s.tmp))
+        unpackSel(t9.psCost, b, p32(s.pos), k, p32(s.d), p32(s.tmp))
         for i in 0 ..< int(k):
           push(t9.l1[tid], (int64(s.b[i]) shl 32) or int64(s.c[i]))
           push(t9.l2[tid], s.d[i])
@@ -860,11 +933,11 @@ proc t9LineTask(tid: int) {.nimcall, gcsafe.} =
         unpack(t9.lPartkey, b, st0, n, p32(s.a))
         let k = semi(t9.fpart, t9.part, p32(s.a), n, st0, p32(s.pos), p32(s.b))
         if k == 0: continue
-        unpackSel(t9.lSuppkey, b, p32(s.pos), k, p32(s.c))
-        unpackSel(t9.lOrderkey, b, p32(s.pos), k, p32(s.d))
-        unpackSel(t9.lQty, b, p32(s.pos), k, p32(s.e))
-        unpackSel(t9.lExt, b, p32(s.pos), k, p32(s.f))
-        unpackSel(t9.lDisc, b, p32(s.pos), k, p32(s.g))
+        unpackSel(t9.lSuppkey, b, p32(s.pos), k, p32(s.c), p32(s.tmp))
+        unpackSel(t9.lOrderkey, b, p32(s.pos), k, p32(s.d), p32(s.tmp))
+        unpackSel(t9.lQty, b, p32(s.pos), k, p32(s.e), p32(s.tmp))
+        unpackSel(t9.lExt, b, p32(s.pos), k, p32(s.f), p32(s.tmp))
+        unpackSel(t9.lDisc, b, p32(s.pos), k, p32(s.g), p32(s.tmp))
         when SPECIAL:
           for i in 0 ..< int(k):  # les cases des deux tables sont préchargées pour tout le vecteur
             prefetch(addr t9.ps.cells[hashKey((int64(s.b[i]) shl 32) or int64(s.c[i])) and t9.ps.mask])
@@ -1106,9 +1179,9 @@ proc t18OrdersTask(tid: int) {.nimcall, gcsafe.} =  # commandes retenues : clien
         unpack(t18.oOrderkey, b, st0, n, p32(s.a))
         let k = semi(t18.fbig, t18.big, p32(s.a), n, st0, p32(s.pos), p32(s.b))
         if k == 0: continue
-        unpackSel(t18.oCustkey, b, p32(s.pos), k, p32(s.c))
-        unpackSel(t18.oOrderdate, b, p32(s.pos), k, p32(s.d))
-        unpackSel(t18.oTotalprice, b, p32(s.pos), k, p32(s.e))
+        unpackSel(t18.oCustkey, b, p32(s.pos), k, p32(s.c), p32(s.tmp))
+        unpackSel(t18.oOrderdate, b, p32(s.pos), k, p32(s.d), p32(s.tmp))
+        unpackSel(t18.oTotalprice, b, p32(s.pos), k, p32(s.e), p32(s.tmp))
         for i in 0 ..< int(k):
           push(t18.l1[tid], s.b[i])
           push(t18.l2[tid], s.c[i])
@@ -1157,7 +1230,7 @@ proc t18SumTask(tid: int) {.nimcall, gcsafe.} =  # lineitem des commandes retenu
         unpack(t18.lOrderkey, b, st0, n, p32(s.a))
         let k = semi(t18.fbig, t18.big, p32(s.a), n, st0, p32(s.pos), p32(s.b))
         if k == 0: continue
-        unpackSel(t18.lQty, b, p32(s.pos), k, p32(s.c))
+        unpackSel(t18.lQty, b, p32(s.pos), k, p32(s.c), p32(s.tmp))
         for i in 0 ..< int(k):
           let c = m[].upsert(s.b[i])
           c.val += s.c[i]
@@ -1489,9 +1562,9 @@ proc csScatterTask(tid: int) {.nimcall, gcsafe.} =
           unpack(cs.counter, b, uint32(st0), n, p32(s.b))
           k = selBetween(p32(s.b), n, 62, 62, uint32(st0), p32(s.pos))
           if k == 0: continue
-          unpackSel(cs.date, b, p32(s.pos), k, p32(s.c))
-          unpackSel(cs.dch, b, p32(s.pos), k, p32(s.d))
-          unpackSel(cs.refresh, b, p32(s.pos), k, p32(s.e))
+          unpackSel(cs.date, b, p32(s.pos), k, p32(s.c), p32(s.tmp))
+          unpackSel(cs.dch, b, p32(s.pos), k, p32(s.d), p32(s.tmp))
+          unpackSel(cs.refresh, b, p32(s.pos), k, p32(s.e), p32(s.tmp))
           var k2 = 0
           for i in 0 ..< int(k):
             let j = int(s.pos[i]) - st0
@@ -1597,6 +1670,95 @@ proc c20Run() =
   for t in 0 ..< NT: count += c20.count[t][0]
   outStr($count & "\n")
 
+# ================================================================================================ VK
+# Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
+# de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
+# requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
+# Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+type
+  Near = object
+    d: float32
+    id: int32
+  VK = object
+    base, query: Col
+    bv, qv, qn: Arr[float32]
+    nq: int
+    best: Arr[Near]
+    ctr: Counter
+
+var vk: VK
+
+# Le couple (d, id) précède-t-il x ? x est reçu par adresse : reçu par valeur, ses deux champs sont lus d'un seul mot
+# de 64 bits puis séparés, ce qui coûte un passage par les registres entiers à chaque comparaison.
+proc nearBefore(d: float32, id: int32, x: ptr Near): bool {.inline.} = d < x.d or (d == x.d and id < x.id)
+
+proc nearInsert(b: Arr[Near], d: float32, id: int32) {.inline.} =
+  var j = VK_K - 1
+  while j > 0 and nearBefore(d, id, addr b[j - 1]):
+    b[j] = b[j - 1]
+    dec j
+  b[j].d = d
+  b[j].id = id
+
+proc nearClear(b: Arr[Near], n: int) =
+  for i in 0 ..< n: b[i] = Near(d: float32(Inf), id: high(int32))
+
+# Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id. Les quatre pointeurs sont
+# déclarés sans recouvrement : le compilateur peut alors garder la requête dans des registres d'un vecteur à l'autre
+# (sans cela, toute écriture dans les dix meilleurs l'oblige à la relire).
+proc vkTile(x {.noalias.}: Arr[float32], xn: float32, v {.noalias.}: Arr[float32], norm {.noalias.}: Arr[float32],
+            n: int, id: int32, b {.noalias.}: Arr[Near]) {.inline.} =
+  for i in 0 ..< n:
+    let d = xn + norm[i] - 2'f32 * dot(x, v +! (i * VK_DIM))
+    if nearBefore(d, id + int32(i), addr b[VK_K - 1]): nearInsert(b, d, id + int32(i))
+
+proc vkTask(tid: int) {.nimcall, gcsafe.} =
+  {.cast(gcsafe).}:
+    let
+      best = vk.best +! (tid * vk.nq * VK_K)
+      norm = arena[tid].make(float32, VEC)
+    nearClear(best, vk.nq * VK_K)
+    while true:
+      let m = vk.ctr.take()
+      if m < 0: break
+      let
+        row = m * VEC
+        n = min(vk.base.nrows - row, VEC)
+        v = vk.bv +! (row * VK_DIM)
+      for i in 0 ..< n: norm[i] = dot(v +! (i * VK_DIM), v +! (i * VK_DIM))
+      for t in countup(0, n - 1, VK_TILE):  # tranche de vecteurs qui tient dans le cache de premier niveau
+        let tn = min(n - t, VK_TILE)
+        for q in 0 ..< vk.nq:
+          vkTile(vk.qv +! (q * VK_DIM), vk.qn[q], v +! (t * VK_DIM), norm +! t, tn, int32(row + t),
+                 best +! (q * VK_K))
+
+proc vkOpen() =
+  vk.base = colOpen("base", "vec")
+  vk.query = colOpen("query", "vec")
+  if vk.base.kind != 3 or vk.query.kind != 3 or vk.base.auxCount != VK_DIM or vk.query.auxCount != VK_DIM:
+    die("vecteurs")
+  vk.bv = cast[Arr[float32]](vk.base.data)
+  vk.qv = cast[Arr[float32]](vk.query.data)
+  vk.nq = vk.query.nrows
+  vk.qn = cast[Arr[float32]](hugeAlloc(vk.nq * sizeof(float32)))
+  vk.best = cast[Arr[Near]](hugeAlloc(NT * vk.nq * VK_K * sizeof(Near)))
+
+proc vkRun() =
+  for q in 0 ..< vk.nq: vk.qn[q] = dot(vk.qv +! (q * VK_DIM), vk.qv +! (q * VK_DIM))
+  vk.ctr.start((vk.base.nrows + VEC - 1) div VEC)
+  run(vkTask)
+  for q in 0 ..< vk.nq:  # fusion des dix meilleurs de chaque fil
+    var top: array[VK_K, Near]
+    let t10 = cast[Arr[Near]](addr top[0])
+    nearClear(t10, VK_K)
+    for t in 0 ..< NT:
+      let b = vk.best +! ((t * vk.nq + q) * VK_K)
+      for j in 0 ..< VK_K:
+        if nearBefore(b[j].d, b[j].id, addr top[VK_K - 1]): nearInsert(t10, b[j].d, b[j].id)
+    for j in 0 ..< VK_K:
+      if top[j].id != high(int32):
+        outStr($q & "|" & $(j + 1) & "|" & $top[j].id & "|" & $int64(top[j].d) & "\n")
+
 # ================================================================================================ principal
 proc main() =
   if paramCount() < 4: die("usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]")
@@ -1623,6 +1785,7 @@ proc main() =
   of "c33": csOpen(33); runq = csRun
   of "c36": csOpen(36); runq = csRun
   of "c20": c20Open(); runq = c20Run
+  of "vk": vkOpen(); runq = vkRun
   else: die("requête inconnue")
   poolStart()
   for r in 0 ..< reps:

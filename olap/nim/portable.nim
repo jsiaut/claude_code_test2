@@ -11,7 +11,30 @@ template prefetch(p: pointer) = discard
 
 proc searchCandidates(p: pointer, m: uint64, c0, c1: uint8): uint64 {.used.} = 0
 
-template unpack(c: Col, b: int, start, n: uint32, outp: Arr[int32]) = unpackPortable(c, b, start, n, outp)
+template unpackBits(inp: Arr[uint64], w, n, base: uint32, outp: Arr[int32]) =
+  unpackBitsPortable(inp, w, n, base, outp)
+
+# Deltas : outp porte les écarts d'un vecteur ; il reçoit ses valeurs, la première étant celle du jalon.
+proc prefixSum(outp: Arr[int32], n: uint32, first: int32) {.inline.} =
+  var v = cast[uint32](first)
+  outp[0] = first
+  for i in 1 ..< int(n):
+    v += cast[uint32](outp[i])
+    outp[i] = cast[int32](v)
+
+# Produit scalaire de deux vecteurs de VK, en simple précision. Seize voies : la composante k va à l'accumulateur
+# k mod 16. C'est la forme qu'un compilateur vectorise sans avoir le droit de réordonner des additions flottantes.
+# L'addition est écrite « s = s + a * b » et non « s += a * b » : la seconde forme passe par une fonction du langage,
+# et le compilateur C, qui ne voit plus la multiplication et l'addition dans la même expression, ne les fusionne pas.
+proc dot(a {.noalias.}: Arr[float32], b {.noalias.}: Arr[float32]): float32 {.inline.} =
+  var s: array[16, float32]
+  for k in countup(0, VK_DIM - 1, 16):
+    for j in 0 ..< 16: s[j] = s[j] + a[k + j] * b[k + j]
+  var h = 8
+  while h >= 1:  # réduction par moitiés : les voies j et j + h s'additionnent
+    for j in 0 ..< h: s[j] = s[j] + s[j + h]
+    h = h shr 1
+  s[0]
 
 # Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.
 proc selBetween(v: Arr[int32], n: uint32, lo, hi: int32, base: uint32, pos: Arr[int32]): uint32 {.inline.} =

@@ -6,7 +6,9 @@
 #   2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
 #   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 #   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
-#   5. préchargement des cases et des octets à venir (dans olap.nim, sous SPECIAL).
+#   5. préchargement des cases et des octets à venir (dans olap.nim, sous SPECIAL) ;
+#   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+#   7. somme préfixe des deltas : seize valeurs à la fois, par additions du registre décalé.
 #
 # Le langage n'a pas de types vectoriels : il passe par le compilateur C, dont il importe les types et les
 # intrinsèques (<immintrin.h>) un par un. Les masques sont des entiers.
@@ -18,6 +20,7 @@ const
 type
   M512 {.importc: "__m512i", header: "<immintrin.h>".} = object
   M256 {.importc: "__m256i", header: "<immintrin.h>".} = object
+  M512F {.importc: "__m512", header: "<immintrin.h>".} = object
 
 {.push header: "<immintrin.h>".}
 proc set1x32(a: int32): M512 {.importc: "_mm512_set1_epi32".}
@@ -50,6 +53,12 @@ proc maskAdd64(src: M512, m: uint8, a, b: M512): M512 {.importc: "_mm512_mask_ad
 proc reduceAdd64(a: M512): int64 {.importc: "_mm512_reduce_add_epi64".}
 proc stream512(p: pointer, a: M512) {.importc: "_mm512_stream_si512".}
 proc sfence() {.importc: "_mm_sfence".}
+proc alignr32(a, b: M512, n: cint): M512 {.importc: "_mm512_alignr_epi32".}
+proc permute32(idx, a: M512): M512 {.importc: "_mm512_permutexvar_epi32".}
+proc zeroF(): M512F {.importc: "_mm512_setzero_ps".}
+proc loaduF(p: pointer): M512F {.importc: "_mm512_loadu_ps".}
+proc fmadd(a, b, c: M512F): M512F {.importc: "_mm512_fmadd_ps".}
+proc reduceAddF(a: M512F): float32 {.importc: "_mm512_reduce_add_ps".}
 {.pop.}
 proc builtinPrefetch(p: pointer) {.importc: "__builtin_prefetch", nodecl.}
 
@@ -77,15 +86,13 @@ proc levelInit() =
         for k in 0'u32 ..< 8'u32: unpackTable[w].idx[8 * j + k] = uint8((j * w shr 3) + k)
         unpackTable[w].sh64[j] = uint64(j * w and 7)
 
-proc unpackSpecial(c: Col, b: int, start, n: uint32, outp: Arr[int32]) {.inline.} =
-  let
-    e = addr c.dir[b]
-    w = e.width
-    base = set1x32(int32(e.min))
+# Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute min ; écrit des groupes entiers de 16.
+proc unpackBitsSpecial(inp: Arr[uint64], w, n, min: uint32, outp: Arr[int32]) {.inline.} =
+  let base = set1x32(cast[int32](min))
   if w == 0:
     for i in countup(0, int(n) - 1, 16): storeu512(addr outp[i], base)
     return
-  var p = cast[uint](blockWords(c, b) +! (int(start div 64) * int(w)))
+  var p = cast[uint](inp)
   let idx = loadu512(addr unpackTable[w].idx)
   if w <= 25:
     let
@@ -106,7 +113,34 @@ proc unpackSpecial(c: Col, b: int, start, n: uint32, outp: Arr[int32]) {.inline.
       storeu256(cast[ptr M256](addr outp[i]), add32y(narrow(and512(srlv64(x, sh), mask)), low256(base)))
       p += uint(w)
 
-template unpack(c: Col, b: int, start, n: uint32, outp: Arr[int32]) = unpackSpecial(c, b, start, n, outp)
+template unpackBits(inp: Arr[uint64], w, n, base: uint32, outp: Arr[int32]) =
+  unpackBitsSpecial(inp, w, n, base, outp)
+
+# ------------------------------------------------------------------------------------------------ 7. somme préfixe
+# Deltas : outp porte les écarts d'un vecteur ; il reçoit ses valeurs, la première étant celle du jalon. Seize valeurs
+# à la fois : quatre additions du registre décalé de 1, 2, 4 puis 8 voies, plus la dernière valeur du registre
+# d'avant. Écrit des groupes entiers de 16.
+proc prefixSum(outp: Arr[int32], n: uint32, first: int32) {.inline.} =
+  outp[0] = first
+  let
+    zero = zero512()
+    last = set1x32(15)
+  var carry = zero
+  for i in countup(0, int(n) - 1, 16):
+    var x = loadu512(addr outp[i])
+    x = add32(x, alignr32(x, zero, 15))
+    x = add32(x, alignr32(x, zero, 14))
+    x = add32(x, alignr32(x, zero, 12))
+    x = add32(x, alignr32(x, zero, 8))
+    x = add32(x, carry)
+    storeu512(addr outp[i], x)
+    carry = permute32(last, x)
+
+# ------------------------------------------------------------------------------------------------ 6. produit scalaire
+proc dot(a, b: Arr[float32]): float32 {.inline.} =
+  var s = zeroF()
+  for k in countup(0, VK_DIM - 1, 16): s = fmadd(loaduF(addr a[k]), loaduF(addr b[k]), s)
+  reduceAddF(s)
 
 # ------------------------------------------------------------------------------------------------ 1. sélection
 template live16(left: uint32): uint16 = (if left >= 16: 0xFFFF'u16 else: uint16((1'u32 shl left) - 1))
