@@ -1556,6 +1556,16 @@ static inline void near_insert(Near *b, float d, int32_t id) {
   for (; j > 0 && near_before(d, id, &b[j - 1]); j--) b[j] = b[j - 1];
   b[j].d = d; b[j].id = id;
 }
+// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id. Les quatre pointeurs sont
+// déclarés sans recouvrement : le compilateur peut alors garder la requête dans des registres d'un vecteur à l'autre
+// (16 chargements par produit au lieu de 32 ; sans cela, toute écriture dans les dix meilleurs l'oblige à la relire).
+static inline void vk_tile(const float *restrict qv, float qn, const float *restrict v, const float *restrict norm,
+                           uint32_t n, int32_t id, Near *restrict b) {
+  for (uint32_t i = 0; i < n; i++) {
+    const float d = qn + norm[i] - 2.0f * dot(qv, v + (size_t)i * VK_DIM);
+    if (near_before(d, id + (int32_t)i, &b[VK_K - 1])) near_insert(b, d, id + (int32_t)i);
+  }
+}
 static void vk_task(int tid) {
   Near *best = vk.best + (size_t)tid * vk.nq * VK_K;
   for (uint32_t i = 0; i < vk.nq * VK_K; i++) { best[i].d = __builtin_inff(); best[i].id = INT32_MAX; }
@@ -1567,15 +1577,9 @@ static void vk_task(int tid) {
     for (uint32_t i = 0; i < n; i++) norm[i] = dot(v + (size_t)i * VK_DIM, v + (size_t)i * VK_DIM);
     for (uint32_t t = 0; t < n; t += VK_TILE) {  // tranche de vecteurs qui tient dans le cache de premier niveau
       const uint32_t te = t + VK_TILE < n ? t + VK_TILE : n;
-      for (uint32_t q = 0; q < vk.nq; q++) {
-        const float *qv = vk.qv + (size_t)q * VK_DIM;
-        const float qn = vk.qn[q];
-        Near *b = best + (size_t)q * VK_K;
-        for (uint32_t i = t; i < te; i++) {
-          const float d = qn + norm[i] - 2.0f * dot(qv, v + (size_t)i * VK_DIM);
-          if (near_before(d, (int32_t)(row + i), &b[VK_K - 1])) near_insert(b, d, (int32_t)(row + i));
-        }
-      }
+      for (uint32_t q = 0; q < vk.nq; q++)
+        vk_tile(vk.qv + (size_t)q * VK_DIM, vk.qn[q], v + (size_t)t * VK_DIM, norm + t, te - t, (int32_t)(row + t),
+                best + (size_t)q * VK_K);
     }
   }
 }

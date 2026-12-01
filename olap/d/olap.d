@@ -2,7 +2,7 @@
 // module « level » : portable.d (aucune vectorisation explicite) ou special.d.
 //
 // Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-//   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+//   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench) vk (SIFT1M)
 //   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 //              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 module olap;
@@ -31,6 +31,9 @@ enum PBITS = 10;                 // bits de partition
 enum VEC = 2048;                 // lignes d'un vecteur
 enum CHUNK = 16384;              // octets utiles d'un morceau de tampon de partition
 enum BLOCK = 65536;              // lignes d'un bloc : un morceau
+enum STEP = 2048;                // lignes entre deux jalons du format ; VEC en est un multiple
+enum VK_DIM = 128;               // composantes d'un vecteur de VK
+enum VK_TILE = 64;               // vecteurs de base d'une tranche de VK : 32 Kio
 enum NPART = 1 << PBITS;         // partitions des grandes tables
 enum MAXT = 64;                  // fils au plus
 enum ARENA_BLOCK = 32 << 20;     // octets d'un bloc d'arène
@@ -193,10 +196,17 @@ struct Counter {
 }
 
 // ------------------------------------------------------------------------------------------------ colonnes
-struct Entry {  // une entrée du répertoire des blocs : 40 octets
+struct Entry {  // une entrée du répertoire des blocs : 48 octets
     long min, max;
     ulong data_off, aux_off;
-    uint width, count;
+    uint width, count, enc, par;
+}
+
+enum : uint {  // encodage d'un bloc : autour du minimum, dictionnaire, plages, deltas
+    ENC_FOR,
+    ENC_DICT,
+    ENC_RLE,
+    ENC_DELTA
 }
 
 struct Col {
@@ -245,7 +255,7 @@ Col colOpen(const(char)* table, const(char)* name) {
     memset(base + c.size, 0, 64);
     c.base = base;
     close(fd);
-    if (memcmp(c.base, "MSC1".ptr, 4))
+    if (memcmp(c.base, "MSC2".ptr, 4))
         die("format");
     uint[3] h32;
     ulong[6] h64;
@@ -296,22 +306,19 @@ immutable UnpackFn[33] UNPACK_FN = () {
     return t;
 }();
 
-// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64.
-pragma(inline, true) void unpackPortable(ref const Col c, ulong b, uint start, uint n, int* outp) {
-    const(Entry)* e = &c.dir[b];
-    if (e.width == 0) {
+// Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute base ; écrit des groupes entiers de 64.
+pragma(inline, true) void unpackBitsPortable(const(ulong)* inp, uint w, uint n, uint base, int* outp) {
+    if (w == 0) {
         foreach (i; 0 .. n)
-            outp[i] = cast(int)e.min;
+            outp[i] = cast(int)base;
         return;
     }
-    UNPACK_FN[e.width](c.blockWords(b) + cast(ulong)(start / 64) * e.width, outp, n, cast(uint)e.min);
+    UNPACK_FN[w](inp, outp, n, base);
 }
 
-// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : outp[i] est celle de pos[i].
-pragma(inline, true) void unpackSel(ref const Col c, ulong b, @restrict const(int)* pos, uint n, @restrict int* outp) {
-    const(Entry)* e = &c.dir[b];
-    const(ulong)* inp = c.blockWords(b);
-    const uint w = e.width, base = cast(uint)e.min;
+// Les mêmes valeurs aux positions pos (rangs à partir du mot inp), dans l'ordre : outp[i] est celle de pos[i].
+pragma(inline, true) void selBits(const(ulong)* inp, uint w, uint base, @restrict const(int)* pos, uint n,
+        @restrict int* outp) {
     if (w == 0) {
         foreach (i; 0 .. n)
             outp[i] = cast(int)base;
@@ -323,6 +330,78 @@ pragma(inline, true) void unpackSel(ref const Col c, ulong b, @restrict const(in
         const uint sh = bit & 63;
         const ulong v = (inp[idx] >> sh) | (inp[idx + 1] << 1 << (63 - sh));
         outp[i] = cast(int)(cast(uint)(v & mask) + base);
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ encodages
+// Dictionnaire : chaque code devient sa valeur.
+pragma(inline, true) void dictMap(const(int)* dict, int* outp, uint n) {
+    foreach (i; 0 .. n)
+        outp[i] = dict[cast(uint)outp[i]];
+}
+
+// Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon.
+pragma(inline, true) void fillRuns(const(uint)* marks, const(int)* val, const(uint)* end, uint start, uint n,
+        int* outp) {
+    const uint stop = start + n;
+    for (uint r = marks[start / STEP], row = start; row < stop; r++) {
+        const uint e = end[r] < stop ? end[r] : stop;
+        const int v = val[r];
+        for (; row < e; row++)
+            outp[row - start] = v;
+    }
+}
+
+// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de STEP si le bloc est en plages ou en
+// deltas). Hors plages, écrit des groupes entiers de 64 (de 16 au niveau spécialisé).
+void unpack(ref const Col c, ulong b, uint start, uint n, int* outp) {
+    const(Entry)* e = &c.dir[b];
+    const(ulong)* inp = c.blockWords(b);
+    const uint w = e.width;
+    switch (e.enc) {
+    case ENC_FOR:
+        unpackBits(inp + cast(ulong)(start / 64) * w, w, n, cast(uint)e.min, outp);
+        break;
+    case ENC_DICT:  // le dictionnaire, complété à un mot, puis les codes
+        unpackBits(inp + (e.par + 1) / 2 + cast(ulong)(start / 64) * w, w, n, 0, outp);
+        dictMap(cast(const(int)*)inp, outp, n);
+        break;
+    case ENC_RLE:  // jalons, valeurs, fins
+        auto marks = cast(const(uint)*)inp;
+        fillRuns(marks, cast(const(int)*)(marks + BLOCK / STEP), marks + BLOCK / STEP + e.par, start, n, outp);
+        break;
+    default:  // ENC_DELTA : premières valeurs des vecteurs, plus petit écart, puis les écarts
+        auto first = cast(const(int)*)inp;
+        const uint dmin = cast(uint)first[BLOCK / STEP];
+        inp += (BLOCK / STEP + 2) / 2;
+        for (uint o = 0; o < n; o += STEP) {  // vecteur par vecteur : chacun repart de son jalon
+            const uint m = n - o < STEP ? n - o : STEP;
+            unpackBits(inp + cast(ulong)((start + o) / 64) * w, w, m, dmin, outp + o);
+            prefixSum(outp + o, m, first[(start + o) / STEP]);
+        }
+    }
+}
+
+// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : outp[i] est celle de pos[i].
+// Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp.
+void unpackSel(ref const Col c, ulong b, @restrict const(int)* pos, uint n, @restrict int* outp, int* tmp) {
+    const(Entry)* e = &c.dir[b];
+    const(ulong)* inp = c.blockWords(b);
+    if (e.enc == ENC_FOR) {
+        selBits(inp, e.width, cast(uint)e.min, pos, n, outp);
+    } else if (e.enc == ENC_DICT) {
+        selBits(inp + (e.par + 1) / 2, e.width, 0, pos, n, outp);
+        dictMap(cast(const(int)*)inp, outp, n);
+    } else {
+        uint cur = uint.max;
+        foreach (i; 0 .. n) {
+            const uint p = cast(uint)pos[i], v = p / STEP;
+            if (v != cur) {
+                cur = v;
+                unpack(c, b, v * STEP, e.count - v * STEP < STEP ? e.count - v * STEP : STEP, tmp);
+            }
+            outp[i] = tmp[p % STEP];
+        }
     }
 }
 
@@ -563,7 +642,7 @@ pragma(inline, true) void partsEach(T, alias fn)(const(Parts)* parts, int nt, ui
 
 // ------------------------------------------------------------------------------------------------ état des fils
 struct Scratch {
-    int[VEC + 16] a, b, c, d, e, f, g, sel, sel2, sel3, pos;
+    int[VEC + 16] a, b, c, d, e, f, g, sel, sel2, sel3, pos, tmp;
     long[VEC + 16] x, y;
     ulong[VEC + 16] h;
     int[BLOCK + 64] len, rows;
@@ -859,15 +938,15 @@ void t6Task(int tid) {
             const uint k = selBetween(s.a.ptr, n, t6.lo, t6.hi - 1, st, s.pos.ptr);
             if (!k)
                 continue;
-            unpackSel(t6.disc, b, s.pos.ptr, k, s.b.ptr);
+            unpackSel(t6.disc, b, s.pos.ptr, k, s.b.ptr, s.tmp.ptr);
             const uint k2 = keepBetween(s.b.ptr, s.pos.ptr, s.b.ptr, k, 5, 7, s.sel.ptr, s.c.ptr);
             if (!k2)
                 continue;
-            unpackSel(t6.qty, b, s.sel.ptr, k2, s.d.ptr);
+            unpackSel(t6.qty, b, s.sel.ptr, k2, s.d.ptr, s.tmp.ptr);
             const uint k3 = keepBetween(s.d.ptr, s.sel.ptr, s.c.ptr, k2, int.min, 2399, s.sel2.ptr, s.e.ptr);
             if (!k3)
                 continue;
-            unpackSel(t6.ext, b, s.sel2.ptr, k3, s.f.ptr);
+            unpackSel(t6.ext, b, s.sel2.ptr, k3, s.f.ptr, s.tmp.ptr);
             foreach (i; 0 .. k3)
                 sum += cast(long)s.f[i] * s.e[i];
         }
@@ -929,7 +1008,7 @@ void t9PartTask(int tid) {
                 cast(const(ubyte)*)"green".ptr, 5, s.rows.ptr);
         for (uint i = 0; i < k; i += VEC) {
             const uint n = k - i < VEC ? k - i : VEC;
-            unpackSel(t9.p_partkey, b, s.rows.ptr + i, n, s.a.ptr);
+            unpackSel(t9.p_partkey, b, s.rows.ptr + i, n, s.a.ptr, s.tmp.ptr);
             foreach (j; 0 .. n)
                 t9.l1[tid].push(s.a[j]);
         }
@@ -962,8 +1041,8 @@ void t9PsTask(int tid) {
             const uint k = semi(t9.fpart, t9.part, s.a.ptr, n, st, s.pos.ptr, s.b.ptr);
             if (!k)
                 continue;
-            unpackSel(t9.ps_suppkey, b, s.pos.ptr, k, s.c.ptr);
-            unpackSel(t9.ps_cost, b, s.pos.ptr, k, s.d.ptr);
+            unpackSel(t9.ps_suppkey, b, s.pos.ptr, k, s.c.ptr, s.tmp.ptr);
+            unpackSel(t9.ps_cost, b, s.pos.ptr, k, s.d.ptr, s.tmp.ptr);
             foreach (i; 0 .. k) {
                 t9.l1[tid].push(cast(long)s.b[i] << 32 | s.c[i]);
                 t9.l2[tid].push(s.d[i]);
@@ -984,11 +1063,11 @@ void t9LineTask(int tid) {
             const uint k = semi(t9.fpart, t9.part, s.a.ptr, n, st, s.pos.ptr, s.b.ptr);
             if (!k)
                 continue;
-            unpackSel(t9.l_suppkey, b, s.pos.ptr, k, s.c.ptr);
-            unpackSel(t9.l_orderkey, b, s.pos.ptr, k, s.d.ptr);
-            unpackSel(t9.l_qty, b, s.pos.ptr, k, s.e.ptr);
-            unpackSel(t9.l_ext, b, s.pos.ptr, k, s.f.ptr);
-            unpackSel(t9.l_disc, b, s.pos.ptr, k, s.g.ptr);
+            unpackSel(t9.l_suppkey, b, s.pos.ptr, k, s.c.ptr, s.tmp.ptr);
+            unpackSel(t9.l_orderkey, b, s.pos.ptr, k, s.d.ptr, s.tmp.ptr);
+            unpackSel(t9.l_qty, b, s.pos.ptr, k, s.e.ptr, s.tmp.ptr);
+            unpackSel(t9.l_ext, b, s.pos.ptr, k, s.f.ptr, s.tmp.ptr);
+            unpackSel(t9.l_disc, b, s.pos.ptr, k, s.g.ptr, s.tmp.ptr);
             static if (SPECIAL)
                 foreach (i; 0 .. k) {  // les cases des deux tables sont préchargées pour tout le vecteur
                     prefetch(&t9.ps.cells[hash64(cast(ulong)(cast(long)s.b[i] << 32 | s.c[i])) & t9.ps.mask]);
@@ -1243,9 +1322,9 @@ void t18OrdersTask(int tid) {  // commandes retenues : client, date, prix
             const uint k = semi(t18.fbig, t18.big, s.a.ptr, n, st, s.pos.ptr, s.b.ptr);
             if (!k)
                 continue;
-            unpackSel(t18.o_custkey, b, s.pos.ptr, k, s.c.ptr);
-            unpackSel(t18.o_orderdate, b, s.pos.ptr, k, s.d.ptr);
-            unpackSel(t18.o_totalprice, b, s.pos.ptr, k, s.e.ptr);
+            unpackSel(t18.o_custkey, b, s.pos.ptr, k, s.c.ptr, s.tmp.ptr);
+            unpackSel(t18.o_orderdate, b, s.pos.ptr, k, s.d.ptr, s.tmp.ptr);
+            unpackSel(t18.o_totalprice, b, s.pos.ptr, k, s.e.ptr, s.tmp.ptr);
             foreach (i; 0 .. k) {
                 t18.l1[tid].push(s.b[i]);
                 t18.l2[tid].push(s.c[i]);
@@ -1293,7 +1372,7 @@ void t18SumTask(int tid) {  // lineitem des commandes retenues : somme des quant
             const uint k = semi(t18.fbig, t18.big, s.a.ptr, n, st, s.pos.ptr, s.b.ptr);
             if (!k)
                 continue;
-            unpackSel(t18.l_qty, b, s.pos.ptr, k, s.c.ptr);
+            unpackSel(t18.l_qty, b, s.pos.ptr, k, s.c.ptr, s.tmp.ptr);
             foreach (i; 0 .. k)
                 m.upsert(s.b[i]).val += s.c[i];
         }
@@ -1651,9 +1730,9 @@ void csScatterTask(int tid) {
                 k = selBetween(s.b.ptr, n, 62, 62, st, s.pos.ptr);
                 if (!k)
                     continue;
-                unpackSel(cs.date, b, s.pos.ptr, k, s.c.ptr);
-                unpackSel(cs.dch, b, s.pos.ptr, k, s.d.ptr);
-                unpackSel(cs.refresh, b, s.pos.ptr, k, s.e.ptr);
+                unpackSel(cs.date, b, s.pos.ptr, k, s.c.ptr, s.tmp.ptr);
+                unpackSel(cs.dch, b, s.pos.ptr, k, s.d.ptr, s.tmp.ptr);
+                unpackSel(cs.refresh, b, s.pos.ptr, k, s.e.ptr, s.tmp.ptr);
                 uint k2 = 0;
                 foreach (i; 0 .. k) {
                     const uint j = cast(uint)s.pos[i] - st;
@@ -1779,6 +1858,109 @@ void c20Run() {
     outf("%llu\n", count);
 }
 
+// ================================================================================================ VK
+// Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
+// de la base. Morceaux de VEC vecteurs de base, par tranches : leurs normes, puis, pour chaque requête, le produit
+// scalaire avec chaque vecteur de la tranche ; distance = norme de la requête + norme du vecteur - 2 x produit.
+// Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant). Les produits
+// d'une tranche passent par Dots, du niveau : annoncés (prepare), puis demandés un à un (at).
+enum VK_K = 10;
+
+struct Near {
+    float d;
+    int id;
+}
+
+struct VK {
+    Col base, query;
+    const(float)* bv, qv;
+    uint nq;
+    float* qn;
+    Near* best;
+    Counter ctr;
+}
+
+__gshared VK vk;
+
+pragma(inline, true) bool nearBefore(float d, int id, ref const Near x) {
+    return d < x.d || (d == x.d && id < x.id);
+}
+
+pragma(inline, true) void nearInsert(Near* b, float d, int id) {
+    int j = VK_K - 1;
+    for (; j > 0 && nearBefore(d, id, b[j - 1]); j--)
+        b[j] = b[j - 1];
+    b[j].d = d;
+    b[j].id = id;
+}
+
+void vkTask(int tid) {
+    Near* best = vk.best + cast(size_t)tid * vk.nq * VK_K;
+    foreach (i; 0 .. vk.nq * VK_K)
+        best[i] = Near(float.infinity, int.max);
+    float[VK_TILE] norm = void;
+    Dots dots = void;
+    for (long m; (m = vk.ctr.take()) >= 0;) {
+        const ulong row = cast(ulong)m * VEC;
+        const uint n = vk.base.nrows - row < VEC ? cast(uint)(vk.base.nrows - row) : VEC;
+        for (uint t = 0; t < n; t += VK_TILE) {  // tranche de vecteurs qui tient dans le cache de premier niveau
+            const uint tn = n - t < VK_TILE ? n - t : VK_TILE;
+            const(float)* v = vk.bv + (row + t) * VK_DIM;
+            dots.prepare(v, VK_DIM, v, tn);  // normes : chaque vecteur avec lui-même
+            foreach (i; 0 .. tn)
+                norm[i] = dots.at(i);
+            foreach (q; 0 .. vk.nq) {
+                const float qn = vk.qn[q];
+                Near* b = best + cast(size_t)q * VK_K;
+                dots.prepare(vk.qv + cast(size_t)q * VK_DIM, 0, v, tn);
+                foreach (i; 0 .. tn) {
+                    const float d = qn + norm[i] - 2.0f * dots.at(i);
+                    const int id = cast(int)(row + t + i);
+                    if (nearBefore(d, id, b[VK_K - 1]))
+                        nearInsert(b, d, id);
+                }
+            }
+        }
+    }
+}
+
+void vkOpen() {
+    vk.base = colOpen("base", "vec");
+    vk.query = colOpen("query", "vec");
+    if (vk.base.kind != 3 || vk.query.kind != 3 || vk.base.aux_count != VK_DIM || vk.query.aux_count != VK_DIM)
+        die("vecteurs");
+    vk.bv = cast(const(float)*)vk.base.data;
+    vk.qv = cast(const(float)*)vk.query.data;
+    vk.nq = cast(uint)vk.query.nrows;
+    vk.qn = cast(float*)hugeAlloc(vk.nq * float.sizeof);
+    vk.best = cast(Near*)hugeAlloc(cast(size_t)NT * vk.nq * VK_K * Near.sizeof);
+}
+
+void vkRun() {
+    Dots dots = void;
+    for (uint o = 0; o < vk.nq; o += VK_TILE) {  // normes des requêtes
+        const uint m = vk.nq - o < VK_TILE ? vk.nq - o : VK_TILE;
+        const(float)* x = vk.qv + cast(size_t)o * VK_DIM;
+        dots.prepare(x, VK_DIM, x, m);
+        foreach (i; 0 .. m)
+            vk.qn[o + i] = dots.at(i);
+    }
+    vk.ctr.set((vk.base.nrows + VEC - 1) / VEC);
+    run(&vkTask);
+    foreach (q; 0 .. vk.nq) {  // fusion des dix meilleurs de chaque fil
+        Near[VK_K] top = Near(float.infinity, int.max);
+        foreach (t; 0 .. NT) {
+            const(Near)* b = vk.best + (cast(size_t)t * vk.nq + q) * VK_K;
+            foreach (j; 0 .. VK_K)
+                if (nearBefore(b[j].d, b[j].id, top[VK_K - 1]))
+                    nearInsert(top.ptr, b[j].d, b[j].id);
+        }
+        foreach (j; 0 .. VK_K)
+            if (top[j].id != int.max)
+                outf("%u|%d|%d|%lld\n", q, j + 1, top[j].id, cast(long)top[j].d);
+    }
+}
+
 // ================================================================================================ principal
 void c12Open() {
     csOpen(12);
@@ -1820,11 +2002,11 @@ extern (C) int main(int argc, char** argv) {
         void function() open, run;
     }
 
-    static immutable Query[11] queries = [
+    static immutable Query[12] queries = [
         Query("t1", &t1Open, &t1Run), Query("t6", &t6Open, &t6Run), Query("t9", &t9Open, &t9Run),
         Query("t18", &t18Open, &t18Run), Query("ts", &tsOpen, &tsRun), Query("c4", &c4Open, &c4Run),
         Query("c12", &c12Open, &csRun), Query("c16", &c16Open, &csRun), Query("c33", &c33Open, &csRun),
-        Query("c36", &c36Open, &csRun), Query("c20", &c20Open, &c20Run),
+        Query("c36", &c36Open, &csRun), Query("c20", &c20Open, &c20Run), Query("vk", &vkOpen, &vkRun),
     ];
     foreach (ref query; queries)
         if (!strcmp(q, query.name.ptr)) {

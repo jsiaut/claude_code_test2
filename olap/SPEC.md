@@ -237,6 +237,13 @@ VK calcule en simple précision, sur des vecteurs de 128 composantes.
   bibliothèque standard quand elle ne dépend d'aucune famille de processeurs. Les composantes de SIFT1M sont des
   entiers de 0 à 218 : toute somme partielle est un entier exact, quels que soient le nombre de voies, l'ordre des
   additions et la fusion ou non de la multiplication et de l'addition.
+* **Requête dans les registres** : la requête est la même devant tous les vecteurs d'une tranche. La boucle « une
+  requête devant une tranche » est une fonction dont les pointeurs (requête, vecteurs, normes, dix meilleurs) sont
+  déclarés sans recouvrement : le compilateur peut alors garder les composantes de la requête dans des registres d'un
+  vecteur à l'autre, au lieu de les relire après chaque écriture possible dans les dix meilleurs (16 chargements par
+  produit au lieu de 32 ; en C, VK y gagne 13 % au niveau portable et 8 % au niveau spécialisé). Un portage le dit
+  dans sa langue (`restrict`, `noalias`, références exclusives) ; à défaut, il copie la requête dans un tableau
+  local, ou, au niveau spécialisé, charge lui-même ses registres avant la tranche ; il le consigne.
 * **Dix meilleurs** : un tableau de dix couples (distance, identifiant), trié par distance croissante puis identifiant
   croissant, qui part de dix couples (infini, plus grand entier). Un candidat qui précède le dernier est inséré à sa
   place par décalage.
@@ -404,6 +411,7 @@ la référence », ou ce que le langage empêche et ce qui est fait à la place.
 | Calcul d'expressions | décodage aux seules positions retenues | T6, T9, T18, C36 |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | toutes sauf C4 et VK |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | VK |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | VK |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | T1, T6, T9 |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | T9, C20 |
 | Localité | cartes de zones : blocs sautés, filtres évités | T1, T6, C36 |

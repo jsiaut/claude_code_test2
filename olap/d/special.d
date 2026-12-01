@@ -6,7 +6,9 @@
 //   2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
-//   5. préchargement des cases et des octets à venir (dans olap.d, sous SPECIAL).
+//   5. préchargement des cases et des octets à venir (dans olap.d, sous SPECIAL) ;
+//   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   7. somme préfixe des deltas : seize valeurs à la fois, par additions du registre décalé.
 //
 // Les types vectoriels sont ceux du langage (core.simd) et leur arithmétique s'écrit avec ses opérateurs. Trois
 // instructions viennent des fonctions intégrées du compilateur (ldc.gccbuiltins_x86). Ce pour quoi le langage n'a pas
@@ -19,9 +21,9 @@ import core.simd;
 import core.stdc.string : memcpy, memset;
 import ldc.gccbuiltins_x86 : __builtin_ia32_permvarqi512, __builtin_ia32_psrlv16si, __builtin_ia32_psrlv8di,
     __builtin_ia32_sfence;
-import ldc.intrinsics : llvm_prefetch;
+import ldc.intrinsics : llvm_fma, llvm_prefetch;
 import ldc.llvmasm : __irEx, __irEx_pure, __ir_pure;
-import ldc.simd : loadUnaligned, storeUnaligned;
+import ldc.simd : loadUnaligned, shufflevector, storeUnaligned;
 import olap;
 
 enum LEVEL = "s";
@@ -67,6 +69,10 @@ alias narrow = __ir_pure!(`
 alias reduceAdd = __irEx_pure!(`declare i64 @llvm.vector.reduce.add.v8i64(<8 x i64>)`, `
     %r = call i64 @llvm.vector.reduce.add.v8i64(<8 x i64> %0)
     ret i64 %r`, ``, long, long8);
+// Somme des seize voies, par moitiés (l'ordre est laissé au compilateur).
+alias reduceAddFloat = __irEx_pure!(`declare float @llvm.vector.reduce.fadd.v16f32(float, <16 x float>)`, `
+    %r = call reassoc float @llvm.vector.reduce.fadd.v16f32(float -0.0, <16 x float> %0)
+    ret float %r`, ``, float, float16);
 // Les octets du masque, lus à l'adresse ; les autres sont nuls et ne sont pas lus.
 alias loadBytesMasked = __irEx!(`declare <64 x i8> @llvm.masked.load.v64i8.p0(ptr, i32, <64 x i1>, <64 x i8>)`, `
     %m = bitcast i64 %1 to <64 x i1>
@@ -113,16 +119,15 @@ void levelInit() {
     }
 }
 
-pragma(inline, true) void unpack(ref const Col c, ulong b, uint start, uint n, int* outp) {
-    const(Entry)* e = &c.dir[b];
-    const uint w = e.width;
-    int16 base = cast(int)e.min;
+// Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute min ; écrit des groupes entiers de 16.
+pragma(inline, true) void unpackBits(const(ulong)* inp, uint w, uint n, uint min, int* outp) {
+    int16 base = cast(int)min;
     if (w == 0) {
         for (uint i = 0; i < n; i += 16)
             storeUnaligned!int16(base, outp + i);
         return;
     }
-    auto p = cast(const(ubyte)*)(c.blockWords(b) + cast(ulong)(start / 64) * w);
+    auto p = cast(const(ubyte)*)inp;
     byte64 idx = loadUnaligned!byte64(cast(const(byte)*)unpackTab[w].idx.ptr);
     if (w <= 25) {
         int16 sh = loadUnaligned!int16(cast(const(int)*)unpackTab[w].sh32.ptr);
@@ -136,13 +141,59 @@ pragma(inline, true) void unpack(ref const Col c, ulong b, uint start, uint n, i
     } else {
         long8 sh = loadUnaligned!long8(cast(const(long)*)unpackTab[w].sh64.ptr);
         long8 mask = cast(long)((1UL << w) - 1);
-        int8 base8 = cast(int)e.min;
+        int8 base8 = cast(int)min;
         const ulong need = (1UL << (w + 8)) - 1;
         for (uint i = 0; i < n; i += 8, p += w) {
             long8 x = cast(long8)__builtin_ia32_permvarqi512(cast(byte64)loadBytesMasked(p, need), idx);
             int8 y = narrow(__builtin_ia32_psrlv8di(x, sh) & mask) + base8;
             storeUnaligned!int8(y, outp + i);
         }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ 7. somme préfixe
+// Deltas : outp porte les écarts d'un vecteur ; il reçoit ses valeurs, la première étant celle du jalon. Seize valeurs
+// à la fois : quatre additions du registre décalé de 1, 2, 4 puis 8 voies, plus la dernière valeur du registre
+// d'avant. Écrit des groupes entiers de 16.
+pragma(inline, true) void prefixSum(int* outp, uint n, int first) {
+    outp[0] = first;
+    int16 zero = 0, carry = 0;
+    for (uint i = 0; i < n; i += 16) {
+        int16 x = loadUnaligned!int16(outp + i);
+        x += shufflevector!(int16, 16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)(x, zero);
+        x += shufflevector!(int16, 16, 16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)(x, zero);
+        x += shufflevector!(int16, 16, 16, 16, 16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)(x, zero);
+        x += shufflevector!(int16, 16, 16, 16, 16, 16, 16, 16, 16, 0, 1, 2, 3, 4, 5, 6, 7)(x, zero);
+        x += carry;
+        storeUnaligned!int16(x, outp + i);
+        carry = shufflevector!(int16, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15)(x, x);
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ 6. produit scalaire
+// Seize voies dans un registre, multiplication et addition fusionnées.
+pragma(inline, true) float dot(const(float)* a, const(float)* b) {
+    float16 s = 0;
+    for (uint k = 0; k < VK_DIM; k += 16)
+        s = llvm_fma(loadUnaligned!float16(a + k), loadUnaligned!float16(b + k), s);
+    return reduceAddFloat(s);
+}
+
+// Produits scalaires d'une tranche de VK : ceux de a + i x astep et de b + i x VK_DIM (astep nul : un même vecteur
+// devant chacun de ceux de b). Rien n'est calculé d'avance : chaque produit est fait au moment où il est demandé,
+// comme dans la référence.
+struct Dots {
+    const(float)* a, b;
+    size_t astep;
+
+    pragma(inline, true) void prepare(const(float)* a, size_t astep, const(float)* b, uint n) {
+        this.a = a;
+        this.astep = astep;
+        this.b = b;
+    }
+
+    pragma(inline, true) float at(uint i) const {
+        return dot(a + i * astep, b + cast(size_t)i * VK_DIM);
     }
 }
 

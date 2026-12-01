@@ -3,6 +3,7 @@
 module level;
 
 import core.stdc.string : memset;
+import ldc.attributes : llvmFastMathFlag, restrict;
 import olap;
 
 enum LEVEL = "p";
@@ -19,7 +20,49 @@ ulong searchCandidates(const(ubyte)* p, uint m, ubyte c0, ubyte c1) {
     return 0;
 }
 
-alias unpack = unpackPortable;
+alias unpackBits = unpackBitsPortable;
+
+// Deltas : outp porte les écarts d'un vecteur ; il reçoit ses valeurs, la première étant celle du jalon.
+pragma(inline, true) void prefixSum(int* outp, uint n, int first) {
+    uint v = cast(uint)first;
+    outp[0] = first;
+    foreach (i; 1 .. n) {
+        v += cast(uint)outp[i];
+        outp[i] = cast(int)v;
+    }
+}
+
+// Produits scalaires d'une tranche de VK, en simple précision, en deux temps : les seize voies de chaque produit,
+// écrites en mémoire (prepare), puis leur réduction au moment où le produit est demandé (at). Écrits ensemble, les
+// deux temps sont vus d'un bloc par le compilateur, qui part alors de la dernière addition et n'assemble que des
+// registres de deux voies (VK : 1,95 s au lieu de 0,6).
+struct Dots {
+    float[16 * VK_TILE] lanes = void;
+
+    // Les voies des n produits de a + i x astep et de b + i x VK_DIM (astep nul : un même vecteur devant chacun de
+    // ceux de b ; n <= VK_TILE). La composante k va à l'accumulateur k mod 16 ; le compilateur peut fusionner la
+    // multiplication et l'addition.
+    @llvmFastMathFlag("contract") void prepare(const(float)* a, size_t astep, const(float)* b, uint n) {
+        foreach (i; 0 .. n) {
+            const(float)* x = a + i * astep, y = b + cast(size_t)i * VK_DIM;
+            float* o = lanes.ptr + cast(size_t)i * 16;
+            float[16] s = 0;
+            for (uint k = 0; k < VK_DIM; k += 16)
+                foreach (j; 0 .. 16)
+                    s[j] += x[k + j] * y[k + j];
+            o[0 .. 16] = s[];
+        }
+    }
+
+    // Le produit de rang i : réduction par moitiés de ses seize voies (les voies j et j + h s'additionnent).
+    pragma(inline, true) float at(uint i) const {
+        float[16] s = lanes[cast(size_t)i * 16 .. cast(size_t)i * 16 + 16];
+        for (uint h = 8; h >= 1; h /= 2)
+            foreach (j; 0 .. h)
+                s[j] += s[j + h];
+        return s[0];
+    }
+}
 
 // Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.
 pragma(inline, true) uint selBetween(const(int)* v, uint n, int lo, int hi, uint base, int* pos) {

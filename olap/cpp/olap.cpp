@@ -1480,6 +1480,16 @@ static inline void near_insert(Near *b, Near x) {
   for (; j > 0 && x.before(b[j - 1]); j--) b[j] = b[j - 1];
   b[j] = x;
 }
+// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id. Les quatre pointeurs sont
+// déclarés sans recouvrement : le compilateur peut alors garder la requête dans des registres d'un vecteur à l'autre
+// (16 chargements par produit au lieu de 32 ; sans cela, toute écriture dans les dix meilleurs l'oblige à la relire).
+static inline void vk_tile(const float *__restrict x, float xn, const float *__restrict v, const float *__restrict norm,
+                           uint32_t n, int32_t id, Near *__restrict b) {
+  for (uint32_t i = 0; i < n; i++) {
+    const Near c{xn + norm[i] - 2.0f * dot(x, v + size_t{i} * VK_DIM), id + static_cast<int32_t>(i)};
+    if (c.before(b[VK_K - 1])) near_insert(b, c);
+  }
+}
 struct VK {
   Col base, query;
   const float *bv = nullptr, *qv = nullptr;
@@ -1509,15 +1519,9 @@ struct VK {
       for (uint32_t i = 0; i < n; i++) norm[i] = dot(v + size_t{i} * VK_DIM, v + size_t{i} * VK_DIM);
       for (uint32_t t = 0; t < n; t += VK_TILE) {  // tranche de vecteurs qui tient dans le cache de premier niveau
         const uint32_t te = std::min(t + VK_TILE, n);
-        for (uint32_t q = 0; q < nq; q++) {
-          const float *x = qv + size_t{q} * VK_DIM;
-          const float xn = qn[q];
-          Near *b = mine + size_t{q} * VK_K;
-          for (uint32_t i = t; i < te; i++) {
-            const Near c{xn + norm[i] - 2.0f * dot(x, v + size_t{i} * VK_DIM), static_cast<int32_t>(row + i)};
-            if (c.before(b[VK_K - 1])) near_insert(b, c);
-          }
-        }
+        for (uint32_t q = 0; q < nq; q++)
+          vk_tile(qv + size_t{q} * VK_DIM, qn[q], v + size_t{t} * VK_DIM, norm + t, te - t, static_cast<int32_t>(row + t),
+                  mine + size_t{q} * VK_K);
       }
     }
   }
