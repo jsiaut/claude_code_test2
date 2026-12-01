@@ -13,6 +13,7 @@
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; la zone des valeurs est vue aussi par demi-mots (`c_f_pointer`) pour les dictionnaires, les jalons et les plages |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | comme la référence, par opérations sur des sections de tableaux (`s = s + a(k:k + 15) * b(k:k + 15)`, puis les moitiés) ; écrite par une boucle, la réduction n'est pas vectorisée (1,25 s à un fil contre 0,69) |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | les arguments muets d'un sous-programme ne se recouvrent pas, par la règle du langage : « une requête devant une tranche » est un sous-programme, gardé hors ligne (`!GCC$ ATTRIBUTES noinline`). Les seize voies y sont accumulées en place, `dot` n'étant pas intégré à ses appelants ; leur réduction reste une fonction à part, car écrite en place elle est compilée voie par voie (0,87 s). VK passe de 0,69 à 0,66 s, puis à 0,61 s avec le pré-test des dix meilleurs (1,08 × C) |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; les primitives reçoivent des tableaux de taille implicite, que la norme déclare sans recouvrement (l'équivalent de `restrict`) ; la sélection est rendue sans branchement par l'arithmétique (bit de signe de deux différences) |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence (`transfer` de 8 caractères vers un entier : une lecture de 8 octets) |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
@@ -26,7 +27,7 @@
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
 | Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence ; le tuple est un type dérivé `bind(C)` posé sur l'adresse du tampon |
 | Ordre | tri par comparaison d'une partition qui tient dans le cache | tri écrit pour le tuple de TS (`ts_sort`, récursif, sur un tableau de taille présumée) : le langage n'a pas de généricité ; la comparaison est une fonction `pure`, intégrée en ligne |
-| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | comme la référence |
+| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | comme la référence ; un pré-test (`d <= ` la distance du dixième) précède la comparaison complète, que le compilateur évalue sans branchement à chaque produit : VK passe de 0,66 à 0,61 s |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | une région parallèle d'OpenMP par phase : les fils sont créés à la première et gardés par la bibliothèque, qui les fait attendre activement un court moment avant de les bloquer (son réglage par défaut) ; compteur par `!$omp atomic capture` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 

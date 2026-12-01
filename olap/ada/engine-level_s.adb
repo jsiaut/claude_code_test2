@@ -336,6 +336,22 @@ package body Level is
       return (S4 (0) + S4 (2)) + (S4 (1) + S4 (3));
    end Dot;
 
+   --  La requête est un objet local de l'appelant, vu ici comme huit registres.
+   function Dot_Query (Q : Query; B : Address) return F32 is
+      X : Vk_Vec with Import, Address => Q'Address;
+      Y : constant Vk_Ptr := To_Vk (B);
+      S : F16 := Zerof;
+      S8 : F8;
+      S4 : F4;
+   begin
+      for K in Vk_Vec'Range loop
+         S := Fmadd (X (K), Y (K), S, -1, 4);
+      end loop;
+      S8 := Addf (Half (S, 0, Zerof8, 16#FF#), Half (S, 1, Zerof8, 16#FF#));
+      S4 := Addf (Half (S8, 0), Half (S8, 1));
+      return (S4 (0) + S4 (2)) + (S4 (1) + S4 (3));
+   end Dot_Query;
+
    ------------------------------------------------------------------------------------------------ 1. sélection
    --  Masque des valeurs de V (I ..) comprises entre Lo et Hi, parmi celles qui restent.
    function Between (P : Address; Lo, Hi : V16; Left : I64) return U16 is

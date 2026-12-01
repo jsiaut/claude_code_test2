@@ -731,6 +731,9 @@ package body Engine is
       procedure Prefix_Sum (Outp : in out I32_Vec; N : I64; First : I32);
       --  Produit scalaire de deux vecteurs de VK, en simple précision, lus à leurs adresses.
       function Dot (A, B : Address) return F32 with Inline;
+      --  La requête de VK, copiée dans un objet local, et son produit avec un vecteur lu à son adresse.
+      type Query is array (0 .. VK_DIM - 1) of F32 with Alignment => 64;
+      function Dot_Query (Q : Query; B : Address) return F32 with Inline;
       --  Positions (Base + I) des valeurs V (I) comprises entre Lo et Hi, bornes comprises ; sans branchement.
       function Sel_Between (V : I32_Vec; N : I64; Lo, Hi : I32; Base : I64; Pos : in out I32_Vec) return I64;
       --  Parmi N entrées (position, charge) : garde celles dont la valeur V (I) est entre Lo et Hi.
@@ -2376,6 +2379,29 @@ package body Engine is
    function Vk_Vector (C : Col; Row : I64) return Address is
      (C.Data (0)'Address + Storage_Offset (4 * VK_DIM * Row)) with Inline;
 
+   --  Une requête devant une tranche de N vecteurs, dont le premier a l'identifiant Id0 ; O : ses dix meilleurs.
+   --  Le langage n'a pas de quoi dire que deux adresses ne se recouvrent pas : la requête est copiée dans un objet
+   --  local, qu'aucun pointeur ne peut désigner, et le compilateur la garde dans des registres d'un vecteur à l'autre
+   --  (lue par son adresse, elle est relue après chaque écriture possible dans les dix meilleurs).
+   procedure Vk_Query_Tile
+     (X : Address; Xn : F32; V : Address; Norm : F32_Ptr; T, N : I64; Id0 : I32; Best : Near_Ptr; O : I64) is
+      type Query_Ptr is access all Level.Query;
+      function To_Query is new Ada.Unchecked_Conversion (Address, Query_Ptr);
+      Q : constant Level.Query := To_Query (X).all;
+      D : F32;
+      Id : I32;
+   begin
+      for I in 0 .. N - 1 loop
+         D := Xn + Norm (T + I) - 2.0 * Level.Dot_Query (Q, V + Storage_Offset (4 * VK_DIM * I));
+         Id := Id0 + I32 (I);
+         if D <= Best (O + VK_K - 1).D then  --  presque toujours faux : le test complet n'est fait qu'ensuite
+            if Near_Before (D, Id, Best (O + VK_K - 1)) then
+               Near_Insert (Best, O, D, Id);
+            end if;
+         end if;
+      end loop;
+   end Vk_Query_Tile;
+
    procedure Vk_Task (Tid : Natural) is
       Mine : constant I64 := I64 (Tid) * Vk_Nq * VK_K;
       Norm : constant F32_Ptr := To_F32 (Arena_Alloc (Arenas (Tid), 4 * VEC));
@@ -2384,10 +2410,8 @@ package body Engine is
       Nq : constant I64 := Vk_Nq;
       Bv : constant Address := Vk_Vector (Vk_Base, 0);
       Qv : constant Address := Vk_Vector (Vk_Query, 0);
-      M, Row, N, T, Te, O : I64;
-      X, V : Address;
-      Xn, D : F32;
-      Id : I32;
+      M, Row, N, T, Te : I64;
+      V : Address;
    begin
       for I in Mine .. Mine + Nq * VK_K - 1 loop
          Best (I) := No_Near;
@@ -2405,16 +2429,9 @@ package body Engine is
          while T < N loop  --  tranche de vecteurs qui tient dans le cache de premier niveau
             Te := I64'Min (T + VK_TILE, N);
             for Q in 0 .. Nq - 1 loop
-               X := Qv + Storage_Offset (4 * VK_DIM * Q);
-               Xn := Qn (Q);
-               O := Mine + Q * VK_K;
-               for I in T .. Te - 1 loop
-                  D := Xn + Norm (I) - 2.0 * Dot (X, Bv + Storage_Offset (4 * VK_DIM * (Row + I)));
-                  Id := I32 (Row + I);
-                  if Near_Before (D, Id, Best (O + VK_K - 1)) then
-                     Near_Insert (Best, O, D, Id);
-                  end if;
-               end loop;
+               Vk_Query_Tile
+                 (Qv + Storage_Offset (4 * VK_DIM * Q), Qn (Q), Bv + Storage_Offset (4 * VK_DIM * (Row + T)),
+                  Norm, T, Te - T, I32 (Row + T), Best, Mine + Q * VK_K);
             end loop;
             T := T + VK_TILE;
          end loop;

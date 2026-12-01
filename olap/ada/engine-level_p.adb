@@ -159,6 +159,8 @@ package body Level is
 
    function Dot (A, B : Address) return F32 is (Dot_Vec (To_Vk (A).all, To_Vk (B).all));
 
+   function Dot_Query (Q : Query; B : Address) return F32 is (Dot_Vec (Vk_Vec (Q), To_Vk (B).all));
+
    ------------------------------------------------------------------------------------------------ sélection
    --  1 si Lo <= V <= Hi, 0 sinon, par l'arithmétique seule : V - Lo et Hi - V, calculés sur 64 bits, sont tous deux
    --  positifs ou nuls quand V est dans l'intervalle ; le bit de signe de leur « ou » dit le contraire.

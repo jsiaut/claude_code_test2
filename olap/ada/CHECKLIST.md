@@ -19,6 +19,7 @@
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par les fonctions intégrées de GCC (`alignd512`, `permvarsi512`) |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | comme la référence, sur des paramètres tableaux : lus par un recouvrement d'adresse, GNAT ne vectorise pas (3,7 s à un fil contre 0,65) ; `pragma Loop_Optimize (No_Unroll, Vector)` sur les boucles de réduction, sans quoi elles restent scalaires ; au niveau spécialisé, `vfmaddps512` sur des vecteurs lus par un pointeur typé, réduction par `extractf32x8` et `vextractf128` |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | le langage n'a pas de quoi dire que deux adresses ne se recouvrent pas ; « une requête devant une tranche » est une procédure qui copie la requête dans un objet local, qu'aucun pointeur ne peut désigner. Au niveau spécialisé, les règles de types suffisaient déjà au compilateur pour la garder dans les registres. VK à 1,00 × C au niveau portable (0,655 → 0,565 s avec le pré-test des dix meilleurs), 1,03 au niveau spécialisé |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; les primitives reçoivent leurs tableaux en paramètres : les types de tableaux diffèrent pour 32 et 64 bits, et le compilateur sait qu'ils ne se recouvrent pas ; la sélection est rendue sans branchement par l'arithmétique (bit de signe de deux différences) |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence (mot lu par un enregistrement d'alignement 1) |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
@@ -32,7 +33,7 @@
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
 | Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence |
 | Ordre | tri par comparaison d'une partition qui tient dans le cache | comme la référence : procédure générique `Quick_Sort` (type des éléments, type du tableau, comparaison), instanciée pour le tuple ; les parts sont passées en tranches du tableau |
-| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | comme la référence |
+| Ordre | dix meilleurs par fil et par requête, dans un tableau trié | comme la référence ; un pré-test (`D <= ` la distance du dixième) précède la comparaison complète, que le compilateur évalue sans branchement, en sept instructions à chaque produit : VK passe de 0,62 à 0,565 s au niveau portable et de 0,585 à 0,49 s au niveau spécialisé |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | tâches du langage, créées une fois, bloquées entre deux phases sur une famille d'entrées d'un objet protégé ; compteur par `System.Atomic_Operations.Integer_Arithmetic` (Ada 2022) |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence |
 

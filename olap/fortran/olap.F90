@@ -2711,12 +2711,45 @@ contains
     vk_best(0:, 0:, 0:) => nb
   end subroutine
 
+  ! Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id. Les arguments muets d'un
+  ! sous-programme ne se recouvrent pas, par la règle du langage : le compilateur garde la requête dans des registres
+  ! d'un vecteur à l'autre, tant que le sous-programme n'est pas intégré à son appelant (noinline). Les seize voies
+  ! sont accumulées ici même : le compilateur n'intègre pas dot, où la requête serait relue à chaque appel. Leur
+  ! réduction reste une fonction à part (halve) : écrite ici, elle est compilée voie par voie (0,87 s au lieu de 0,66).
+  subroutine vk_query_tile(x, xn, v, norm, n, id, b)
+    !GCC$ ATTRIBUTES noinline :: vk_query_tile
+    integer(int32), intent(in) :: n, id
+    real(real32), intent(in) :: x(0:VK_DIM - 1), xn, v(0:VK_DIM - 1, 0:n - 1), norm(0:n - 1)
+    type(near_t), intent(inout) :: b(0:VK_K - 1)
+    real(real32) :: d, s(0:15)
+    integer(int32) :: i, k
+    do i = 0, n - 1
+      s = 0
+      do k = 0, VK_DIM - 1, 16
+        s = s + x(k:k + 15) * v(k:k + 15, i)
+      end do
+      d = xn + norm(i) - 2.0_real32 * halve(s)
+      if (d <= b(VK_K - 1)%d) then  ! presque toujours faux : le test complet n'est fait qu'ensuite
+        if (near_before(d, id + i, b(VK_K - 1))) call near_insert(b, d, id + i)
+      end if
+    end do
+  end subroutine
+
+  ! Réduction par moitiés des seize voies d'un produit.
+  pure function halve(s) result(r)
+    !GCC$ ATTRIBUTES noinline :: halve
+    real(real32), intent(in) :: s(0:15)
+    real(real32) :: r, t(0:7), u(0:3)
+    t = s(0:7) + s(8:15)
+    u = t(0:3) + t(4:7)
+    r = (u(0) + u(2)) + (u(1) + u(3))
+  end function
+
   subroutine vk_task(tid)
     integer, intent(in) :: tid
     real(real32), pointer :: norm(:)
-    real(real32) :: d, xn
     integer(int64) :: m, row
-    integer(int32) :: n, t, te, q, i, id
+    integer(int32) :: n, t, te, q, i
     call c_f_pointer(ptr(arena_alloc(arena(tid), 4_int64 * VEC)), norm, [VEC])
     vk_best(:, :, tid) = near_t(huge(0.0_real32), INT32_MAX)
     do
@@ -2730,12 +2763,8 @@ contains
       do t = 0, n - 1, VK_TILE  ! tranche de vecteurs qui tient dans le cache de premier niveau
         te = min(t + VK_TILE, n)
         do q = 0, vk_nq - 1
-          xn = vk_qn(q)
-          do i = t, te - 1
-            d = xn + norm(i + 1) - 2.0_real32 * dot(vk_qv(:, q), vk_bv(:, row + i))
-            id = int(row + i, int32)
-            if (near_before(d, id, vk_best(VK_K - 1, q, tid))) call near_insert(vk_best(:, q, tid), d, id)
-          end do
+          call vk_query_tile(vk_qv(:, q), vk_qn(q), vk_bv(:, row + t:row + te - 1), norm(t + 1:te), te - t, &
+                             int(row + t, int32), vk_best(:, q, tid))
         end do
       end do
     end do
