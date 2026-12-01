@@ -441,8 +441,10 @@ compression de voies ou une écriture non temporelle pas toujours.
   16 octets dont elles connaissent la forme, le moteur des lignes quelconques.
 * **Sur VK, aucun des deux n'est un moteur de vecteurs** : DuckDB y met 6,0 s à quatre fils, ClickHouse 8,6 s, la
   référence en C 146 ms au niveau portable. FAISS, bibliothèque de référence de la recherche exacte, est là pour
-  cela : 1,23 s à ses réglages par défaut, soit 8,4 fois le temps de la référence. Son parcours n'est pas découpé
-  en tranches qui tiennent dans le cache ; celui du banc l'est, et il ne fait que cette requête.
+  cela : 1,23 s à ses réglages par défaut, soit 8,4 fois le temps de la référence. À ces réglages, son parcours
+  n'est pas découpé en tranches qui tiennent dans le cache ; celui du banc l'est, et il ne fait que cette requête.
+  FAISS a mieux : par son chemin BLAS, essayé avant la campagne et hors d'elle, il mettait 0,43 s
+  ([`docs/V7.md`](docs/V7.md), 29, point 2), deux à trois fois le temps de la référence.
 * **En moyenne géométrique**, les vingt langages au niveau portable devancent les deux moteurs : de 188 à 325
   millions de lignes par seconde, contre 119 pour DuckDB et 84 pour ClickHouse.
 
