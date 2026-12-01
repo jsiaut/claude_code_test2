@@ -14,6 +14,7 @@
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires : le compilateur ne vectorise pas et ne fusionne pas la multiplication et l'addition (VK à 8 × C ; quatre accumulateurs ne font pas mieux) |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | sans objet : le compilateur ne vectorise pas, le code est scalaire et il n'y a pas de registres où garder 128 composantes |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; le compilateur ne vectorise pas : ces boucles restent scalaires |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence (`BsfQWord` pour le rang du premier bit) |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |

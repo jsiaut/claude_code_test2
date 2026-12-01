@@ -14,6 +14,7 @@
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par `archsimd` (`ConcatPermute`) |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires : le compilateur ne vectorise pas et ne fusionne pas la multiplication et l'addition en simple précision (VK portable à 7 × C) ; au niveau spécialisé, `archsimd`, par tranche : la réduction reste dans les registres, le code scalaire du compilateur (SSE) ne devant pas s'exécuter tant que les moitiés hautes des registres sont en usage |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | la primitive par tranche du niveau spécialisé (`dots`) charge déjà la requête une fois dans huit registres. Au niveau portable le code est scalaire, le compilateur ne vectorisant pas : pas de registres où garder 128 composantes |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; le compilateur ne vectorise pas : ces boucles restent scalaires au niveau portable |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |

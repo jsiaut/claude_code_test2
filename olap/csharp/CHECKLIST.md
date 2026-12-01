@@ -15,6 +15,7 @@
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par `Avx512F.AlignRight32` |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires et `MathF.FusedMultiplyAdd` : le compilateur à la volée ne vectorise pas (VK portable à 8 × C) ; au niveau spécialisé, `Vector512<float>` et `Avx512F.FusedMultiplyAdd`, avec une réduction par moitiés écrite (`Vector512.Sum` coûte la moitié du temps de VK) |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | le langage n'a pas de quoi dire que deux pointeurs ne se recouvrent pas : « une requête devant une tranche » devient une primitive du niveau. Au niveau spécialisé, la requête est chargée une fois dans huit registres : VK passe de 0,64 à 0,54 s (1,13 × C). Au niveau portable le code est scalaire, et il n'y a pas de registres où garder 128 composantes : inchangé |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; le compilateur à la volée ne vectorise pas : ces boucles restent scalaires au niveau portable |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |

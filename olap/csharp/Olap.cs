@@ -1425,15 +1425,8 @@ static unsafe partial class Olap {
                 for (int i = 0; i < n; i++) norm[i] = Dot(v + i * VK_DIM, v + i * VK_DIM);
                 for (int t = 0; t < n; t += VK_TILE) {  // tranche de vecteurs qui tient dans le cache de premier niveau
                     int te = Math.Min(t + VK_TILE, n);
-                    for (int q = 0; q < nq; q++) {
-                        float* x = qv + q * VK_DIM;
-                        float xn = qn[q];
-                        Near* b = mine + q * VK_K;
-                        for (int i = t; i < te; i++) {
-                            float d = xn + norm[i] - 2.0f * Dot(x, v + i * VK_DIM);
-                            if (NearBefore(d, (int)(row + i), b + VK_K - 1)) NearInsert(b, d, (int)(row + i));
-                        }
-                    }
+                    for (int q = 0; q < nq; q++)  // une requête devant une tranche : VkTile, du niveau
+                        VkTile(qv + q * VK_DIM, qn[q], v + t * VK_DIM, norm + t, te - t, (int)(row + t), mine + q * VK_K);
                 }
             }
         }

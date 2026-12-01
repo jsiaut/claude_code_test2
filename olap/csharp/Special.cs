@@ -168,6 +168,29 @@ static unsafe partial class Olap {
         s4 += Sse.MoveHighToLow(s4, s4);
         return s4.ToScalar() + s4.GetElement(1);
     }
+    /// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0. Le langage n'a pas de quoi
+    /// dire que deux pointeurs ne se recouvrent pas : la requête est chargée une fois dans huit registres ; le produit
+    /// est fait au moment de la comparaison, comme dans la référence.
+    static void VkTile(float* x, float xn, float* v, float* norm, int n, int id0, Near* b) {
+        Vector512<float> q0 = Vector512.Load(x), q1 = Vector512.Load(x + 16), q2 = Vector512.Load(x + 32);
+        Vector512<float> q3 = Vector512.Load(x + 48), q4 = Vector512.Load(x + 64), q5 = Vector512.Load(x + 80);
+        Vector512<float> q6 = Vector512.Load(x + 96), q7 = Vector512.Load(x + 112);
+        for (int i = 0; i < n; i++, v += VK_DIM) {
+            Vector512<float> s = q0 * Vector512.Load(v);
+            s = Avx512F.FusedMultiplyAdd(q1, Vector512.Load(v + 16), s);
+            s = Avx512F.FusedMultiplyAdd(q2, Vector512.Load(v + 32), s);
+            s = Avx512F.FusedMultiplyAdd(q3, Vector512.Load(v + 48), s);
+            s = Avx512F.FusedMultiplyAdd(q4, Vector512.Load(v + 64), s);
+            s = Avx512F.FusedMultiplyAdd(q5, Vector512.Load(v + 80), s);
+            s = Avx512F.FusedMultiplyAdd(q6, Vector512.Load(v + 96), s);
+            s = Avx512F.FusedMultiplyAdd(q7, Vector512.Load(v + 112), s);
+            Vector256<float> s8 = s.GetLower() + s.GetUpper();
+            Vector128<float> s4 = s8.GetLower() + s8.GetUpper();
+            s4 += Sse.MoveHighToLow(s4, s4);
+            float d = xn + norm[i] - 2.0f * (s4.ToScalar() + s4.GetElement(1));
+            if (NearBefore(d, id0 + i, b + VK_K - 1)) NearInsert(b, d, id0 + i);
+        }
+    }
 
     // ------------------------------------------------------------------------------------------------ 1. sélection
     static readonly Vector512<int> Iota = Vector512.Create(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);

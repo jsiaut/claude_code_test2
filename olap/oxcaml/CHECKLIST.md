@@ -24,6 +24,7 @@
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, la somme préfixe reste scalaire (à 256 bits, décaler les voies demande une permutation et un masque par addition) |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires : le compilateur ne vectorise pas (VK portable à 9 × C) ; au niveau spécialisé, AVX2 et FMA : deux registres de huit voies, les huit pas écrits, adresses de la machine (0,88 s à un fil ; C : 0,52 s) |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | sans objet au niveau portable (code scalaire). Au niveau spécialisé, le langage n'a que des registres de 256 bits : la requête en occuperait seize, tout ce que le processeur en offre à ce codage, et rien ne resterait pour le calcul ; elle est lue en mémoire à chaque produit |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence, en entiers non boxés (`int64_u`) ; boucles scalaires |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |

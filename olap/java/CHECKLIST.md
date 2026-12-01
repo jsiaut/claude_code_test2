@@ -16,6 +16,7 @@
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; les routines engendrées écrivent à partir d'un rang du tableau de sortie ; au niveau spécialisé, somme préfixe par l'API vectorielle (`rearrange` sous masque) |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires, lus par `Unsafe` : le compilateur à la volée ne vectorise pas une somme flottante, et des accumulateurs en tableau sont plus lents (essayé : 100 ns par produit contre 41) ; VK portable à 6,4 × C ; au niveau spécialisé, API vectorielle (`fma`, `reduceLanes`), par tranche |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | la primitive par tranche du niveau spécialisé (`Level.dots`) charge déjà la requête une fois dans huit registres. Au niveau portable le code est scalaire : pas de registres où garder 128 composantes |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence, sur des tableaux du tas |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |

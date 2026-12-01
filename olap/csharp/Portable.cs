@@ -78,6 +78,14 @@ static unsafe partial class Olap {
         // réduction par moitiés : les voies j et j + 4, puis j et j + 2, puis 0 et 1
         return ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7));
     }
+    /// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0. Le code reste scalaire : il
+    /// n'y a pas de registres où garder les 128 composantes de la requête.
+    static void VkTile(float* x, float xn, float* v, float* norm, int n, int id0, Near* b) {
+        for (int i = 0; i < n; i++) {
+            float d = xn + norm[i] - 2.0f * Dot(x, v + i * VK_DIM);
+            if (NearBefore(d, id0 + i, b + VK_K - 1)) NearInsert(b, d, id0 + i);
+        }
+    }
 
     /// 1 si x est entre lo et lo + span, 0 sinon ; sans branchement : la retenue d'une soustraction non signée.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
