@@ -2,7 +2,7 @@
 // (aucune vectorisation explicite) ou special.c3, compilé à sa place.
 //
 // Usage : olap <requête> <fils> <répétitions> <répertoire des données> [--print]
-//   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench)
+//   requêtes : t1 t6 t9 t18 ts (données de TPC-H) c4 c12 c16 c20 c33 c36 (ClickBench) vk (SIFT1M)
 //   sortie   : une ligne « RESULT;requête;niveau;fils;répétition;secondes;empreinte » par répétition ; l'empreinte est
 //              le FNV-1a 64 bits du résultat canonique, que --print écrit aussi.
 module olap;
@@ -13,6 +13,13 @@ const PBITS = 10;                // bits de partition
 const VEC = 2048;                // lignes d'un vecteur
 const CHUNK = 16384;             // octets utiles d'un morceau de tampon de partition
 const BLOCK = 65536;             // lignes d'un bloc : un morceau
+const STEP = 2048;               // lignes entre deux jalons du format ; VEC en est un multiple
+const uint ENC_FOR = 0;          // encodage d'un bloc : autour du minimum,
+const uint ENC_DICT = 1;         // dictionnaire,
+const uint ENC_RLE = 2;          // plages ; 3 : deltas
+const VK_DIM = 128;              // VK : composantes d'un vecteur
+const VK_K = 10;                 // VK : voisins gardés
+const VK_TILE = 64;              // VK : vecteurs de base d'une tranche (32 Kio)
 const NPART = 1 << PBITS;        // partitions des grandes tables
 const MAXT = 64;                 // fils au plus
 const usz ARENA_BLOCK = 32 << 20; // octets d'un bloc d'arène
@@ -188,11 +195,11 @@ fn long Counter.take(&self) @inline
 }
 
 // ------------------------------------------------------------------------------------------------ colonnes
-struct Entry  // une entrée du répertoire des blocs : 40 octets
+struct Entry  // une entrée du répertoire des blocs : 48 octets
 {
 	long min, max;
 	ulong data_off, aux_off;
-	uint width, count;
+	uint width, count, enc, par;
 }
 
 struct Col
@@ -230,7 +237,7 @@ fn Col col_open(ZString table, ZString name)
 	libc::memset(base + c.size, 0, 64);
 	close(fd);
 	c.base = base;
-	if (base[0] != 'M' || base[1] != 'S' || base[2] != 'C' || base[3] != '1') die("format");
+	if (base[0] != 'M' || base[1] != 'S' || base[2] != 'C' || base[3] != '2') die("format");
 	uint[3] h32;
 	ulong[6] h64;
 	libc::memcpy(&h32, base + 4, 12);
@@ -268,8 +275,9 @@ macro void unpack_w($w, ulong* inp, int* out, uint n, uint base)
 	const ulong MASK = (1UL << $w) - 1;
 	for (uint g = 0; g < n; g += 64, inp += $w, out += 64)
 	{
-		// Les mots du groupe sont lus d'abord, puis ses 64 valeurs écrites : le langage n'a pas de quoi dire que inp
-		// et out ne se recouvrent pas, et une lecture placée après une écriture empêcherait la vectorisation.
+		// Les mots du groupe sont lus d'abord, puis ses 64 valeurs écrites : une lecture placée après une écriture
+		// empêcherait la vectorisation, et dire que inp et out ne se recouvrent pas (@noalias) ne vaut que pour une
+		// fonction qui n'est pas intégrée à son appelant.
 		ulong[$w + 1] words @noinit;
 		$for var $i = 0; $i <= $w; $i++:
 			words[$i] = inp[$i];
@@ -333,25 +341,20 @@ UnpackFn[33] unpack_fn = {
 	&unpack_27, &unpack_28, &unpack_29, &unpack_30, &unpack_31, &unpack_32,
 };
 
-// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64) ; écrit des groupes entiers de 64.
-fn void unpack_portable(Col* c, long b, uint start, uint n, int* out) @inline
+// Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute base ; écrit des groupes entiers de 64.
+fn void unpack_bits_portable(ulong* inp, uint w, uint n, uint base, int* out) @inline
 {
-	Entry* e = &c.dir[b];
-	if (e.width == 0)
+	if (w == 0)
 	{
-		for (uint i = 0; i < n; i++) out[i] = (int)e.min;
+		for (uint i = 0; i < n; i++) out[i] = (int)base;
 		return;
 	}
-	unpack_fn[e.width](c.block_words(b) + (ulong)(start / 64) * e.width, out, n, (uint)e.min);
+	unpack_fn[w](inp, out, n, base);
 }
 
-// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
-fn void unpack_sel(Col* c, long b, int* pos, uint n, int* out) @inline
+// Les mêmes valeurs aux positions pos (rangs à partir du mot inp), dans l'ordre : out[i] est celle de pos[i].
+fn void sel_bits(ulong* inp, uint w, uint base, int* pos, uint n, int* out) @inline
 {
-	Entry* e = &c.dir[b];
-	ulong* inp = c.block_words(b);
-	uint w = e.width;
-	uint base = (uint)e.min;
 	if (w == 0)
 	{
 		for (uint i = 0; i < n; i++) out[i] = (int)base;
@@ -365,6 +368,88 @@ fn void unpack_sel(Col* c, long b, int* pos, uint n, int* out) @inline
 		uint sh = (uint)(bit & 63);
 		ulong v = (inp[idx] >> sh) | ((inp[idx + 1] << 1) << (63 - sh));
 		out[i] = (int)((uint)(v & mask) + base);
+	}
+}
+
+// ------------------------------------------------------------------------------------------------ encodages
+// Dictionnaire : chaque code devient sa valeur.
+fn void dict_map(int* dict, int* out, uint n) @inline
+{
+	for (uint i = 0; i < n; i++) out[i] = dict[(uint)out[i]];
+}
+
+// Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon.
+fn void fill_runs(uint* marks, int* val, uint* end, uint start, uint n, int* out) @inline
+{
+	uint stop = start + n;
+	uint row = start;
+	for (uint r = marks[start / STEP]; row < stop; r++)
+	{
+		uint e = end[r] < stop ? end[r] : stop;
+		int v = val[r];
+		for (; row < e; row++) out[row - start] = v;
+	}
+}
+
+// Décode n valeurs du bloc b à partir de la ligne start (multiple de 64 ; de STEP si le bloc est en plages ou en
+// deltas). Hors plages, écrit des groupes entiers de 64 (de 16 au niveau spécialisé).
+fn void unpack(Col* c, long b, uint start, uint n, int* out)
+{
+	Entry* e = &c.dir[b];
+	ulong* inp = c.block_words(b);
+	uint w = e.width;
+	switch (e.enc)
+	{
+		case ENC_FOR:
+			unpack_bits(inp + (ulong)(start / 64) * w, w, n, (uint)e.min, out);
+		case ENC_DICT:  // le dictionnaire, complété à un mot, puis les codes
+			unpack_bits(inp + (e.par + 1) / 2 + (ulong)(start / 64) * w, w, n, 0, out);
+			dict_map((int*)inp, out, n);
+		case ENC_RLE:  // jalons, valeurs, fins
+			uint* marks = (uint*)inp;
+			fill_runs(marks, (int*)(marks + BLOCK / STEP), marks + BLOCK / STEP + e.par, start, n, out);
+		default:  // deltas : premières valeurs des vecteurs, plus petit écart, puis les écarts
+			int* first = (int*)inp;
+			uint dmin = (uint)first[BLOCK / STEP];
+			inp += (BLOCK / STEP + 2) / 2;
+			for (uint o = 0; o < n; o += STEP)  // vecteur par vecteur : chacun repart de son jalon
+			{
+				uint m = n - o < STEP ? n - o : STEP;
+				unpack_bits(inp + (ulong)((start + o) / 64) * w, w, m, dmin, out + o);
+				prefix_sum(out + o, m, first[(start + o) / STEP]);
+			}
+	}
+}
+
+// Décode les valeurs du bloc b aux positions pos (lignes dans le bloc), dans l'ordre : out[i] est celle de pos[i].
+// Sur un bloc en plages ou en deltas, le vecteur qui porte la position est décodé en entier dans tmp.
+fn void unpack_sel(Col* c, long b, int* pos, uint n, int* out, int* tmp)
+{
+	Entry* e = &c.dir[b];
+	ulong* inp = c.block_words(b);
+	if (e.enc == ENC_FOR)
+	{
+		sel_bits(inp, e.width, (uint)e.min, pos, n, out);
+	}
+	else if (e.enc == ENC_DICT)
+	{
+		sel_bits(inp + (e.par + 1) / 2, e.width, 0, pos, n, out);
+		dict_map((int*)inp, out, n);
+	}
+	else
+	{
+		uint cur = uint::max;
+		for (uint i = 0; i < n; i++)
+		{
+			uint p = (uint)pos[i];
+			uint v = p / STEP;
+			if (v != cur)
+			{
+				cur = v;
+				unpack(c, b, v * STEP, e.count - v * STEP < STEP ? e.count - v * STEP : STEP, tmp);
+			}
+			out[i] = tmp[p % STEP];
+		}
 	}
 }
 
@@ -678,7 +763,7 @@ macro @parts_each($Type, Parts* p, uint k; @body(t, e))
 // ------------------------------------------------------------------------------------------------ état des fils
 struct Scratch
 {
-	int[VEC + 16] a, b, c, d, e, f, g, sel, sel2, sel3, pos;
+	int[VEC + 16] a, b, c, d, e, f, g, sel, sel2, sel3, pos, tmp;
 	long[VEC + 16] x, y;
 	ulong[VEC + 16] h;
 	int[BLOCK + 64] len, rows;
@@ -1009,13 +1094,13 @@ fn void t6_task(int tid)
 			unpack(&t6.ship, b, st, n, &s.a);
 			uint k = sel_between(&s.a, n, t6.lo, t6.hi - 1, st, &s.pos);
 			if (!k) continue;
-			unpack_sel(&t6.disc, b, &s.pos, k, &s.b);
+			unpack_sel(&t6.disc, b, &s.pos, k, &s.b, &s.tmp);
 			uint k2 = keep_between(&s.b, &s.pos, &s.b, k, 5, 7, &s.sel, &s.c);
 			if (!k2) continue;
-			unpack_sel(&t6.qty, b, &s.sel, k2, &s.d);
+			unpack_sel(&t6.qty, b, &s.sel, k2, &s.d, &s.tmp);
 			uint k3 = keep_between(&s.d, &s.sel, &s.c, k2, int::min, 2399, &s.sel2, &s.e);
 			if (!k3) continue;
-			unpack_sel(&t6.ext, b, &s.sel2, k3, &s.f);
+			unpack_sel(&t6.ext, b, &s.sel2, k3, &s.f, &s.tmp);
 			for (uint i = 0; i < k3; i++) sum += (long)s.f[i] * s.e[i];
 		}
 	}
@@ -1083,7 +1168,7 @@ fn void t9_part_task(int tid)
 		for (uint i = 0; i < k; i += VEC)
 		{
 			uint n = k - i < VEC ? k - i : VEC;
-			unpack_sel(&t9.p_partkey, b, &s.rows[i], n, &s.a);
+			unpack_sel(&t9.p_partkey, b, &s.rows[i], n, &s.a, &s.tmp);
 			for (uint j = 0; j < n; j++) t9.l1[tid].push(s.a[j]);
 		}
 	}
@@ -1119,8 +1204,8 @@ fn void t9_ps_task(int tid)
 			unpack(&t9.ps_partkey, b, st, n, &s.a);
 			uint k = semi(&t9.fpart, &t9.part, &s.a, n, st, &s.pos, &s.b);
 			if (!k) continue;
-			unpack_sel(&t9.ps_suppkey, b, &s.pos, k, &s.c);
-			unpack_sel(&t9.ps_cost, b, &s.pos, k, &s.d);
+			unpack_sel(&t9.ps_suppkey, b, &s.pos, k, &s.c, &s.tmp);
+			unpack_sel(&t9.ps_cost, b, &s.pos, k, &s.d, &s.tmp);
 			for (uint i = 0; i < k; i++)
 			{
 				t9.l1[tid].push((long)s.b[i] << 32 | s.c[i]);
@@ -1144,11 +1229,11 @@ fn void t9_line_task(int tid)
 			unpack(&t9.l_partkey, b, st, n, &s.a);
 			uint k = semi(&t9.fpart, &t9.part, &s.a, n, st, &s.pos, &s.b);
 			if (!k) continue;
-			unpack_sel(&t9.l_suppkey, b, &s.pos, k, &s.c);
-			unpack_sel(&t9.l_orderkey, b, &s.pos, k, &s.d);
-			unpack_sel(&t9.l_qty, b, &s.pos, k, &s.e);
-			unpack_sel(&t9.l_ext, b, &s.pos, k, &s.f);
-			unpack_sel(&t9.l_disc, b, &s.pos, k, &s.g);
+			unpack_sel(&t9.l_suppkey, b, &s.pos, k, &s.c, &s.tmp);
+			unpack_sel(&t9.l_orderkey, b, &s.pos, k, &s.d, &s.tmp);
+			unpack_sel(&t9.l_qty, b, &s.pos, k, &s.e, &s.tmp);
+			unpack_sel(&t9.l_ext, b, &s.pos, k, &s.f, &s.tmp);
+			unpack_sel(&t9.l_disc, b, &s.pos, k, &s.g, &s.tmp);
 			$if SPECIAL:
 				for (uint i = 0; i < k; i++)  // les cases des deux tables sont préchargées pour tout le vecteur
 				{
@@ -1444,9 +1529,9 @@ fn void t18_orders_task(int tid)  // commandes retenues : client, date, prix
 			unpack(&t18.o_orderkey, b, st, n, &s.a);
 			uint k = semi(&t18.fbig, &t18.big, &s.a, n, st, &s.pos, &s.b);
 			if (!k) continue;
-			unpack_sel(&t18.o_custkey, b, &s.pos, k, &s.c);
-			unpack_sel(&t18.o_orderdate, b, &s.pos, k, &s.d);
-			unpack_sel(&t18.o_totalprice, b, &s.pos, k, &s.e);
+			unpack_sel(&t18.o_custkey, b, &s.pos, k, &s.c, &s.tmp);
+			unpack_sel(&t18.o_orderdate, b, &s.pos, k, &s.d, &s.tmp);
+			unpack_sel(&t18.o_totalprice, b, &s.pos, k, &s.e, &s.tmp);
 			for (uint i = 0; i < k; i++)
 			{
 				t18.l1[tid].push(s.b[i]);
@@ -1502,7 +1587,7 @@ fn void t18_sum_task(int tid)  // lineitem des commandes retenues : somme des qu
 			unpack(&t18.l_orderkey, b, st, n, &s.a);
 			uint k = semi(&t18.fbig, &t18.big, &s.a, n, st, &s.pos, &s.b);
 			if (!k) continue;
-			unpack_sel(&t18.l_qty, b, &s.pos, k, &s.c);
+			unpack_sel(&t18.l_qty, b, &s.pos, k, &s.c, &s.tmp);
 			for (uint i = 0; i < k; i++) m.put(s.b[i]).val += s.c[i];
 		}
 	}
@@ -1889,9 +1974,9 @@ fn void cs_scatter_task(int tid)
 				unpack(&cs.counter, b, st, n, &s.b);
 				k = sel_between(&s.b, n, 62, 62, st, &s.pos);
 				if (!k) continue;
-				unpack_sel(&cs.date, b, &s.pos, k, &s.c);
-				unpack_sel(&cs.dch, b, &s.pos, k, &s.d);
-				unpack_sel(&cs.refresh, b, &s.pos, k, &s.e);
+				unpack_sel(&cs.date, b, &s.pos, k, &s.c, &s.tmp);
+				unpack_sel(&cs.dch, b, &s.pos, k, &s.d, &s.tmp);
+				unpack_sel(&cs.refresh, b, &s.pos, k, &s.e, &s.tmp);
 				uint k2 = 0;
 				for (uint i = 0; i < k; i++)
 				{
@@ -2044,6 +2129,137 @@ fn void c20_run()
 	out_str("\n");
 }
 
+// ================================================================================================ VK
+// Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
+// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
+// requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
+// Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant). Les produits
+// d'une tranche passent par Dots, du niveau : annoncés (one, each), puis demandés un à un (at).
+struct Near
+{
+	float d;
+	int id;
+}
+
+struct VKState
+{
+	Col base, query;
+	float* bv, qv, qn;
+	uint nq;
+	Near* best;
+	Counter ctr;
+}
+
+VKState vk;
+
+fn bool near_before(float d, int id, Near* x) @inline => d < x.d || (d == x.d && id < x.id);
+
+fn void near_insert(Near* b, float d, int id) @inline
+{
+	int j = VK_K - 1;
+	for (; j > 0 && near_before(d, id, &b[j - 1]); j--) b[j] = b[j - 1];
+	b[j].d = d;
+	b[j].id = id;
+}
+
+fn void near_clear(Near* b, usz n)
+{
+	for (usz i = 0; i < n; i++) b[i] = { float::inf, int::max };
+}
+
+// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id. Les quatre pointeurs sont
+// déclarés sans recouvrement : le compilateur peut alors garder la requête dans des registres d'un vecteur à l'autre
+// (sans cela, toute écriture dans les dix meilleurs l'oblige à la relire). La fonction n'est pas intégrée à son
+// appelant : intégrée, elle perd ces déclarations, et la requête est relue à chaque produit.
+fn void vk_tile(float* x @noalias, float xn, float* v @noalias, float* norm @noalias, uint n, int id,
+	Near* b @noalias) @noinline
+{
+	Dots dots @noinit;
+	dots.one(x, v, n);
+	for (uint i = 0; i < n; i++)
+	{
+		float d = xn + norm[i] - 2.0f * dots.at(i);
+		if (near_before(d, id + (int)i, &b[VK_K - 1])) near_insert(b, d, id + (int)i);
+	}
+}
+
+fn void vk_task(int tid)
+{
+	Near* best = vk.best + (usz)tid * vk.nq * VK_K;
+	near_clear(best, (usz)vk.nq * VK_K);
+	float[VK_TILE] norm @noinit;
+	Dots dots @noinit;
+	for (long m; (m = vk.ctr.take()) >= 0;)
+	{
+		ulong row = (ulong)m * VEC;
+		uint n = vk.base.nrows - row < VEC ? (uint)(vk.base.nrows - row) : VEC;
+		for (uint t = 0; t < n; t += VK_TILE)  // tranche de vecteurs qui tient dans le cache de premier niveau
+		{
+			uint tn = n - t < VK_TILE ? n - t : VK_TILE;
+			float* v = vk.bv + (row + t) * VK_DIM;
+			dots.each(v, tn);  // normes : chaque vecteur avec lui-même
+			for (uint i = 0; i < tn; i++) norm[i] = dots.at(i);
+			for (uint q = 0; q < vk.nq; q++)
+			{
+				vk_tile(vk.qv + (usz)q * VK_DIM, vk.qn[q], v, &norm, tn, (int)(row + t), best + (usz)q * VK_K);
+			}
+		}
+	}
+}
+
+fn void vk_open()
+{
+	vk.base = col_open("base", "vec");
+	vk.query = col_open("query", "vec");
+	if (vk.base.kind != 3 || vk.query.kind != 3 || vk.base.aux_count != VK_DIM || vk.query.aux_count != VK_DIM)
+	{
+		die("vecteurs");
+	}
+	vk.bv = (float*)vk.base.data;
+	vk.qv = (float*)vk.query.data;
+	vk.nq = (uint)vk.query.nrows;
+	vk.qn = huge_alloc(vk.nq * float::size);
+	vk.best = huge_alloc((usz)nt * vk.nq * VK_K * Near::size);
+}
+
+fn void vk_run()
+{
+	Dots dots @noinit;
+	for (uint o = 0; o < vk.nq; o += VK_TILE)  // normes des requêtes
+	{
+		uint m = vk.nq - o < VK_TILE ? vk.nq - o : VK_TILE;
+		dots.each(vk.qv + (usz)o * VK_DIM, m);
+		for (uint i = 0; i < m; i++) vk.qn[o + i] = dots.at(i);
+	}
+	vk.ctr.set((vk.base.nrows + VEC - 1) / VEC);
+	run(&vk_task);
+	for (uint q = 0; q < vk.nq; q++)  // fusion des dix meilleurs de chaque fil
+	{
+		Near[VK_K] top @noinit;
+		near_clear(&top, VK_K);
+		for (int t = 0; t < nt; t++)
+		{
+			Near* b = vk.best + ((usz)t * vk.nq + q) * VK_K;
+			for (int j = 0; j < VK_K; j++)
+			{
+				if (near_before(b[j].d, b[j].id, &top[VK_K - 1])) near_insert(&top, b[j].d, b[j].id);
+			}
+		}
+		for (int j = 0; j < VK_K; j++)
+		{
+			if (top[j].id == int::max) continue;
+			out_int(q);
+			out_str("|");
+			out_int((long)j + 1);
+			out_str("|");
+			out_int(top[j].id);
+			out_str("|");
+			out_int((long)top[j].d);
+			out_str("\n");
+		}
+	}
+}
+
 // ================================================================================================ principal
 alias RunFn = fn void();
 
@@ -2073,6 +2289,7 @@ fn int main(String[] args)
 		case "c33": cs_open(33); runq = &cs_run;
 		case "c36": cs_open(36); runq = &cs_run;
 		case "c20": c20_open(); runq = &c20_run;
+		case "vk": vk_open(); runq = &vk_run;
 		default: die("requête inconnue");
 	}
 	pool_start(nt);

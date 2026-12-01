@@ -5,7 +5,9 @@
 //   1. sélection : comparaison de 16 valeurs, puis positions tassées par une table ;
 //   2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
-//   5. préchargement des cases et des octets à venir (dans olap.c3, sous SPECIAL).
+//   5. préchargement des cases et des octets à venir (dans olap.c3, sous SPECIAL) ;
+//   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   7. somme préfixe des deltas : seize valeurs à la fois, par additions du registre décalé.
 //
 // Tout est écrit avec les vecteurs du langage (int[<16>], char[<64>]) et les macros de sa bibliothèque. Le langage
 // n'a ni compression des voies retenues, ni écriture non temporelle, ni assembleur en ligne qui les connaisse : la
@@ -135,17 +137,67 @@ UnpackSFn[33] unpack_s_fn = {
 	&unpack_s32,
 };
 
-fn void unpack(Col* c, long b, uint start, uint n, int* out) @inline
+// Décode n valeurs de w bits, compactées à partir du mot inp, et leur ajoute min ; écrit des groupes entiers de 16.
+fn void unpack_bits(ulong* inp, uint w, uint n, uint min, int* out) @inline
 {
-	Entry* e = &c.dir[b];
-	if (e.width == 0)
+	if (w == 0)
 	{
-		int[<16>] base = (int)e.min;
+		int[<16>] base = (int)min;
 		for (uint i = 0; i < n; i += 16) mem::store((int[<16>]*)(out + i), base, 1);
 		return;
 	}
-	unpack_s_fn[e.width]((char*)(c.block_words(b) + (ulong)(start / 64) * e.width), out, n, (uint)e.min);
+	unpack_s_fn[w]((char*)inp, out, n, min);
 }
+
+// ------------------------------------------------------------------------------------------------ 7. somme préfixe
+// Deltas : out porte les écarts d'un vecteur ; il reçoit ses valeurs, la première étant celle du jalon. Seize valeurs
+// à la fois : quatre additions du registre décalé de 1, 2, 4 puis 8 voies, plus la dernière valeur du registre
+// d'avant. Écrit des groupes entiers de 16.
+fn void prefix_sum(int* out, uint n, int first) @inline
+{
+	out[0] = first;
+	int[<16>] zero;
+	int[<16>] carry;
+	for (uint i = 0; i < n; i += 16)
+	{
+		int[<16>] x = mem::load((int[<16>]*)(out + i), 1);
+		x += swizzle2(x, zero, 16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14);
+		x += swizzle2(x, zero, 16, 16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13);
+		x += swizzle2(x, zero, 16, 16, 16, 16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
+		x += swizzle2(x, zero, 16, 16, 16, 16, 16, 16, 16, 16, 0, 1, 2, 3, 4, 5, 6, 7);
+		x += carry;
+		mem::store((int[<16>]*)(out + i), x, 1);
+		carry = (int[<16>])x[15];
+	}
+}
+
+// ------------------------------------------------------------------------------------------------ 6. produit scalaire
+// Seize voies dans un registre, multiplication et addition fusionnées ; réduction par moitiés.
+fn float dot(float* a, float* b) @inline
+{
+	float[<16>] s;
+	for (uint k = 0; k < VK_DIM; k += 16)
+	{
+		s = math::fma(mem::load((float[<16>]*)(a + k), 1), mem::load((float[<16>]*)(b + k), 1), s);
+	}
+	float[<8>] h = swizzle(s, 0, 1, 2, 3, 4, 5, 6, 7) + swizzle(s, 8, 9, 10, 11, 12, 13, 14, 15);
+	float[<4>] q = swizzle(h, 0, 1, 2, 3) + swizzle(h, 4, 5, 6, 7);
+	float[<2>] p = swizzle(q, 0, 1) + swizzle(q, 2, 3);
+	return p[0] + p[1];
+}
+
+// Produits scalaires d'une tranche de VK. Rien n'est calculé d'avance : chaque produit est fait au moment où il est
+// demandé, comme dans la référence.
+struct Dots
+{
+	float* a, b;
+	usz astep;
+}
+
+// Un même vecteur x devant chacun des vecteurs de v ; puis chacun des vecteurs de v avec lui-même.
+fn void Dots.one(&self, float* x, float* v, uint n) @inline => *self = { x, v, 0 };
+fn void Dots.each(&self, float* v, uint n) @inline => *self = { v, v, VK_DIM };
+fn float Dots.at(&self, uint i) @inline => dot(self.a + i * self.astep, self.b + (usz)i * VK_DIM);
 
 // ------------------------------------------------------------------------------------------------ 1. sélection
 // Les vecteurs lus ont seize cases de marge : la dernière lecture est entière, et le masque écarte ce qui dépasse n.
