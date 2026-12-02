@@ -349,7 +349,7 @@ l'échauffement écarte ; il n'entre pas dans la note.
 | d | 2175 | 275 | 0 | 16124 | cast : 190 ; __gshared : 20 ; fonctions du système déclarées : 2 ; IR de LLVM en ligne : 12 | 109 | 9 |
 | fortran | 2651 | 0 | 0 | 15555 | c_f_pointer, transfer : 51 ; fonctions du système : 2 | 0 | 0 |
 | go | 2128 | 240 | 2247 | 15195 | unsafe : 85 ; mémoire hors tas, système : 2 | 86 | 86 |
-| haskell | 2005 | 78 | 3010 | 17392 | accès par adresse : 500 ; fonctions C importées : 5 ; primitives non boxées : 173 | 62 | 0 |
+| haskell | 1994 | 67 | 3010 | 17312 | accès par adresse : 500 ; fonctions C importées : 5 ; primitives non boxées : 199 | 65 | 0 |
 | java | 1822 | 192 | 2743 | 15729 | accès par adresse (Unsafe, segment FFM) : 224 ; fonctions natives : 4 | 95 | 0 |
 | julia | 2428 | 336 | 0 | 16916 | pointeurs bruts : 276 ; fonctions natives : 11 ; bornes non vérifiées : 76 ; IR de LLVM en ligne : 16 | 242 | 4 |
 | mojo | 2384 | 0 | 0 | 15760 | pointeurs non vérifiés : 354 ; adresses entières : 1 ; fonctions du système : 9 ; module privé de l'exécutif : 1 ; intrinsèque de LLVM par son nom, assembleur en ligne : 3 | 71 | 3 |
@@ -381,7 +381,7 @@ colonne ne les compte pas. La mesure est grossière ; elle ne départage que des
 | d | 109 | 9 | compile | échoue : `LLVM ERROR: Do not know how to split the result of this operator!` |
 | fortran | 0 | 0 |  | pas de niveau spécialisé |
 | go | 86 | 86 | compile | échoue : `./special.go:64:19: undefined: archsimd.BroadcastInt32x16` |
-| haskell | 62 | 0 |  | non essayé : pas de compilateur croisé installé |
+| haskell | 65 | 0 |  | non essayé : pas de compilateur croisé installé |
 | java | 95 | 0 |  | sans objet : le même code intermédiaire s'exécute sur ARM, et l'interface vectorielle du langage est portable |
 | julia | 242 | 4 |  | non essayé : le code est compilé à l'exécution, il n'y a pas de compilation croisée |
 | mojo | 71 | 3 | compile | échoue : `LLVM ERROR: Do not know how to split the result of this operator!` |

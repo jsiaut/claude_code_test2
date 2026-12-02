@@ -1,7 +1,8 @@
 #!/bin/sh
 # GHC 9.14.1, backend LLVM (-fllvm, LLVM 18), -O2, exécutif à plusieurs fils (-threaded) ; paquets livrés avec GHC
 # seulement. Le module Level est Portable.hs ou Special.hs, copié sous le nom Level.hs ; le niveau spécialisé
-# demande à GHC ses vecteurs de 512 bits (-mavx512f) et à LLVM les instructions d'octets qui vont avec.
+# demande à GHC ses vecteurs de 512 bits (-mavx512f), la multiplication-addition fusionnée (-mfma), et à LLVM les
+# instructions d'octets qui vont avec.
 # UnpackGen.hs est engendré par gen_unpack.hs ; il est suivi par git, et régénéré ici. Les fichiers du compilateur
 # vont dans obj_p et obj_s.
 set -e
@@ -13,5 +14,5 @@ obj_p/gen_unpack > UnpackGen.hs
 cp Portable.hs obj_p/Level.hs
 $GHC -v0 -O2 -fllvm -mbmi2 -threaded -rtsopts -iobj_p -outputdir obj_p -o olap_p Olap.hs UnpackGen.hs
 cp Special.hs obj_s/Level.hs
-$GHC -v0 -O2 -fllvm -mbmi2 -mavx512f -optlc=-mattr=+avx512bw,+avx512dq,+avx512vl -threaded -rtsopts \
+$GHC -v0 -O2 -fllvm -mbmi2 -mavx512f -mfma -optlc=-mattr=+avx512bw,+avx512dq,+avx512vl -threaded -rtsopts \
   -iobj_s -outputdir obj_s -o olap_s Olap.hs UnpackGen.hs

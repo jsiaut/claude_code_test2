@@ -11,6 +11,9 @@ olap/*/*.mod
 olap/*/nimcache_p/
 olap/*/nimcache_s/
 olap/*/*.o
+olap/witness/*/olap_p
+olap/witness/*/obj_p/
+olap/witness/*/default.pgo
 
 *.tmp
 __pycache__/

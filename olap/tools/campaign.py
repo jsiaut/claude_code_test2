@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Mesure du banc OLAP (docs/V7.md, 9, 11 et 29) : étalonnage, puis passes ; un processus par cellule, ordre tiré au
-hasard.
+"""Mesure du banc OLAP (docs/V7.md, 9, 11, 29 et 31) : étalonnage, puis passes ; un processus par cellule, ordre tiré
+au hasard.
 
 Usage : campaign.py run <répertoire de la campagne> [--passes=3] [--impls=c,duckdb,clickhouse] [--threads=1,4]
                         [--queries=t1,...] [--machine=<numéro>]
@@ -9,13 +9,17 @@ Usage : campaign.py run <répertoire de la campagne> [--passes=3] [--impls=c,duc
 Une cellule est une implémentation, un niveau, un nombre de fils et une requête. Les implémentations sont les
 répertoires de olap/ qui ont un build.sh ; chacune est construite, depuis les fichiers suivis par git, avant de
 mesurer. Les moteurs de référence (duckdb, clickhouse) sont des cellules comme les autres, sans niveau, mesurées par
-engines.py ; leurs résultats sont vérifiés à part (engines.py expected). FAISS n'est mesuré que sur VK.
+engines.py ; leurs résultats sont vérifiés à part (engines.py expected). FAISS n'est mesuré que sur VK. Les témoins
+(olap/witness/<nom>, construits de la source d'une implémentation avec d'autres options ou un autre compilateur) ne
+sont mesurés que sur demande (--impls).
 
-Étalonnage : chaque cellule est exécutée une fois (après un échauffement) ; son résultat est vérifié et sa durée fixe
-le nombre de répétitions (environ 3 s par processus, de 5 à 100) et l'échauffement (une exécution ; au moins trois et
-au moins une seconde pour les implémentations à compilation en cours d'exécution et pour les moteurs). Un processus
-sans exécution (zéro répétition : il charge les colonnes, crée ses fils et s'arrête) donne la mémoire de départ de
-la cellule ; la mémoire de travail est la mémoire de pointe moins celle-là.
+Étalonnage : le résultat de chaque cellule est vérifié, et son temps établi fixe le nombre de répétitions (environ
+3 s par processus, de 5 à 1 000). Implémentation compilée d'avance : une exécution d'échauffement, puis celle qui
+donne le temps. Implémentation compilée en cours d'exécution, ou moteur : le processus exécute la requête jusqu'à ce
+qu'une seconde soit écoulée, trois fois au moins, puis trois fois encore ; l'échauffement de la cellule est le nombre
+d'exécutions qu'il a fallu, son temps établi la médiane des suivantes. Un processus sans exécution (zéro répétition :
+il charge les colonnes, crée ses fils et s'arrête) donne la mémoire de départ de la cellule ; la mémoire de travail
+est la mémoire de pointe moins celle-là.
 Passe : toutes les cellules, groupe par groupe ; un groupe est une requête à un nombre de fils ; l'ordre des groupes,
 puis celui des cellules du groupe, sont tirés au hasard (graine : le numéro de la passe). Chaque cellule est un
 processus : échauffement, répétitions ; son temps est la médiane des répétitions, son résultat doit être celui de
@@ -32,6 +36,7 @@ import hashlib, json, math, os, random, statistics, subprocess, sys, tempfile, t
 HERE = os.path.dirname(os.path.abspath(__file__))
 OLAP = os.path.dirname(HERE)
 ROOT = os.path.dirname(OLAP)
+WITNESS = os.path.join(OLAP, "witness")  # témoins : hors classement, mesurés sur demande
 DATA = os.environ.get("OLAP_DATA", "/opt/olap/data")
 PY = os.environ.get("OLAP_PYTHON", "/opt/olap-venv/bin/python")
 DIRS = {"t": "sf10", "c": "hits20", "v": "sift"}
@@ -44,6 +49,8 @@ ENGINES = ("duckdb", "clickhouse", "faiss")
 ONLY = {"faiss": ("vk",)}  # un repère qui ne sait qu'une requête
 JIT = ("java", "csharp", "julia")  # compilation en cours d'exécution : échauffement plus long
 TARGET, STEAL_MAX = 3.0, 0.05
+REPS_MAX = 1000  # répétitions au plus : la cible de trois secondes vaut jusqu'aux requêtes de 3 ms
+WARM_SECONDS, WARM_MIN, WARM_AFTER = 1.0, 3, 3  # échauffement des cellules à compilation en cours d'exécution
 
 
 def fnv1a(b):
@@ -72,6 +79,12 @@ def impl_dirs():
     return sorted(d for d in os.listdir(OLAP) if os.path.exists(os.path.join(OLAP, d, "build.sh")))
 
 
+def impl_dir(name):
+    """Répertoire d'une implémentation : olap/<nom> ; pour un témoin, olap/witness/<nom>."""
+    d = os.path.join(OLAP, name)
+    return d if os.path.exists(os.path.join(d, "build.sh")) else os.path.join(WITNESS, name)
+
+
 def launch(cmd):
     """Exécute un processus ; rend son code de retour, ses sorties et sa mémoire de pointe (ko), enfants compris."""
     with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
@@ -89,7 +102,7 @@ def run_cell(impl, level, nt, q, warm, reps, want):
         cmd = [PY, os.path.join(HERE, "engines.py"), "time", KINDS[q[0]], d, str(nt), str(reps), q,
                f"--engine={impl}", f"--warmup={warm}"]
     else:
-        cmd = [os.path.join(OLAP, impl, "olap_" + level), q, str(nt), str(warm + reps), d]
+        cmd = [os.path.join(impl_dir(impl), "olap_" + level), q, str(nt), str(warm + reps), d]
     s0, t0 = steal(), time.perf_counter()
     code, out, err, rss = launch(cmd)
     s1, wall = steal(), time.perf_counter() - t0
@@ -115,14 +128,15 @@ def build(out, impls):
     """Construit chaque implémentation depuis les fichiers suivis ; rend ses niveaux."""
     levels = {}
     commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    # tout olap/ : un témoin se construit de la source d'une autre implémentation, et l'outil de mesure en fait partie
+    dirty = subprocess.run(["git", "-C", ROOT, "status", "--porcelain", "--", OLAP], capture_output=True, text=True).stdout
+    if dirty.strip():
+        raise SystemExit("olap/ : fichiers modifiés ou non suivis ; une campagne part des fichiers suivis par git")
     for name in impls:
         if name in ENGINES:
             levels[name] = ["-"]
             continue
-        d = os.path.join(OLAP, name)
-        dirty = subprocess.run(["git", "-C", ROOT, "status", "--porcelain", "--", d], capture_output=True, text=True).stdout
-        if dirty.strip():
-            raise SystemExit(f"olap/{name} : fichiers modifiés ou non suivis ; une campagne part des fichiers suivis par git")
+        d = impl_dir(name)
         subprocess.run(["sh", "build.sh"], cwd=d, check=True)
         levels[name] = [lv for lv in LEVELS if os.path.exists(os.path.join(d, "olap_" + lv))]
         rec = {"impl": name, "commit": commit, "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -130,6 +144,27 @@ def build(out, impls):
         with open(os.path.join(out, "builds.jsonl"), "a") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     return levels
+
+
+def calibrate(impl, level, nt, q, want):
+    """Étalonnage d'une cellule : l'enregistrement du processus, son temps établi, ses exécutions d'échauffement et
+    leur durée (None pour une implémentation compilée d'avance, qui n'en a qu'une)."""
+    if impl not in ENGINES and impl not in JIT:
+        rec = run_cell(impl, level, nt, q, 1, 1, want)
+        return rec, rec["median"], 1, None
+    n = WARM_MIN + WARM_AFTER
+    while True:
+        rec = run_cell(impl, level, nt, q, 0, n, want)  # aucune exécution écartée : la trace entière du processus
+        if not rec["ok"]:
+            return rec, None, None, None
+        t, k, spent = rec["times"], 0, 0.0
+        while k < len(t) and (k < WARM_MIN or spent < WARM_SECONDS):
+            spent += t[k]
+            k += 1
+        if k >= WARM_MIN and spent >= WARM_SECONDS and len(t) - k >= WARM_AFTER:
+            return rec, statistics.median(t[k:]), k, spent
+        now = statistics.median(t[-WARM_AFTER:])  # le temps du moment dit combien d'exécutions il manque
+        n = max(2 * n, k + math.ceil(max(0.0, WARM_SECONDS - spent) / now) + WARM_AFTER)
 
 
 def opt(name, default):
@@ -161,15 +196,14 @@ def run(out):
         key = f"{i}/{lv}/{nt}/{q}"
         if key in calib:
             continue
-        rec = run_cell(i, lv, nt, q, 1, 1, want[q])
+        rec, t, warm, spent = calibrate(i, lv, nt, q, want[q])
         if not rec["ok"]:
             raise SystemExit(f"étalonnage : {key} en échec : {rec.get('error', rec.get('sums'))}")
-        t = rec["median"]
-        slow_start = i in ENGINES or i in JIT
-        calib[key] = {"seconds": t, "reps": min(100, max(5, round(TARGET / t))),
-                      "warmups": max(3, math.ceil(1.0 / t)) if slow_start else 1}
+        calib[key] = {"seconds": t, "reps": min(REPS_MAX, max(5, round(TARGET / t))), "warmups": warm}
+        if spent is not None:
+            calib[key]["warm_seconds"] = round(spent, 3)
         if i not in ENGINES:
-            code, _, err, calib[key]["base_rss_kb"] = launch([os.path.join(OLAP, i, "olap_" + lv), q, str(nt), "0",
+            code, _, err, calib[key]["base_rss_kb"] = launch([os.path.join(impl_dir(i), "olap_" + lv), q, str(nt), "0",
                                                               os.path.join(DATA, DIRS[q[0]])])
             if code != 0:
                 raise SystemExit(f"étalonnage : {key} sans exécution : {err[-300:]}")

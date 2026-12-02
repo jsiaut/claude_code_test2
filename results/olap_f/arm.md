@@ -9,7 +9,7 @@
 | d | 109 | 9 | compile | échoue : `LLVM ERROR: Do not know how to split the result of this operator!` |
 | fortran | 0 | 0 |  | pas de niveau spécialisé |
 | go | 86 | 86 | compile | échoue : `./special.go:64:19: undefined: archsimd.BroadcastInt32x16` |
-| haskell | 62 | 0 |  | non essayé : pas de compilateur croisé installé |
+| haskell | 65 | 0 |  | non essayé : pas de compilateur croisé installé |
 | java | 95 | 0 |  | sans objet : le même code intermédiaire s'exécute sur ARM, et l'interface vectorielle du langage est portable |
 | julia | 242 | 4 |  | non essayé : le code est compilé à l'exécution, il n'y a pas de compilation croisée |
 | mojo | 71 | 3 | compile | échoue : `LLVM ERROR: Do not know how to split the result of this operator!` |

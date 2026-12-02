@@ -13,7 +13,8 @@ fichiers de projet) :
     de ce que le langage vérifie ou gère (code non vérifié, mémoire hors tas, appels du système ou natifs, assembleur),
     et des primitives vectorielles explicites ;
   * parmi ces primitives, celles qui sont propres à x86 (docs/V7.md, 29) : intrinsèques et fonctions intégrées de
-    x86, paquets ou interfaces réservés à cette architecture, intrinsèques de LLVM nommées pour elle, assembleur.
+    x86, types et interfaces qui n'existent que pour cette architecture, intrinsèques de LLVM nommées pour elle,
+    assembleur.
     Le reste (types vectoriels du langage, opérations génériques) se recompilerait pour une autre architecture.
 La mesure est grossière : elle compare des ordres de grandeur, pas des lignes."""
 import os, re, subprocess, sys, zlib
@@ -106,7 +107,9 @@ SIMD = {
 # langage et opérations génériques).
 X86 = {
     "c": r"_mm\d*_\w+", "cpp": r"_mm\d*_\w+", "rust": r"_mm\d*_\w+",
-    "go": r"\barchsimd\.\w+",  # le paquet n'existe que pour amd64
+    # simd/archsimd a aussi des types de 128 bits pour arm64 et wasm ; ceux que le portage emploie (256 et 512 bits,
+    # ClearAVXUpperBits) n'existent que pour amd64 (vérifié sur les sources de Go 1.27.3)
+    "go": r"\barchsimd\.\w+",
     "csharp": r"\b(Avx512\w*|Avx2|Sse\w*)\.\w+",
     "zig": r"\basm\b",
     "d": r"__builtin_ia32_\w+",
