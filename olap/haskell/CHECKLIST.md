@@ -1,13 +1,13 @@
 # Haskell : liste de contrôle ([`SPEC.md`](../SPEC.md), 8)
 
 * **Chaîne** : GHC 9.14.1, backend LLVM (`-fllvm`, LLVM 18), `-O2 -mbmi2 -threaded` ; au niveau spécialisé, en
-  plus : `-mavx512f -optlc=-mattr=+avx512bw,+avx512dq,+avx512vl`.
+  plus : `-mavx512f -mfma -optlc=-mattr=+avx512bw,+avx512dq,+avx512vl`.
 * **Bibliothèques tierces** : aucune (`base` et `bytestring`, livrés avec GHC).
 * **Niveaux** : portable (`Portable.hs`) et spécialisé (`Special.hs`), compilés l'un ou l'autre sous le nom
-  `Level`. **Le niveau spécialisé est réduit** : les primitives vectorielles de GHC s'arrêtent à l'arithmétique.
-  Spécialisés : la recherche de sous-chaîne (64 positions à la fois) et le préchargement. Non spécialisés, faute de
-  primitives : le décodage (pas de permutation ni de décalage), la sélection (pas de compression), l'agrégation de
-  T1 (pas de masque) et la répartition (pas d'écriture non temporelle).
+  `Level`. **Le niveau spécialisé est réduit** : les primitives vectorielles de GHC s'arrêtent presque à
+  l'arithmétique. Spécialisés : la recherche de sous-chaîne (64 positions à la fois), le préchargement et le produit
+  scalaire de VK. Non spécialisés : le décodage (ni permutation par une variable, ni décalage), la sélection (pas de
+  compression), l'agrégation de T1 (pas de masque) et la répartition (pas d'écriture non temporelle).
 * **Échappatoires** : toute la mémoire des données est hors du tas du ramasse-miettes, lue et écrite par adresse
   (`Ptr`, `peekByteOff`, `pokeByteOff`, `peekElemOff`) ; fonctions de la bibliothèque C importées
   (`foreign import ccall unsafe` : `posix_memalign`, `madvise`, `memcmp`, `memset`, `memcpy`) ; primitives non
@@ -19,8 +19,8 @@
 | Calcul d'expressions | décodage par routines spécialisées par largeur | routines écrites par un programme (`gen_unpack.hs`) : les mots du groupe sont lus, puis ses 64 valeurs écrites ; le backend LLVM les vectorise |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence, aux deux niveaux : les primitives vectorielles n'ont pas de décalage de voies, la somme préfixe reste scalaire |
-| Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs stricts ; LLVM ne les assemble que deux par deux (quatre registres de deux composantes), sans fusion : son vectoriseur part de la dernière addition de la réduction, comme pour D, Odin, Swift et Chapel avant leur écriture en deux temps (VK portable à 3,7 × C). Essayé après la campagne du 1er décembre, sans gain, C pour témoin : construire pour AVX2 ou AVX-512 avec FMA au lieu de `-mbmi2` seul (0,66 et 0,67 s à quatre fils, contre 0,67) ; l'écriture en deux temps, à huit ou seize voies, fusionnée ou non (de 2,6 à 4,6 s à un fil, contre 2,2 : le code produit est alors scalaire ; GHC donne à LLVM des adresses sous forme d'entiers, sans qu'il soit établi que ce soit la cause) ; seize accumulateurs (3,2 s) ; la multiplication-addition fusionnée, `fmaddFloat#` avec `-mfma` (3,3 s à huit voies, 4,1 à seize). Au niveau spécialisé, `FloatX16#` : huit produits et sept sommes (pas de fusion parmi les primitives vectorielles), puis les seize voies sortent du registre et s'additionnent par moitiés (0,83 s à un fil ; C : 0,52 s) |
-| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | le langage n'a pas de quoi dire que deux adresses ne se recouvrent pas. Essayé au niveau spécialisé : la requête chargée une fois par tranche dans huit registres, par une lecture ordonnée ; aucun gain (0,80 s contre 0,79), le temps étant ailleurs (multiplication et addition séparées, seize voies sorties du registre une à une). Non retenu. Au niveau portable, LLVM n'assemble que des registres de deux composantes : pas de registres où garder 128 composantes |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs stricts ; LLVM ne les assemble que deux par deux (quatre registres de deux composantes), sans fusion : son vectoriseur part de la dernière addition de la réduction, comme pour D, Odin, Swift et Chapel avant leur écriture en deux temps (VK portable à 3,7 × C). Essayé après la campagne du 1er décembre, sans gain, C pour témoin : construire pour AVX2 ou AVX-512 avec FMA au lieu de `-mbmi2` seul (0,66 et 0,67 s à quatre fils, contre 0,67) ; l'écriture en deux temps, à huit ou seize voies, fusionnée ou non (de 2,6 à 4,6 s à un fil, contre 2,2 : le code produit est alors scalaire ; GHC donne à LLVM des adresses sous forme d'entiers, sans qu'il soit établi que ce soit la cause) ; seize accumulateurs (3,2 s) ; la multiplication-addition fusionnée, `fmaddFloat#` avec `-mfma` (3,3 s à huit voies, 4,1 à seize). Au niveau spécialisé, `FloatX16#` : un produit et sept multiplications-additions fusionnées (`fmaddFloatX16#`), puis la réduction par moitiés dans le registre, par quatre permutations à indices constants (`shuffleFloatX16#`). Jusqu'au 2 décembre le portage ignorait ces deux primitives, que `GHC.Prim` exporte et que `GHC.Exts` ne reprend pas : huit produits, sept sommes, seize voies sorties une à une (VK à 1,60 × C à quatre fils ; 1,10 depuis, mesuré à part). Essai, à un fil : fusion seule, 0,81 s contre 0,80 ; réduction dans le registre seule, 0,70 ; les deux, 0,55 (C : 0,50) |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | le langage n'a pas de quoi dire que deux adresses ne se recouvrent pas. Essayé au niveau spécialisé : la requête chargée une fois par tranche dans huit registres, par une lecture ordonnée ; aucun gain (0,80 s contre 0,79), le temps étant ailleurs (multiplication et addition séparées, seize voies sorties du registre une à une). Non retenu ; l'essai date d'avant la correction du produit lui-même (ligne précédente) et n'a pas été refait. Au niveau portable, LLVM n'assemble que des registres de deux composantes : pas de registres où garder 128 composantes |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; les boucles d'expressions restent scalaires |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
@@ -65,10 +65,17 @@
 
 **Ce que le niveau spécialisé a appris** (30 novembre 2026, v7.2).
 
-* GHC 9.14 a les vecteurs jusqu'à 512 bits, avec pour toute opération : lire, écrire, diffuser une valeur, bâtir et
-  défaire un vecteur, ajouter, soustraire, multiplier, diviser, prendre le reste. Ni comparaison, ni masque, ni
-  opération sur les bits, ni décalage, ni permutation, ni compression, ni réduction d'un vecteur à un entier ; pas
-  d'écriture non temporelle. Quatre des six spécialisations de la référence ne s'écrivent pas.
+* GHC 9.14 a les vecteurs jusqu'à 512 bits. `GHC.Exts` en donne : lire, écrire, diffuser une valeur, bâtir et
+  défaire un vecteur, ajouter, soustraire, multiplier, diviser, prendre le reste. `GHC.Prim` y ajoute le minimum, le
+  maximum, la multiplication-addition fusionnée et la permutation de deux vecteurs à indices constants, que le
+  portage n'a trouvés que le 2 décembre, par une relecture. Ni comparaison, ni masque, ni opération sur les bits, ni
+  décalage, ni permutation par une variable, ni compression, ni réduction d'un vecteur à un entier ; pas d'écriture
+  non temporelle. Quatre des six spécialisations de la référence ne sont pas écrites ; avec les permutations à
+  indices constants, le quotient et le reste par des puissances de deux, le décodage s'écrirait peut-être : non
+  essayé.
+* Le niveau portable construit pour le jeu d'instructions de la machine (témoin `haskell_native`, mesuré à part le
+  2 décembre) ne gagne rien : 1,03 fois le temps du portage en moyenne géométrique des douze requêtes, de 0,94
+  (T6) à 1,16 (T1). Le build garde `-mbmi2` seul.
 * **Une comparaison s'obtient par un quotient.** `x = c` si et seulement si `(255 - (x - c)) quot 255` vaut 1 : écrit
   ainsi sur 64 octets, LLVM en fait une comparaison vectorielle (`vpcmpeqb` vers un masque), et le produit de deux
   résultats un « et ». C'est ce qui permet la recherche de sous-chaîne à 64 positions par pas ; les candidates

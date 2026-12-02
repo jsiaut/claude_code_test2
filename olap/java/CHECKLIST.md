@@ -37,7 +37,9 @@
 **Manques.**
 
 * Pas de types valeur ni de pointeurs : tables, tuples et tampons sont des octets hors tas lus par décalages.
-* Le compilateur à la volée ne vectorise pas le décodage : il est scalaire au niveau portable.
+* Le compilateur à la volée ne vectorise pas le décodage : il est scalaire au niveau portable. Il a pourtant un
+  vectoriseur de boucles : coupé (`-XX:-UseSuperWord`), T1 perd 14 % au niveau portable, VK et les dix autres
+  requêtes ne bougent pas (essai du 2 décembre, à quatre fils).
 * Niveau spécialisé : l'API vectorielle donne le décodage, la sélection, l'agrégation de T1, la recherche de
   sous-chaîne, et les expressions et hachages par vecteur ; elle n'a ni écriture non temporelle ni préchargement : la répartition et les sondes restent celles
   du niveau portable.

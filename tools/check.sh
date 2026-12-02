@@ -4,14 +4,17 @@
 #
 #   1. analyse : olap/tools/analyze.py recalcule le rapport et l'analyse de la campagne publiée (results/olap_f) ; ils
 #      doivent être identiques, à l'octet près, à ceux du dépôt ;
-#   2. résultats : chaque processus retenu de la campagne a rendu, à chaque exécution, l'empreinte du résultat de
-#      référence de sa requête (olap/expected/full) ;
+#   2. résultats : chaque processus retenu de la campagne publiée et de la campagne des témoins (results/witness) a
+#      rendu, à chaque exécution, l'empreinte du résultat de référence de sa requête (olap/expected/full) ;
 #   3. implémentations : chaque répertoire de olap/ qui a un build.sh a sa liste de contrôle (sauf la référence C, que
 #      décrit la spécification) ; le relevé de la taille du code (results/olap_f/code.md) est celui que redonne
-#      olap/tools/count.py ; le relevé ARM (results/olap_f/arm.md), que le garde-fou ne refait pas puisqu'il compile,
-#      porte les mêmes comptes de primitives ;
-#   4. README : chaque ligne du classement du rapport, du relevé de la taille du code et du relevé ARM s'y retrouve
-#      telle quelle.
+#      olap/tools/count.py, hors la colonne des octets compressés, qui dépend de la bibliothèque zlib que Python lie ;
+#      le relevé ARM (results/olap_f/arm.md), que le garde-fou ne refait pas puisqu'il compile, porte les mêmes comptes
+#      de primitives ;
+#   4. à côté : le tableau des témoins (results/witness/witness.md) et celui des campagnes réunies (results/pool.md)
+#      sont ceux que redonnent olap/tools/witness.py et olap/tools/pool.py ;
+#   5. README : chaque ligne du classement du rapport, du classement au meilleur niveau, des deux relevés, du tableau
+#      des témoins et de celui des campagnes réunies s'y retrouve telle quelle.
 #
 # Usage : sh tools/check.sh. Demande Python avec numpy à la version de olap/tools/requirements.txt (variable
 # OLAP_PYTHON, sinon /opt/olap-venv/bin/python). Quelques secondes.
@@ -20,6 +23,8 @@ cd "$(dirname "$0")/.."
 export PYTHONDONTWRITEBYTECODE=1
 PY=${OLAP_PYTHON:-/opt/olap-venv/bin/python}
 C=results/olap_f
+W=results/witness
+POOL="results/olap_c results/olap_d results/olap_e results/olap_f"
 QUERIES=12
 fail=0
 ok() { echo "  ok     $1"; }
@@ -27,21 +32,22 @@ ko() { echo "  ÉCHEC  $1"; fail=1; }
 
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
-W=$T/$(basename $C)
+D=$T/$(basename $C)
 
 echo "1. analyse"
-mkdir "$W"
-cp $C/raw.jsonl $C/calib.json "$W/"
-if $PY olap/tools/analyze.py "$W" > /dev/null 2> "$T/analyze.err"; then
+mkdir "$D"
+cp $C/raw.jsonl $C/calib.json "$D/"
+if $PY olap/tools/analyze.py "$D" > /dev/null 2> "$T/analyze.err"; then
   for f in report.md analysis.json; do
-    if cmp -s "$W/$f" $C/$f; then ok "$C/$f : recalculé à l'identique"; else ko "$C/$f diffère de son recalcul"; fi
+    if cmp -s "$D/$f" $C/$f; then ok "$C/$f : recalculé à l'identique"; else ko "$C/$f diffère de son recalcul"; fi
   done
 else
   ko "analyze.py : $(tail -1 "$T/analyze.err")"
 fi
 
 echo "2. résultats"
-if $PY - $C $QUERIES > "$T/sums.out" 2>&1 << 'EOF'
+for campaign in $C $W; do
+  if $PY - $campaign $QUERIES > "$T/sums.out" 2>&1 << 'EOF'
 import json, os, sys
 def fnv1a(b):
     h = 0xCBF29CE484222325
@@ -60,7 +66,8 @@ for r in map(json.loads, open(os.path.join(sys.argv[1], "raw.jsonl"))):
 print(f"{n} processus, {len(want)} requêtes")
 sys.exit(1 if bad or len(want) != int(sys.argv[2]) else 0)
 EOF
-then ok "empreintes de référence : $(cat "$T/sums.out")"; else ko "empreintes : $(tail -1 "$T/sums.out")"; fi
+  then ok "$campaign, empreintes de référence : $(cat "$T/sums.out")"; else ko "$campaign, empreintes : $(tail -1 "$T/sums.out")"; fi
+done
 
 echo "3. implémentations"
 n=0
@@ -70,8 +77,10 @@ for b in olap/*/build.sh; do
   [ "$d" = olap/c ] || [ -f "$d/CHECKLIST.md" ] || ko "$d : pas de liste de contrôle"
 done
 ok "$n implémentations"
-if $PY olap/tools/count.py > "$T/code.md" 2> "$T/count.err" && cmp -s "$T/code.md" $C/code.md; then
-  ok "$C/code.md : recalculé à l'identique"
+uncompressed() { awk -F'|' -v OFS='|' '{ $6 = ""; print }' "$1"; }  # sans la colonne des octets compressés
+if $PY olap/tools/count.py > "$T/code.md" 2> "$T/count.err" \
+   && [ "$(uncompressed "$T/code.md")" = "$(uncompressed $C/code.md)" ]; then
+  ok "$C/code.md : recalculé à l'identique, hors octets compressés"
 else
   ko "$C/code.md diffère du relevé de count.py"
 fi
@@ -83,16 +92,34 @@ else
   ko "$C/arm.md ne porte pas les comptes de $C/code.md : refaire olap/tools/arm.py"
 fi
 
-echo "4. README"
+echo "4. à côté"
+if $PY olap/tools/witness.py $W > "$T/witness.md" 2> "$T/witness.err" && cmp -s "$T/witness.md" $W/witness.md; then
+  ok "$W/witness.md : recalculé à l'identique"
+else
+  ko "$W/witness.md diffère de son recalcul"
+fi
+if $PY olap/tools/pool.py $POOL > "$T/pool.md" 2> "$T/pool.err" && cmp -s "$T/pool.md" results/pool.md; then
+  ok "results/pool.md : recalculé à l'identique"
+else
+  ko "results/pool.md diffère de son recalcul"
+fi
+
+echo "5. README"
 in_readme() { # $1 : lignes à retrouver ; $2 : ce qu'elles sont
   miss=$(while IFS= read -r line; do grep -qF -- "$line" README.md || echo x; done < "$1" | wc -l)
   if [ -s "$1" ] && [ "$miss" -eq 0 ]; then ok "$2 : repris tel quel"; else ko "$2 : $miss ligne(s) manquent au README"; fi
 }
-sed -n '/^## Classement/,/^Marches\|^Aucune marche/p' $C/report.md | grep '^| *[0-9]' > "$T/rank.rows"
+sed -n '/^## Classement : /,/^Marches\|^Aucune marche/p' $C/report.md | grep '^| *[0-9]' > "$T/rank.rows"
 in_readme "$T/rank.rows" "classement du rapport"
+sed -n '/^## Classement au meilleur niveau/,/^## Temps/p' $C/report.md | grep '^| *[0-9]' > "$T/best.rows"
+in_readme "$T/best.rows" "classement au meilleur niveau"
 grep '^| [a-z]' $C/code.md > "$T/code.rows"
 in_readme "$T/code.rows" "relevé de la taille du code"
 grep '^| [a-z]' $C/arm.md > "$T/arm.rows"
 in_readme "$T/arm.rows" "relevé ARM"
+sed -n '/^## Témoins/,/^## Rapport/p' $W/witness.md | grep '^| [A-Z]' | grep -v '^| Implémentation' > "$T/witness.rows"
+in_readme "$T/witness.rows" "tableau des témoins"
+grep '^| [A-Z]' results/pool.md | grep -v '^| Langage' > "$T/pool.rows"
+in_readme "$T/pool.rows" "campagnes réunies"
 
 if [ $fail -eq 0 ]; then echo "conforme"; else echo "NON CONFORME"; exit 1; fi

@@ -45,7 +45,11 @@
 **Manques.**
 
 * Pas de vectorisation automatique : le décodage, les boucles d'expressions et la sélection restent scalaires. C'est
-  l'essentiel de l'écart : T1 à 2,4 fois le temps de C, T6 à 1,7, C36 à 1,9.
+  l'essentiel de l'écart : T1 à 2,4 fois le temps de C, T6 à 1,7, C36 à 1,9. Le compilateur a un vectoriseur
+  expérimental, par blocs (`-vectorize`), que le portage n'emploie pas. Essayé le 2 décembre, mesures alternées à
+  quatre fils : VK 0,93 fois le temps (0,98 à un fil), T1 0,86 dans une mesure bruitée, T6 1,06, T9 0,99 ; rien de
+  net, et le niveau spécialisé ne se compile plus avec l'option. OxCaml 5.4.0+ox9, sorti depuis, n'est pas
+  mesuré.
 * Les entiers du langage ont 63 bits et une marque : les mots de 64 bits des données passent par un type non boxé,
   et chaque accès à un tableau ou à une adresse remet ou retire la marque. La boucle d'agrégation de T1 compte une
   trentaine d'instructions par ligne, contre dix-sept en C.

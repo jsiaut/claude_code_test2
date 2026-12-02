@@ -1,12 +1,16 @@
 # Go : liste de contrôle ([`SPEC.md`](../SPEC.md), 8)
 
 * **Chaîne** : go 1.27.3, `GOAMD64=v4`. Niveau spécialisé : `GOEXPERIMENT=simd` (paquet `simd/archsimd`,
-  expérimental).
+  expérimental). Ce paquet a aussi des types de 128 bits pour arm64 et pour wasm ; le portage emploie ceux de 256
+  et de 512 bits, qu'il n'a que pour amd64. Un paquet `simd` portable, à largeur de vecteur indifférente, existe à
+  côté, expérimental lui aussi : non essayé.
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable et spécialisé, ce dernier incomplet (voir les manques).
 * **Échappatoires** : `unsafe` (pointeurs et tranches sur la mémoire hors tas des colonnes, des arènes, des tables
   et des tampons) ; mémoire hors tas par `syscall.Mmap` et `syscall.Madvise`. Les vérifications de bornes restent
-  là où le code passe par des tranches ; aucune option ne les coupe.
+  là où le code passe par des tranches. Une option les coupe (`-gcflags=all=-B`), que le portage n'emploie pas :
+  mesurée à part le 2 décembre (témoin `go_nobounds`), elle ne change rien, 0,99 fois le temps en moyenne
+  géométrique des douze requêtes ([`docs/V7.md`](../../docs/V7.md), 32).
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -42,3 +46,6 @@
 * Le code scalaire que le compilateur écrit en SSE (mises à zéro, copies) est lent tant que les registres AVX sont
   en usage : chaque primitive vectorielle finit par `ClearAVXUpperBits`, et réduit ses accumulateurs sans passer par
   la mémoire (mesuré : T1 spécialisé de 556 à 354 ms à un fil).
+* Avec un profil des douze requêtes (`-pgo`, témoin `go_pgo`), mesuré à part le 2 décembre : 0,94 fois le temps du
+  portage en moyenne géométrique ; C4 0,86, T1 0,87, T6 et T18 0,89. Le compilateur intègre alors en ligne les
+  appels chauds. Le banc n'emploie de profil pour aucun portage : la mesure reste à côté.

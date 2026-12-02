@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Analyse d'une campagne du banc OLAP (docs/V7.md, 10, 20 et 29) : note, incertitude, colonnes « à côté ».
+"""Analyse d'une campagne du banc OLAP (docs/V7.md, 10, 20, 29 et 31) : note, incertitude, colonnes « à côté ».
 
 Usage : analyze.py <répertoire de la campagne> [--variants=20000] [--seed=7]
 
@@ -7,14 +7,18 @@ Lit raw.jsonl et calib.json (campaign.py) ; écrit dans le répertoire de la cam
 analysis.json (les mêmes nombres). Rien n'est mesuré ici.
 
 Temps d'une cellule : médiane, sur les passes, du temps médian de chaque processus. Débit : lignes de la table de
-faits par seconde (pour VK : couples d'une requête et d'un vecteur). Note d'un langage : moyenne géométrique des débits des requêtes, niveau portable, tous cœurs ; elle fixe
-l'ordre. Incertitude : chaque variante tire, pour chaque cellule, autant de processus qu'elle en a, avec remise, et
-prend leur médiane ; puis un jeu de poids, à parts égales entre trois familles (poids de chaque requête tiré
+faits par seconde (pour VK : couples d'une requête et d'un vecteur). Note d'un langage : moyenne géométrique des
+débits des requêtes, niveau portable, tous cœurs ; elle fixe l'ordre.
+Incertitude : chaque variante tire, pour chaque requête, autant de passes qu'il y en a, avec remise, les mêmes pour
+tous les langages (tirage apparié : les cellules d'une requête mesurées dans la même passe partagent l'état de la
+machine, et ce qu'elles ont en commun n'est pas du bruit entre langages) ; le temps d'une cellule y est la médiane de
+ses processus tirés. Puis un jeu de poids, à parts égales entre trois familles (poids de chaque requête tiré
 uniformément entre 0,5 et 1,5 ; TPC-H et ClickBench à égalité, VK gardant son poids d'une requête ; une requête
-retirée). Rang plausible : du 5e au 95e
-centile du rang. Devance le suivant : part des variantes où un langage a une meilleure note que le suivant de l'ordre
-publié. Marche : entre deux voisins quand chaque langage au-dessus devance chaque langage au-dessous dans 95 % des
-variantes au moins.
+retirée). Rang plausible : du 5e au 95e centile du rang. Devance le suivant : part des variantes où un langage a une
+meilleure note que le suivant de l'ordre publié. Marche : entre deux voisins quand chaque langage au-dessus devance
+chaque langage au-dessous dans 95 % des variantes au moins.
+Classement au meilleur niveau disponible, à côté de la note : le niveau spécialisé quand le langage en a un, le
+portable sinon ; mêmes variantes.
 Le froid (docs/V7.md, 29, points 6 et 13), quand la campagne l'a relevé : première exécution du processus rapportée
 à son temps à chaud, et démarrage, durée du processus moins la somme de ses exécutions."""
 import json, math, os, statistics, sys
@@ -28,6 +32,8 @@ NAMES = {"c": "C", "cpp": "C++", "rust": "Rust", "zig": "Zig", "go": "Go", "java
          "ada": "Ada", "pascal": "Pascal", "d": "D", "nim": "Nim", "odin": "Odin", "c3": "C3", "swift": "Swift", "julia": "Julia",
          "oxcaml": "OxCaml", "haskell": "Haskell", "chapel": "Chapel", "mojo": "Mojo", "duckdb": "DuckDB", "clickhouse": "ClickHouse", "faiss": "FAISS"}
 STEP = 0.95
+DRIFT = 1.25  # dérive signalée : une cellule dont l'échauffement n'a pas suffi
+LEVEL_NAMES = {"p": "portable", "s": "spécialisé", "-": "moteur"}
 
 
 def fr(x, nd=2):
@@ -48,7 +54,7 @@ def opt(name, default):
 
 
 def load(out):
-    cells, rss, base, cold, stamps, bad, retried = {}, {}, {}, {}, set(), 0, 0
+    cells, rss, base, cold, drift, stamps, bad, retried = {}, {}, {}, {}, {}, set(), 0, 0
     for r in map(json.loads, open(os.path.join(out, "raw.jsonl"))):
         if not r["ok"]:
             if r.get("error") == "vol de temps":
@@ -62,10 +68,14 @@ def load(out):
         base[k] = r.get("base_rss_kb") or 0
         if "first" in r:  # première exécution rapportée au temps à chaud ; démarrage, en secondes
             cold.setdefault(k, {})[r["pass"]] = (r["first"] / r["median"], r["wall"] - r["exec"])
+        third = len(r["times"]) // 3
+        if third >= 2:  # dérive pendant la mesure : médiane du premier tiers des répétitions sur celle du dernier
+            drift.setdefault(k, []).append(statistics.median(r["times"][:third]) / statistics.median(r["times"][-third:]))
         stamps.add((str(r["machine"]), r["cpu"], r["boot_id"]))
     cells = {k: [v[p] for p in sorted(v)] for k, v in cells.items()}
     cold = {k: tuple(statistics.median(x[j] for x in v.values()) for j in (0, 1)) for k, v in cold.items()}
-    return cells, rss, base, cold, stamps, bad, retried
+    drift = {k: statistics.median(v) for k, v in drift.items()}
+    return cells, rss, base, cold, drift, stamps, bad, retried
 
 
 def geo(v):
@@ -75,7 +85,7 @@ def geo(v):
 def main():
     out = sys.argv[1]
     n_var, seed = int(opt("variants", "20000")), int(opt("seed", "7"))
-    cells, rss, base, cold, stamps, bad, retried = load(out)
+    cells, rss, base, cold, drift, stamps, bad, retried = load(out)
     med = {k: statistics.median(v) for k, v in cells.items()}
     QUERIES = [q for q in ALL_QUERIES if any(k[3] == q for k in med)]  # les requêtes que la campagne a mesurées
     count = NUMBER.get(len(QUERIES), str(len(QUERIES)))
@@ -96,14 +106,23 @@ def main():
     engines.sort(key=lambda e: -(rate(e, "-", top) or 0))
     ranked = [e for e in engines if rate(e, "-", top) is not None]  # les moteurs qui savent toutes les requêtes
 
-    # variantes : rééchantillonnage des processus de chaque cellule, puis poids des requêtes
+    # variantes : pour chaque requête, des passes tirées avec remise, les mêmes pour tous les langages ; puis les poids
     rng = np.random.default_rng(seed)
-    logr = np.empty((n_var, len(order), len(QUERIES)))
-    for a, i in enumerate(order):
-        for b, q in enumerate(QUERIES):
-            v = np.array(cells[(i, "p", top, q)])
-            draw = v[rng.integers(0, len(v), size=(n_var, len(v)))]
-            logr[:, a, b] = np.log(ROWS[q[0]] / np.median(draw, axis=1))
+    npass = max(len(v) for v in cells.values())
+    passes = rng.integers(0, npass, size=(n_var, len(QUERIES), npass))
+
+    def draw(names, level_of):
+        """Logarithme du débit de chaque langage sur chaque requête, dans chaque variante."""
+        out = np.empty((n_var, len(names), len(QUERIES)))
+        for a, i in enumerate(names):
+            for b, q in enumerate(QUERIES):
+                v = np.array(cells[(i, level_of[i], top, q)])
+                # une cellule à qui il manque une passe ne peut pas être appariée : ses processus sont tirés à part
+                d = v[passes[:, b, :]] if len(v) == npass else v[rng.integers(0, len(v), size=(n_var, len(v)))]
+                out[:, a, b] = np.log(ROWS[q[0]] / np.median(d, axis=1))
+        return out
+
+    logr = draw(order, {i: "p" for i in order})
     family = rng.integers(0, 3, size=n_var)
     w = rng.uniform(0.5, 1.5, size=(n_var, len(QUERIES)))
     # TPC-H et ClickBench à égalité : la moitié du poids de chaque côté ; une autre requête (VK) garde le sien
@@ -117,23 +136,42 @@ def main():
         w[n] = 1.0
         w[n, dropped[n]] = 0.0
     w /= w.sum(axis=1, keepdims=True)
-    s = np.einsum("nlq,nq->nl", logr, w)
-    rank = (-s).argsort(axis=1).argsort(axis=1) + 1  # rang de chaque langage dans chaque variante
-    lo = np.quantile(rank, 0.05, axis=0, method="inverted_cdf").astype(int)
-    hi = np.quantile(rank, 0.95, axis=0, method="inverted_cdf").astype(int)
-    beats = (s[:, :, None] > s[:, None, :]).mean(axis=0)  # beats[a][b] : part des variantes où a devance b
-    steps = [k for k in range(len(order) - 1) if beats[: k + 1, k + 1:].min() >= STEP]
+
+    def spread(logrates):
+        """Rang plausible de chaque langage, part des variantes où l'un devance l'autre, marches."""
+        s = np.einsum("nlq,nq->nl", logrates, w)
+        rank = (-s).argsort(axis=1).argsort(axis=1) + 1  # rang de chaque langage dans chaque variante
+        lo = np.quantile(rank, 0.05, axis=0, method="inverted_cdf").astype(int)
+        hi = np.quantile(rank, 0.95, axis=0, method="inverted_cdf").astype(int)
+        beats = (s[:, :, None] > s[:, None, :]).mean(axis=0)  # beats[a][b] : part des variantes où a devance b
+        return lo, hi, beats, [k for k in range(logrates.shape[1] - 1) if beats[: k + 1, k + 1:].min() >= STEP]
+
+    lo, hi, beats, steps = spread(logr)
     floor, floors = 1, []
     for k in range(len(order)):
         floors.append(floor)
         if k in steps:
             floor += 1
 
+    # à côté de la note : le meilleur niveau disponible de chaque langage, dans les mêmes variantes
+    best_level = {i: "s" if rate(i, "s", top) is not None else "p" for i in order}
+    best_score = {i: rate(i, best_level[i], top) for i in order}
+    best_order = sorted(order, key=lambda i: -best_score[i])
+    best_lo, best_hi, _, _ = spread(draw(best_order, best_level))
+
+    # part de la variance entre passes commune au groupe (les cellules d'une requête mesurées dans la même passe)
+    common = {}
+    for nt in threads:
+        t = np.array([[cells[(i, "p", nt, q)] for q in QUERIES] for i in order if all(len(cells[(i, "p", nt, q)]) == npass
+                                                                                         for q in QUERIES)])
+        if npass > 1 and len(t) > 1:
+            res = np.log(t) - np.log(t).mean(axis=2, keepdims=True)
+            common[nt] = float(len(t) * (res.mean(axis=0) ** 2).sum() / (res ** 2).sum())
+
     L = []
     p = L.append
     name = lambda i: NAMES.get(i, i)  # noqa: E731
     cell = lambda x, nd=0: "" if x is None else fr(x, nd)  # noqa: E731
-    npass = max(len(v) for v in cells.values())
     p(f"# Campagne {os.path.basename(os.path.normpath(out))} : analyse\n")
     p(f"*Écrit par `olap/tools/analyze.py` ; {n_var} variantes, graine {seed}. Ne pas modifier à la main.*\n")
     p(f"## Classement : niveau portable, {top} fils\n")
@@ -156,6 +194,16 @@ def main():
     weakest = sorted(((beats[a, b], order[a], order[b]) for a in range(len(order)) for b in range(a + 1, len(order))))[:5]
     p("Paires les moins départagées de l'ordre publié (le premier devance le second dans la part indiquée des variantes) : "
       + " ; ".join(f"{name(a)} et {name(b)}, {100 * x:.0f} %" for x, a, b in weakest) + ".\n")
+
+    p(f"## Classement au meilleur niveau disponible : {top} fils\n")
+    p("À côté de la note : le niveau spécialisé quand le langage en a un, le portable sinon ; mêmes variantes. Les niveaux "
+      "spécialisés n'ont pas la même étendue partout : ce classement ne remplace pas celui de la note.\n")
+    p(f"| Rang | Langage | Niveau | Débit, {top} fils | Temps rapporté au premier | Rang plausible | Rang de la note |")
+    p("|---:|---|---|---:|---:|---|---:|")
+    for k, i in enumerate(best_order):
+        p(f"| {k + 1} | {name(i)} | {'spécialisé' if best_level[i] == 's' else 'portable'} | {fr(best_score[i], 0)} | "
+          f"{fr(best_score[best_order[0]] / best_score[i])} | {best_lo[k]} à {best_hi[k]} | {order.index(i) + 1} |")
+    p("")
 
     for nt in sorted(threads, reverse=True):
         p(f"## Temps par requête : niveau portable, {fils(nt)}\n")
@@ -274,21 +322,33 @@ def main():
     noise = (f" Écart entre passes d'une même cellule (étendue rapportée à la médiane) : médiane "
              f"{fr(100 * statistics.median(spread), 1)} %, neuvième décile {fr(100 * float(np.quantile(spread, 0.9)), 1)} %, "
              f"maximum {fr(100 * max(spread), 1)} %.") if spread else ""
+    shared = (" Part de la variance entre passes commune au groupe (les cellules du niveau portable d'une requête, mesurées "
+              "dans la même passe) : " + " ; ".join(f"{fr(100 * common[nt], 0)} % à {fils(nt)}" for nt in sorted(common, reverse=True))
+              + ".") if common else ""
     p(f"{fr(sum(len(v) for v in cells.values()), 0)} processus retenus sur {len(cells)} cellules, {npass} passe(s) ; {bad} en échec, "
-      f"{retried} refaits pour vol de temps.{noise} Machine(s) : "
+      f"{retried} refaits pour vol de temps.{noise}{shared} Machine(s) : "
       + ", ".join(sorted(f"{m} ({c}, démarrage {b[:8]})" for m, c, b in stamps)) + ".")
+    drifting = sorted(((v, k) for k, v in drift.items() if v >= DRIFT), reverse=True)
+    if drifting:
+        p(f"\nCellules encore en train d'accélérer pendant la mesure (médiane du premier tiers des répétitions sur celle "
+          f"du dernier tiers, médiane des passes ; au moins {fr(DRIFT)}) : "
+          + " ; ".join(f"{name(k[0])}, {LEVEL_NAMES[k[1]]}, {fils(k[2])}, {k[3].upper()} : {fr(v)}" for v, k in drifting) + ".")
     incomplete = sorted(k for k, v in cells.items() if len(v) < npass)
     if incomplete:
         p(f"\nCellules à moins de {npass} passes : " + ", ".join("/".join(map(str, k)) for k in incomplete) + ".")
     open(os.path.join(out, "report.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
 
-    js = {"variants": n_var, "seed": seed, "threads": threads, "order": order, "steps": [order[k] for k in steps],
+    js = {"variants": n_var, "seed": seed, "paired": True, "threads": threads, "order": order, "steps": [order[k] for k in steps],
           "languages": {i: {"rank": k + 1, "score": score[i], "ratio_to_first": score[order[0]] / score[i],
                             "rank_low": int(lo[k]), "rank_high": int(hi[k]), "floor": floors[k],
                             "beats_next": float(beats[k, k + 1]) if k + 1 < len(order) else None,
                             "portable_1": rate(i, "p", 1), "special_top": rate(i, "s", top), "special_1": rate(i, "s", 1)}
                         for k, i in enumerate(order)},
           "beats": {order[a]: {order[b]: float(beats[a, b]) for b in range(len(order)) if b != a} for a in range(len(order))},
+          "best_level": {i: {"rank": k + 1, "level": best_level[i], "score": best_score[i], "rank_low": int(best_lo[k]),
+                             "rank_high": int(best_hi[k])} for k, i in enumerate(best_order)},
+          "common_variance": {str(nt): common[nt] for nt in sorted(common)},
+          "drifting": {"/".join(map(str, k)): v for v, k in drifting},
           "engines": {e: {str(nt): rate(e, "-", nt) for nt in threads} for e in ranked}, "criterion_worst": worst,
           "times": {"/".join(map(str, k)): v for k, v in sorted(med.items())}}
     if without:

@@ -8,32 +8,59 @@ Débit en millions de lignes par seconde : moyenne géométrique des douze requ�
 
 | Rang | Langage | Débit, portable, 4 fils | Temps rapporté au premier | Rang plausible | Devance le suivant | Étage | Portable, 1 fil | Spécialisé, 4 fils | Spécialisé, 1 fil |
 |---:|---|---:|---:|---|---:|---:|---:|---:|---:|
-| 1 | Odin | 325 | 1,00 | 1 à 7 | 47 % | 1 | 81 | 426 | 111 |
-| 2 | C3 | 323 | 1,01 | 1 à 6 | 48 % | 1 | 82 | 401 | 104 |
-| 3 | C | 322 | 1,01 | 1 à 5 | 62 % | 1 | 81 | 433 | 113 |
-| 4 | C++ | 321 | 1,01 | 1 à 6 | 78 % | 1 | 83 | 436 | 111 |
-| 5 | D | 317 | 1,03 | 2 à 8 | 81 % | 1 | 81 | 439 | 111 |
-| 6 | Swift | 315 | 1,03 | 4 à 10 | 59 % | 1 | 79 | 434 | 111 |
-| 7 | Mojo | 314 | 1,04 | 4 à 12 | 57 % | 1 | 80 | 428 | 110 |
-| 8 | Chapel | 311 | 1,04 | 5 à 11 | 53 % | 1 | 78 | 448 | 114 |
-| 9 | Fortran | 311 | 1,04 | 5 à 12 | 63 % | 1 | 77 |  |  |
-| 10 | Rust | 310 | 1,05 | 6 à 13 | 46 % | 1 | 77 | 433 | 111 |
-| 11 | Nim | 309 | 1,05 | 6 à 13 | 89 % | 1 | 78 | 428 | 111 |
-| 12 | Ada | 304 | 1,07 | 10 à 14 | 35 % | 1 | 76 | 414 | 108 |
-| 13 | Zig | 304 | 1,07 | 9 à 14 | 86 % | 1 | 76 | 424 | 111 |
-| 14 | Julia | 298 | 1,09 | 12 à 14 | 100 % | 1 | 78 | 411 | 110 |
+| 1 | Odin | 325 | 1,00 | 1 à 6 | 46 % | 1 | 81 | 426 | 111 |
+| 2 | C3 | 323 | 1,01 | 1 à 5 | 48 % | 1 | 82 | 401 | 104 |
+| 3 | C | 322 | 1,01 | 1 à 4 | 66 % | 1 | 81 | 433 | 113 |
+| 4 | C++ | 321 | 1,01 | 1 à 5 | 90 % | 1 | 83 | 436 | 111 |
+| 5 | D | 317 | 1,03 | 3 à 7 | 86 % | 1 | 81 | 439 | 111 |
+| 6 | Swift | 315 | 1,03 | 5 à 10 | 64 % | 1 | 79 | 434 | 111 |
+| 7 | Mojo | 314 | 1,04 | 5 à 11 | 59 % | 1 | 80 | 428 | 110 |
+| 8 | Chapel | 311 | 1,04 | 5 à 11 | 56 % | 1 | 78 | 448 | 114 |
+| 9 | Fortran | 311 | 1,04 | 6 à 11 | 65 % | 1 | 77 |  |  |
+| 10 | Rust | 310 | 1,05 | 7 à 12 | 43 % | 1 | 77 | 433 | 111 |
+| 11 | Nim | 309 | 1,05 | 7 à 12 | 97 % | 1 | 78 | 428 | 111 |
+| 12 | Ada | 304 | 1,07 | 11 à 14 | 29 % | 1 | 76 | 414 | 108 |
+| 13 | Zig | 304 | 1,07 | 11 à 13 | 93 % | 1 | 76 | 424 | 111 |
+| 14 | Julia | 298 | 1,09 | 13 à 14 | 100 % | 1 | 78 | 411 | 110 |
 | 15 | Haskell | 252 | 1,29 | 15 à 15 | 100 % | 2 | 64 | 292 | 73 |
-| 16 | C# | 227 | 1,43 | 16 à 16 | 98 % | 3 | 58 | 365 | 96 |
+| 16 | C# | 227 | 1,43 | 16 à 16 | 100 % | 3 | 58 | 365 | 96 |
 | 17 | Go | 217 | 1,50 | 17 à 17 | 100 % | 4 | 55 | 303 | 78 |
-| 18 | Pascal | 205 | 1,59 | 18 à 19 | 90 % | 5 | 52 |  |  |
-| 19 | Java | 197 | 1,65 | 18 à 20 | 94 % | 5 | 53 | 293 | 78 |
-| 20 | OxCaml | 188 | 1,72 | 19 à 20 |  | 5 | 47 | 294 | 76 |
+| 18 | Pascal | 205 | 1,59 | 18 à 19 | 93 % | 5 | 52 |  |  |
+| 19 | Java | 197 | 1,65 | 18 à 19 | 97 % | 5 | 53 | 293 | 78 |
+| 20 | OxCaml | 188 | 1,72 | 20 à 20 |  | 6 | 47 | 294 | 76 |
 | | *DuckDB* | *119* | | | | | *34* | | |
 | | *ClickHouse* | *84* | | | | | *22* | | |
 
-Marches (chaque langage au-dessus devance chaque langage au-dessous dans 95 % des variantes au moins) : entre Julia et Haskell ; entre Haskell et C# ; entre C# et Go ; entre Go et Pascal.
+Marches (chaque langage au-dessus devance chaque langage au-dessous dans 95 % des variantes au moins) : entre Julia et Haskell ; entre Haskell et C# ; entre C# et Go ; entre Go et Pascal ; entre Java et OxCaml.
 
-Paires les moins départagées de l'ordre publié (le premier devance le second dans la part indiquée des variantes) : Ada et Zig, 35 % ; Odin et C, 46 % ; Rust et Nim, 46 % ; Odin et C3, 47 % ; C3 et C, 48 %.
+Paires les moins départagées de l'ordre publié (le premier devance le second dans la part indiquée des variantes) : Ada et Zig, 29 % ; Rust et Nim, 43 % ; Odin et C, 44 % ; Odin et C3, 46 % ; C3 et C, 48 %.
+
+## Classement au meilleur niveau disponible : 4 fils
+
+À côté de la note : le niveau spécialisé quand le langage en a un, le portable sinon ; mêmes variantes. Les niveaux spécialisés n'ont pas la même étendue partout : ce classement ne remplace pas celui de la note.
+
+| Rang | Langage | Niveau | Débit, 4 fils | Temps rapporté au premier | Rang plausible | Rang de la note |
+|---:|---|---|---:|---:|---|---:|
+| 1 | Chapel | spécialisé | 448 | 1,00 | 1 à 1 | 8 |
+| 2 | D | spécialisé | 439 | 1,02 | 2 à 7 | 5 |
+| 3 | C++ | spécialisé | 436 | 1,03 | 2 à 7 | 4 |
+| 4 | Swift | spécialisé | 434 | 1,03 | 2 à 8 | 6 |
+| 5 | C | spécialisé | 433 | 1,04 | 3 à 9 | 3 |
+| 6 | Rust | spécialisé | 433 | 1,04 | 2 à 8 | 10 |
+| 7 | Nim | spécialisé | 428 | 1,05 | 3 à 10 | 11 |
+| 8 | Mojo | spécialisé | 428 | 1,05 | 5 à 10 | 7 |
+| 9 | Odin | spécialisé | 426 | 1,05 | 5 à 10 | 1 |
+| 10 | Zig | spécialisé | 424 | 1,06 | 5 à 10 | 13 |
+| 11 | Ada | spécialisé | 414 | 1,08 | 11 à 12 | 12 |
+| 12 | Julia | spécialisé | 411 | 1,09 | 11 à 12 | 14 |
+| 13 | C3 | spécialisé | 401 | 1,12 | 12 à 13 | 2 |
+| 14 | C# | spécialisé | 365 | 1,23 | 14 à 14 | 16 |
+| 15 | Fortran | portable | 311 | 1,44 | 15 à 16 | 9 |
+| 16 | Go | spécialisé | 303 | 1,48 | 15 à 18 | 17 |
+| 17 | OxCaml | spécialisé | 294 | 1,53 | 17 à 19 | 20 |
+| 18 | Java | spécialisé | 293 | 1,53 | 16 à 19 | 19 |
+| 19 | Haskell | spécialisé | 292 | 1,54 | 17 à 19 | 15 |
+| 20 | Pascal | portable | 205 | 2,19 | 20 à 20 | 18 |
 
 ## Temps par requête : niveau portable, 4 fils
 
@@ -276,4 +303,6 @@ Pire rapport : 1,42 ; critère satisfait.
 
 ## Mesure
 
-2 886 processus retenus sur 962 cellules, 3 passe(s) ; 0 en échec, 0 refaits pour vol de temps. Écart entre passes d'une même cellule (étendue rapportée à la médiane) : médiane 7,6 %, neuvième décile 18,2 %, maximum 59,6 %. Machine(s) : 49 (6/207/2, démarrage 615af597).
+2 886 processus retenus sur 962 cellules, 3 passe(s) ; 0 en échec, 0 refaits pour vol de temps. Écart entre passes d'une même cellule (étendue rapportée à la médiane) : médiane 7,6 %, neuvième décile 18,2 %, maximum 59,6 %. Part de la variance entre passes commune au groupe (les cellules du niveau portable d'une requête, mesurées dans la même passe) : 58 % à 4 fils ; 34 % à 1 fil. Machine(s) : 49 (6/207/2, démarrage 615af597).
+
+Cellules encore en train d'accélérer pendant la mesure (médiane du premier tiers des répétitions sur celle du dernier tiers, médiane des passes ; au moins 1,25) : Java, portable, 4 fils, C36 : 1,60 ; Java, spécialisé, 4 fils, C36 : 1,58.
