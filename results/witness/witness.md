@@ -40,6 +40,25 @@ Temps de chaque implémentation rapporté à celui de C au même niveau, dans le
 | Go avec profil | C, portable | 1,89 | 1,12 | 1,09 | 1,17 | 1,07 | 1,32 | 1,24 | 1,01 | 1,17 | 1,21 | 1,25 | 8,53 | 1,43 | 1,40 à 1,46 |
 | Haskell, jeux d'instructions donnés à llc seul | C, portable | 1,98 | 0,96 | 1,10 | 1,28 | 0,92 | 1,21 | 1,40 | 1,20 | 1,06 | 1,22 | 1,38 | 3,85 | 1,34 | 1,31 à 1,37 |
 
+## Temps des témoins et de leurs origines : 4 fils
+
+Millisecondes ; médiane des passes. Chaque implémentation d'origine est avec ses témoins ; un témoin « d'avant » est au-dessus d'elle : l'avant, puis l'après.
+
+| Implémentation | T1 | T6 | T9 | T18 | TS | C4 | C12 | C16 | C20 | C33 | C36 | VK |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| C | 81,1 | 27,2 | 295 | 395 | 377 | 66,1 | 69,9 | 264 | 108 | 500 | 7,5 | 152 |
+| C, copie 1 | 87,1 | 27,0 | 304 | 399 | 381 | 63,4 | 75,2 | 257 | 113 | 474 | 7,3 | 148 |
+| C, copie 2 | 90,2 | 27,1 | 280 | 387 | 378 | 63,5 | 72,6 | 282 | 111 | 479 | 7,6 | 151 |
+| C sans vectoriseur | 140 | 28,7 | 324 | 395 | 388 | 64,8 | 73,5 | 259 | 113 | 507 | 7,4 | 900 |
+| C par gcc 16 | 102 | 34,5 | 313 | 398 | 380 | 68,4 | 76,3 | 259 | 101 | 458 | 7,6 | 254 |
+| Zig | 105 | 30,0 | 303 | 404 | 386 | 66,5 | 81,3 | 248 | 116 | 558 | 8,9 | 190 |
+| Zig 0.17.0, stable | 111 | 28,1 | 308 | 419 | 380 | 71,0 | 81,2 | 251 | 119 | 519 | 9,3 | 458 |
+| Go | 173 | 34,0 | 335 | 507 | 429 | 98,0 | 89,8 | 283 | 139 | 668 | 9,8 | 1 285 |
+| Go sans vérifications de bornes | 153 | 32,0 | 356 | 510 | 412 | 103 | 90,4 | 287 | 128 | 620 | 9,5 | 1 263 |
+| Go avec profil | 152 | 30,4 | 328 | 441 | 410 | 81,8 | 87,6 | 267 | 131 | 631 | 9,3 | 1 294 |
+| Haskell | 140 | 30,1 | 323 | 455 | 346 | 74,0 | 97,8 | 313 | 112 | 567 | 9,2 | 563 |
+| Haskell, jeux d'instructions donnés à llc seul | 162 | 27,2 | 336 | 479 | 351 | 77,6 | 97,6 | 305 | 117 | 616 | 9,9 | 567 |
+
 ## Échauffement des implémentations compilées à la volée
 
 Par implémentation et par niveau, sur ses requêtes : exécutions d'échauffement et temps qu'elles ont pris à l'étalonnage ; répétitions mesurées ; dérive pendant la mesure (médiane du premier tiers des répétitions sur celle du dernier tiers, médiane des passes) : sa valeur la plus éloignée de 1, et la requête.

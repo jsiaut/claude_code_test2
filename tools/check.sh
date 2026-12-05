@@ -4,17 +4,18 @@
 #
 #   1. analyse : olap/tools/analyze.py recalcule le rapport et l'analyse de la campagne publiée (results/olap_f) ; ils
 #      doivent être identiques, à l'octet près, à ceux du dépôt ;
-#   2. résultats : chaque processus retenu de la campagne publiée et de la campagne des témoins (results/witness) a
-#      rendu, à chaque exécution, l'empreinte du résultat de référence de sa requête (olap/expected/full) ;
+#   2. résultats : chaque processus retenu de la campagne publiée et des deux campagnes de témoins (results/witness,
+#      results/witness2) a rendu, à chaque exécution, l'empreinte du résultat de référence de sa requête
+#      (olap/expected/full) ;
 #   3. implémentations : chaque répertoire de olap/ qui a un build.sh a sa liste de contrôle (sauf la référence C, que
 #      décrit la spécification) ; le relevé de la taille du code (results/olap_f/code.md) est celui que redonne
 #      olap/tools/count.py, hors la colonne des octets compressés, qui dépend de la bibliothèque zlib que Python lie ;
 #      le relevé ARM (results/olap_f/arm.md), que le garde-fou ne refait pas puisqu'il compile, porte les mêmes comptes
 #      de primitives ;
-#   4. à côté : le tableau des témoins (results/witness/witness.md) et celui des campagnes réunies (results/pool.md)
-#      sont ceux que redonnent olap/tools/witness.py et olap/tools/pool.py ;
-#   5. README : chaque ligne du classement du rapport, du classement au meilleur niveau, des deux relevés, du tableau
-#      des témoins et de celui des campagnes réunies s'y retrouve telle quelle.
+#   4. à côté : les tableaux des témoins (witness.md dans results/witness et results/witness2) et celui des campagnes
+#      réunies (results/pool.md) sont ceux que redonnent olap/tools/witness.py et olap/tools/pool.py ;
+#   5. README : chaque ligne du classement du rapport, du classement au meilleur niveau, des deux relevés, des
+#      tableaux des témoins et de celui des campagnes réunies s'y retrouve telle quelle.
 #
 # Usage : sh tools/check.sh. Demande Python avec numpy à la version de olap/tools/requirements.txt (variable
 # OLAP_PYTHON, sinon /opt/olap-venv/bin/python). Quelques secondes.
@@ -23,7 +24,7 @@ cd "$(dirname "$0")/.."
 export PYTHONDONTWRITEBYTECODE=1
 PY=${OLAP_PYTHON:-/opt/olap-venv/bin/python}
 C=results/olap_f
-W=results/witness
+WITNESS="results/witness results/witness2"
 POOL="results/olap_c results/olap_d results/olap_e results/olap_f"
 QUERIES=12
 fail=0
@@ -46,7 +47,7 @@ else
 fi
 
 echo "2. résultats"
-for campaign in $C $W; do
+for campaign in $C $WITNESS; do
   if $PY - $campaign $QUERIES > "$T/sums.out" 2>&1 << 'EOF'
 import json, os, sys
 def fnv1a(b):
@@ -93,11 +94,13 @@ else
 fi
 
 echo "4. à côté"
-if $PY olap/tools/witness.py $W > "$T/witness.md" 2> "$T/witness.err" && cmp -s "$T/witness.md" $W/witness.md; then
-  ok "$W/witness.md : recalculé à l'identique"
-else
-  ko "$W/witness.md diffère de son recalcul"
-fi
+for w in $WITNESS; do
+  if $PY olap/tools/witness.py $w > "$T/witness.md" 2> "$T/witness.err" && cmp -s "$T/witness.md" $w/witness.md; then
+    ok "$w/witness.md : recalculé à l'identique"
+  else
+    ko "$w/witness.md diffère de son recalcul"
+  fi
+done
 if $PY olap/tools/pool.py $POOL > "$T/pool.md" 2> "$T/pool.err" && cmp -s "$T/pool.md" results/pool.md; then
   ok "results/pool.md : recalculé à l'identique"
 else
@@ -117,8 +120,10 @@ grep '^| [a-z]' $C/code.md > "$T/code.rows"
 in_readme "$T/code.rows" "relevé de la taille du code"
 grep '^| [a-z]' $C/arm.md > "$T/arm.rows"
 in_readme "$T/arm.rows" "relevé ARM"
-sed -n '/^## Témoins/,/^## Rapport/p' $W/witness.md | grep '^| [A-Z]' | grep -v '^| Implémentation' > "$T/witness.rows"
-in_readme "$T/witness.rows" "tableau des témoins"
+for w in $WITNESS; do
+  sed -n '/^## Témoins/,/^## Rapport/p' $w/witness.md | grep '^| [A-Z]' | grep -v '^| Implémentation' > "$T/witness.rows"
+  in_readme "$T/witness.rows" "tableaux des témoins de $w"
+done
 grep '^| [A-Z]' results/pool.md | grep -v '^| Langage' > "$T/pool.rows"
 in_readme "$T/pool.rows" "campagnes réunies"
 

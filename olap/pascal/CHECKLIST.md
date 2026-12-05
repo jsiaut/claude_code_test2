@@ -1,7 +1,13 @@
 # Pascal : liste de contrôle ([`SPEC.md`](../SPEC.md), 8)
 
-* **Chaîne** : Free Pascal 3.2.2, mode ObjFPC, `-O3 -CpCOREAVX2 -OpCOREAVX2` (le processeur le plus récent que
-  connaisse cette version).
+* **Chaîne** : Free Pascal 3.2.2 (2021), mode ObjFPC, `-O3 -CpCOREAVX2 -OpCOREAVX2` (le processeur le plus récent
+  que connaisse cette version). **Les limites notées ici sont celles de cette version du compilateur, pas du
+  langage.** Sa branche de développement (3.3.1), lue dans ses sources le 5 décembre 2026 et non exécutée, a des
+  processeurs cibles jusqu'à Zen 5 (`-Cp`), un niveau AVX-512 pour les flottants (`-CfAVX512F`), l'AVX-512 dans
+  l'assembleur en ligne et un générateur de code LLVM (LLVM 7 à 17) ; des intrinsèques vectorielles y sont écrites
+  jusqu'à SSE4.2, pas encore activées. Ni elle ni la 3.2.4 ne sont mesurées
+  ([`docs/V7.md`](../../docs/V7.md), 33 et 34). Règle de l'auteur : la version de développement deviendra la chaîne
+  du banc, par exception comme pour Zig, si elle s'avère meilleure.
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable seulement (voir les manques).
 * **Échappatoires** : pointeurs typés et arithmétique de pointeurs partout (`{$POINTERMATH ON}` : colonnes chargées,
@@ -34,13 +40,17 @@
 
 **Manques.**
 
-* Pas de SIMD explicite : ni types vectoriels ni intrinsèques. L'assembleur en ligne existe, mais écrire les primitives
-  en assembleur sortirait du langage : pas de niveau spécialisé. Essai du 30 novembre 2026 avec FPC 3.2.2
-  ([`docs/V7.md`](../../docs/V7.md), 27) : l'assembleur en ligne accepte AVX2 et refuse AVX-512 (registres `zmm` et
-  opérations inconnus de cette version), et une routine en assembleur n'est jamais mise en ligne. Le niveau serait fait
-  de noyaux entiers en assembleur AVX2.
-* Pas de vectorisation automatique : décodage, expressions et hachages par vecteur sont scalaires.
+* Pas de SIMD explicite dans FPC 3.2.2 : ni types vectoriels ni intrinsèques. L'assembleur en ligne existe, mais
+  écrire les primitives en assembleur sortirait du langage : pas de niveau spécialisé. Essai du 30 novembre 2026
+  avec FPC 3.2.2 ([`docs/V7.md`](../../docs/V7.md), 27) : l'assembleur en ligne accepte AVX2 et refuse AVX-512
+  (registres `zmm` et opérations inconnus de cette version), et une routine en assembleur n'est jamais mise en
+  ligne. Le niveau serait fait de noyaux entiers en assembleur AVX2.
+* Pas de vectorisation automatique dans FPC 3.2.2 : décodage, expressions et hachages par vecteur sont scalaires. Le
+  générateur de code LLVM de la branche de développement en apporterait une ; non mesuré.
 * Pas de généricité sur les constantes dans cette version : routines de décodage engendrées.
+* Vérifié le 5 décembre, après le défaut trouvé en Go : le compilateur intègre bien les vingt fonctions que le
+  portage marque `inline` (insertion dans une table, écriture dans une partition, sondes). Construit avec ses notes
+  (`-vnh`), il n'en signale aucune comme non intégrée, et le code flottant vise bien AVX (`vmulss`).
 * La comparaison d'octets de la bibliothèque (`CompareByte`) est lente sur les longues chaînes (C33 à un fil :
   3,3 s). L'égalité de deux chaînes passe par `memcmp` de la bibliothèque C à partir de 32 octets, comme la
   référence, et par mots de 8 octets en dessous (C33 : 2,5 s par mots seuls, 2,3 s ainsi).

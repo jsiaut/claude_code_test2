@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Analyse d'une campagne du banc OLAP (docs/V7.md, 10, 20, 29 et 31) : note, incertitude, colonnes « à côté ».
+"""Analyse d'une campagne du banc OLAP (docs/V7.md, 10, 20, 29, 31 et 33) : note, incertitude, colonnes « à côté ».
 
 Usage : analyze.py <répertoire de la campagne> [--variants=20000] [--seed=7]
 
@@ -14,11 +14,12 @@ tous les langages (tirage apparié : les cellules d'une requête mesurées dans 
 machine, et ce qu'elles ont en commun n'est pas du bruit entre langages) ; le temps d'une cellule y est la médiane de
 ses processus tirés. Puis un jeu de poids, à parts égales entre trois familles (poids de chaque requête tiré
 uniformément entre 0,5 et 1,5 ; TPC-H et ClickBench à égalité, VK gardant son poids d'une requête ; une requête
-retirée). Rang plausible : du 5e au 95e centile du rang. Devance le suivant : part des variantes où un langage a une
-meilleure note que le suivant de l'ordre publié. Marche : entre deux voisins quand chaque langage au-dessus devance
-chaque langage au-dessous dans 95 % des variantes au moins.
+retirée). Rang plausible : du 5e au 95e centile du rang ; il ne dit que ce que ces tirages déplacent, pas ce que
+changeraient un portage mieux écrit ou une autre chaîne de compilation (docs/V7.md, 33). Devance le suivant : part
+des variantes où un langage a une meilleure note que le suivant de l'ordre publié. Marche : entre deux voisins quand
+chaque langage au-dessus devance chaque langage au-dessous dans 95 % des variantes au moins.
 Classement au meilleur niveau disponible, à côté de la note : le niveau spécialisé quand le langage en a un, le
-portable sinon ; mêmes variantes.
+portable sinon ; mêmes variantes. Son rang est repris dans le tableau de la note, à côté du rang publié.
 Le froid (docs/V7.md, 29, points 6 et 13), quand la campagne l'a relevé : première exécution du processus rapportée
 à son temps à chaud, et démarrage, durée du processus moins la somme de ses exécutions."""
 import json, math, os, statistics, sys
@@ -175,16 +176,19 @@ def main():
     p(f"# Campagne {os.path.basename(os.path.normpath(out))} : analyse\n")
     p(f"*Écrit par `olap/tools/analyze.py` ; {n_var} variantes, graine {seed}. Ne pas modifier à la main.*\n")
     p(f"## Classement : niveau portable, {top} fils\n")
-    p(f"Débit en millions de lignes par seconde : moyenne géométrique des {count} requêtes.\n")
-    p(f"| Rang | Langage | Débit, portable, {top} fils | Temps rapporté au premier | Rang plausible | Devance le suivant | Étage | "
-      f"Portable, 1 fil | Spécialisé, {top} fils | Spécialisé, 1 fil |")
-    p("|---:|---|---:|---:|---|---:|---:|---:|---:|---:|")
+    p(f"Débit en millions de lignes par seconde : moyenne géométrique des {count} requêtes. Rang au meilleur niveau : celui "
+      "du second classement, plus bas, où chaque langage est pris à son niveau spécialisé s'il en a un. Rang plausible : ce "
+      "que déplacent le tirage des passes et celui des poids, pas la qualité d'un portage ni le choix d'une chaîne de "
+      "compilation.\n")
+    p(f"| Rang | Rang au meilleur niveau | Langage | Débit, portable, {top} fils | Temps rapporté au premier | Rang plausible | "
+      f"Devance le suivant | Étage | Portable, 1 fil | Spécialisé, {top} fils | Spécialisé, 1 fil |")
+    p("|---:|---:|---|---:|---:|---|---:|---:|---:|---:|---:|")
     for k, i in enumerate(order):
         nxt = f"{100 * beats[k, k + 1]:.0f} %" if k + 1 < len(order) else ""
-        p(f"| {k + 1} | {name(i)} | {fr(score[i], 0)} | {fr(score[order[0]] / score[i])} | {lo[k]} à {hi[k]} | {nxt} | {floors[k]} | "
-          f"{cell(rate(i, 'p', 1))} | {cell(rate(i, 's', top))} | {cell(rate(i, 's', 1))} |")
+        p(f"| {k + 1} | {best_order.index(i) + 1} | {name(i)} | {fr(score[i], 0)} | {fr(score[order[0]] / score[i])} | "
+          f"{lo[k]} à {hi[k]} | {nxt} | {floors[k]} | {cell(rate(i, 'p', 1))} | {cell(rate(i, 's', top))} | {cell(rate(i, 's', 1))} |")
     for e in ranked:
-        p(f"| | *{name(e)}* | *{cell(rate(e, '-', top))}* | | | | | *{cell(rate(e, '-', 1))}* | | |")
+        p(f"| | | *{name(e)}* | *{cell(rate(e, '-', top))}* | | | | | *{cell(rate(e, '-', 1))}* | | |")
     p("")
     if steps:
         p("Marches (chaque langage au-dessus devance chaque langage au-dessous dans 95 % des variantes au moins) : "

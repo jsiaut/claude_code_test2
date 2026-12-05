@@ -8,9 +8,12 @@
 * **Niveaux** : portable et spécialisé, ce dernier incomplet (voir les manques).
 * **Échappatoires** : `unsafe` (pointeurs et tranches sur la mémoire hors tas des colonnes, des arènes, des tables
   et des tampons) ; mémoire hors tas par `syscall.Mmap` et `syscall.Madvise`. Les vérifications de bornes restent
-  là où le code passe par des tranches. Une option les coupe (`-gcflags=all=-B`), que le portage n'emploie pas :
-  mesurée à part le 2 décembre (témoin `go_nobounds`), elle ne change rien, 0,99 fois le temps en moyenne
-  géométrique des douze requêtes ([`docs/V7.md`](../../docs/V7.md), 32).
+  là où le code passe par des tranches : le compilateur en garde 319 dans les trois fichiers du niveau portable
+  (258 dans `olap.go`, 29 dans `portable.go`, 32 dans `unpack_gen.go` ; 51 de plus dans le tri de la bibliothèque),
+  comptées par `-gcflags=-d=ssa/check_bce/debug=1`. Une option les retire toutes (`-gcflags=all=-B` : 0). Mesurée
+  à part deux fois (témoin `go_nobounds`), elle ne rend rien : 0,99 fois le temps le 2 décembre, 1,00 le 5 sur le
+  portage récrit, en moyenne géométrique des douze requêtes. Elle est écartée, et le portage garde ses
+  vérifications ([`docs/V7.md`](../../docs/V7.md), 32 et 34).
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -26,7 +29,7 @@
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | comme la référence : `mmap` anonyme aligné sur 2 Mio, puis `madvise` ; rien de tout cela n'est dans le tas du ramasse-miettes |
 | Localité | vecteurs lus sans copie, par tranches qui tiennent dans le cache de premier niveau | comme la référence ; les produits d'une tranche sont calculés d'abord, puis comparés : une primitive par tranche |
 | Agrégation | tableau indexé par les codes de deux petites clés | comme la référence |
-| Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; tuples typés par généricité (`push[T]`, `tuples[T]`) |
+| Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; tuples typés par généricité (`take[T]`, `tuples[T]`) ; l'écriture d'un tuple et l'insertion dans une table sont en deux temps au site d'appel (voir les manques) |
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
 | Jointure | filtre de Bloom devant la sonde | comme la référence |
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
@@ -46,6 +49,20 @@
 * Le code scalaire que le compilateur écrit en SSE (mises à zéro, copies) est lent tant que les registres AVX sont
   en usage : chaque primitive vectorielle finit par `ClearAVXUpperBits`, et réduit ses accumulateurs sans passer par
   la mémoire (mesuré : T1 spécialisé de 556 à 354 ms à un fil).
-* Avec un profil des douze requêtes (`-pgo`, témoin `go_pgo`), mesuré à part le 2 décembre : 0,94 fois le temps du
-  portage en moyenne géométrique ; C4 0,86, T1 0,87, T6 et T18 0,89. Le compilateur intègre alors en ligne les
-  appels chauds. Le banc n'emploie de profil pour aucun portage : la mesure reste à côté.
+* Pas de directive d'intégration en ligne. Le compilateur n'intègre une fonction que sous un coût de 80, et un
+  appel qu'il n'intègre pas en vaut 57 (`-gcflags=-m=2`) : aucune fonction ne peut porter à la fois un chemin court
+  et l'appel de son cas rare. Jusqu'au 5 décembre, l'insertion dans une table (`upsertFresh`, coût 141 ;
+  `(*SMap).add`, 173) et l'écriture d'un tuple dans une partition (`push[T]`, 94) restaient des appels, une fois
+  par ligne, dans huit requêtes sur douze, là où la référence les intègre (`static inline`) ; cette liste donnait
+  le manque comme sans remède hors profil. Elles sont maintenant écrites en deux temps aux sites d'appel : `slot`,
+  intégrée, rend la case de la clé ou la case vide où elle irait, puis `claim`, hors ligne, prend la case ; `full`
+  et `take`, intégrées, puis `chunk`, hors ligne. Mesuré à part le 5 décembre (témoin `go_before`, quatre fils,
+  [`results/witness2`](../../results/witness2)) : 0,93 fois le temps d'avant en moyenne géométrique des douze
+  requêtes, aux deux niveaux. Niveau portable : T18 de 395 à 319 ms (0,83), C4 de 79,7 à 62,2 ms (0,78), C16 de
+  237 à 205 ms (0,87), C12 de 76,9 à 71,1 ms, C33 de 531 à 484 ms et TS de 287 à 266 ms (0,92 à 0,93) ; T1, T6,
+  T9, C20, C36 et VK de 0,98 à 1,03. La campagne publiée mesure le portage d'avant.
+* Avec un profil des douze requêtes (`-pgo`, témoin `go_pgo`) : 0,94 fois le temps du portage d'avant, le
+  2 décembre (C4 0,86, T1 0,87, T6 et T18 0,89) ; 1,01 le 5 décembre sur le portage récrit. Ce que le profil
+  rendait sur C4 et T18, le portage l'a maintenant sans lui, et davantage. Ce qu'il rendait sur T1 et T6 ne se
+  retrouve pas dans la seconde mesure (1,00 et 1,05 ; autre machine, autre profil) : la cause n'est pas cherchée.
+  Le banc n'emploie de profil pour aucun portage : la mesure reste à côté.

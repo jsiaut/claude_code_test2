@@ -4,32 +4,32 @@
 
 ## Classement : niveau portable, 4 fils
 
-Débit en millions de lignes par seconde : moyenne géométrique des douze requêtes.
+Débit en millions de lignes par seconde : moyenne géométrique des douze requêtes. Rang au meilleur niveau : celui du second classement, plus bas, où chaque langage est pris à son niveau spécialisé s'il en a un. Rang plausible : ce que déplacent le tirage des passes et celui des poids, pas la qualité d'un portage ni le choix d'une chaîne de compilation.
 
-| Rang | Langage | Débit, portable, 4 fils | Temps rapporté au premier | Rang plausible | Devance le suivant | Étage | Portable, 1 fil | Spécialisé, 4 fils | Spécialisé, 1 fil |
-|---:|---|---:|---:|---|---:|---:|---:|---:|---:|
-| 1 | Odin | 325 | 1,00 | 1 à 6 | 46 % | 1 | 81 | 426 | 111 |
-| 2 | C3 | 323 | 1,01 | 1 à 5 | 48 % | 1 | 82 | 401 | 104 |
-| 3 | C | 322 | 1,01 | 1 à 4 | 66 % | 1 | 81 | 433 | 113 |
-| 4 | C++ | 321 | 1,01 | 1 à 5 | 90 % | 1 | 83 | 436 | 111 |
-| 5 | D | 317 | 1,03 | 3 à 7 | 86 % | 1 | 81 | 439 | 111 |
-| 6 | Swift | 315 | 1,03 | 5 à 10 | 64 % | 1 | 79 | 434 | 111 |
-| 7 | Mojo | 314 | 1,04 | 5 à 11 | 59 % | 1 | 80 | 428 | 110 |
-| 8 | Chapel | 311 | 1,04 | 5 à 11 | 56 % | 1 | 78 | 448 | 114 |
-| 9 | Fortran | 311 | 1,04 | 6 à 11 | 65 % | 1 | 77 |  |  |
-| 10 | Rust | 310 | 1,05 | 7 à 12 | 43 % | 1 | 77 | 433 | 111 |
-| 11 | Nim | 309 | 1,05 | 7 à 12 | 97 % | 1 | 78 | 428 | 111 |
-| 12 | Ada | 304 | 1,07 | 11 à 14 | 29 % | 1 | 76 | 414 | 108 |
-| 13 | Zig | 304 | 1,07 | 11 à 13 | 93 % | 1 | 76 | 424 | 111 |
-| 14 | Julia | 298 | 1,09 | 13 à 14 | 100 % | 1 | 78 | 411 | 110 |
-| 15 | Haskell | 252 | 1,29 | 15 à 15 | 100 % | 2 | 64 | 292 | 73 |
-| 16 | C# | 227 | 1,43 | 16 à 16 | 100 % | 3 | 58 | 365 | 96 |
-| 17 | Go | 217 | 1,50 | 17 à 17 | 100 % | 4 | 55 | 303 | 78 |
-| 18 | Pascal | 205 | 1,59 | 18 à 19 | 93 % | 5 | 52 |  |  |
-| 19 | Java | 197 | 1,65 | 18 à 19 | 97 % | 5 | 53 | 293 | 78 |
-| 20 | OxCaml | 188 | 1,72 | 20 à 20 |  | 6 | 47 | 294 | 76 |
-| | *DuckDB* | *119* | | | | | *34* | | |
-| | *ClickHouse* | *84* | | | | | *22* | | |
+| Rang | Rang au meilleur niveau | Langage | Débit, portable, 4 fils | Temps rapporté au premier | Rang plausible | Devance le suivant | Étage | Portable, 1 fil | Spécialisé, 4 fils | Spécialisé, 1 fil |
+|---:|---:|---|---:|---:|---|---:|---:|---:|---:|---:|
+| 1 | 9 | Odin | 325 | 1,00 | 1 à 6 | 46 % | 1 | 81 | 426 | 111 |
+| 2 | 13 | C3 | 323 | 1,01 | 1 à 5 | 48 % | 1 | 82 | 401 | 104 |
+| 3 | 5 | C | 322 | 1,01 | 1 à 4 | 66 % | 1 | 81 | 433 | 113 |
+| 4 | 3 | C++ | 321 | 1,01 | 1 à 5 | 90 % | 1 | 83 | 436 | 111 |
+| 5 | 2 | D | 317 | 1,03 | 3 à 7 | 86 % | 1 | 81 | 439 | 111 |
+| 6 | 4 | Swift | 315 | 1,03 | 5 à 10 | 64 % | 1 | 79 | 434 | 111 |
+| 7 | 8 | Mojo | 314 | 1,04 | 5 à 11 | 59 % | 1 | 80 | 428 | 110 |
+| 8 | 1 | Chapel | 311 | 1,04 | 5 à 11 | 56 % | 1 | 78 | 448 | 114 |
+| 9 | 15 | Fortran | 311 | 1,04 | 6 à 11 | 65 % | 1 | 77 |  |  |
+| 10 | 6 | Rust | 310 | 1,05 | 7 à 12 | 43 % | 1 | 77 | 433 | 111 |
+| 11 | 7 | Nim | 309 | 1,05 | 7 à 12 | 97 % | 1 | 78 | 428 | 111 |
+| 12 | 11 | Ada | 304 | 1,07 | 11 à 14 | 29 % | 1 | 76 | 414 | 108 |
+| 13 | 10 | Zig | 304 | 1,07 | 11 à 13 | 93 % | 1 | 76 | 424 | 111 |
+| 14 | 12 | Julia | 298 | 1,09 | 13 à 14 | 100 % | 1 | 78 | 411 | 110 |
+| 15 | 19 | Haskell | 252 | 1,29 | 15 à 15 | 100 % | 2 | 64 | 292 | 73 |
+| 16 | 14 | C# | 227 | 1,43 | 16 à 16 | 100 % | 3 | 58 | 365 | 96 |
+| 17 | 16 | Go | 217 | 1,50 | 17 à 17 | 100 % | 4 | 55 | 303 | 78 |
+| 18 | 20 | Pascal | 205 | 1,59 | 18 à 19 | 93 % | 5 | 52 |  |  |
+| 19 | 18 | Java | 197 | 1,65 | 18 à 19 | 97 % | 5 | 53 | 293 | 78 |
+| 20 | 17 | OxCaml | 188 | 1,72 | 20 à 20 |  | 6 | 47 | 294 | 76 |
+| | | *DuckDB* | *119* | | | | | *34* | | |
+| | | *ClickHouse* | *84* | | | | | *22* | | |
 
 Marches (chaque langage au-dessus devance chaque langage au-dessous dans 95 % des variantes au moins) : entre Julia et Haskell ; entre Haskell et C# ; entre C# et Go ; entre Go et Pascal ; entre Java et OxCaml.
 

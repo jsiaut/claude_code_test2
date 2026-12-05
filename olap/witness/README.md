@@ -12,8 +12,8 @@ et [`results/witness2`](../../results/witness2) (5 décembre).
 | `c_novec` | `olap/c` | `-fno-vectorize -fno-slp-vectorize` | ce que les vectoriseurs de clang apportent au niveau portable |
 | `c_gcc` | `olap/c` | gcc 16 au lieu de clang 23 | ce que pèse le compilateur, à langage égal |
 | `zig_stable` | `olap/zig` | Zig 0.17.0 au lieu de la 0.18 de développement | ce que coûte le vectoriseur de boucles coupé dans les versions stables |
-| `go_nobounds` | `olap/go` | `-gcflags=all=-B` | ce que coûtent les vérifications de bornes qui restent |
-| `go_pgo` | `olap/go` | compilation guidée par un profil des douze requêtes | ce qu'un profil rend, les sondes des tables n'étant pas intégrées sans lui |
+| `go_nobounds` | `olap/go` | `-gcflags=all=-B` | ce que coûtent les vérifications de bornes qui restent (319 dans le portage) : rien de mesurable |
+| `go_pgo` | `olap/go` | compilation guidée par un profil des douze requêtes | ce qu'un profil rend : 0,94 fois le temps du portage d'avant le 2 décembre, 1,01 sur le portage récrit le 5 |
 | `haskell_native` | `olap/haskell` | `-mavx512f -mfma` en plus de `-mbmi2` | rien de ce qu'il visait : GHC ne donne ces options qu'à `llc`, et `opt`, où sont les vectoriseurs, ne les reçoit pas ; gardé pour sa mesure du 2 décembre |
 | `go_before` | `olap/go` au commit `abd1522` | la source d'avant l'écriture en deux temps des insertions et des écritures en partition | ce que rend l'intégration en ligne de ces chemins |
 | `haskell_before` | `olap/haskell` | sans `-optlo=-mcpu=native` : `opt` et `llc` pour un x86-64 de base, comme avant le 5 décembre | ce que rend LLVM quand il vise le processeur de la machine |

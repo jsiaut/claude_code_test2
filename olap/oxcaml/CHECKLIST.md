@@ -46,10 +46,16 @@
 
 * Pas de vectorisation automatique : le décodage, les boucles d'expressions et la sélection restent scalaires. C'est
   l'essentiel de l'écart : T1 à 2,4 fois le temps de C, T6 à 1,7, C36 à 1,9. Le compilateur a un vectoriseur
-  expérimental, par blocs (`-vectorize`), que le portage n'emploie pas. Essayé le 2 décembre, mesures alternées à
-  quatre fils : VK 0,93 fois le temps (0,98 à un fil), T1 0,86 dans une mesure bruitée, T6 1,06, T9 0,99 ; rien de
-  net, et le niveau spécialisé ne se compile plus avec l'option. OxCaml 5.4.0+ox9, sorti depuis, n'est pas
-  mesuré.
+  expérimental (`-vectorize`), que le portage n'emploie pas. Regardé de près le 5 décembre (`-dvectorize`) : il
+  part des écritures en mémoire d'un même bloc et assemble des registres de 128 bits. À sa taille de bloc par
+  défaut (100 instructions), il écarte les 32 routines de décodage engendrées (839 à 1 302 instructions) ; à
+  2 000, il les examine et n'y trouve aucun point de départ, les écritures `out.(o + k)` n'étant pas
+  « indépendantes » pour lui : le binaire est le même, à l'octet près. Une sonde à part montre qu'il refuse aussi
+  leurs opérations (extension de signe de 32 bits, `et` avec une constante). En tout, il remplace douze `mov` par
+  six `vmovupd`, sur 249 000 instructions. Mesuré à part (témoin `oxcaml_vectorize`, quatre fils,
+  [`results/witness2`](../../results/witness2)) : 1,00 fois le temps du portage en moyenne géométrique des douze
+  requêtes, de 0,98 à 1,03 ; T1 de 131 à 128 ms, VK de 1 088 à 1 069 ms. L'option est écartée ; le niveau
+  spécialisé ne se compile d'ailleurs plus avec elle. OxCaml 5.4.0+ox9, sorti depuis, n'est pas mesuré.
 * Les entiers du langage ont 63 bits et une marque : les mots de 64 bits des données passent par un type non boxé,
   et chaque accès à un tableau ou à une adresse remet ou retire la marque. La boucle d'agrégation de T1 compte une
   trentaine d'instructions par ligne, contre dix-sept en C.

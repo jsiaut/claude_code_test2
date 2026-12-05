@@ -7,8 +7,8 @@ Usage : witness.py <répertoire de la campagne> > <répertoire>/witness.md
 Lit raw.jsonl et calib.json (campaign.py). Un rapport se lit passe par passe : le temps du témoin sur celui de son
 origine, mesurés dans le même groupe de la même passe ; puis la médiane des passes. Pour un témoin « d'avant » (un
 portage tel qu'il était avant une correction), le rapport est pris dans l'autre sens : le portage corrigé sur ce
-qu'il était. La moyenne géométrique des requêtes est donnée avec son étendue d'une passe à l'autre. Rien n'est
-mesuré ici."""
+qu'il était. La moyenne géométrique des requêtes est donnée avec son étendue d'une passe à l'autre. Les temps
+eux-mêmes suivent, en millisecondes : chaque implémentation d'origine avec ses témoins. Rien n'est mesuré ici."""
 import json, math, os, statistics, sys
 
 QUERIES = ["t1", "t6", "t9", "t18", "ts", "c4", "c12", "c16", "c20", "c33", "c36", "vk"]
@@ -98,7 +98,27 @@ def main():
           [(f"{NAMES.get(i, i)}, {LEVELS[lv]}", f"C, {LEVELS[lv]}", line(i, lv, "c", lv)) for lv in "ps" for i in others]
           + [(NAMES[w], "C, portable", line(w, "p", "c", "p")) for w, _, src in WITNESSES if src != "c"])
 
-    jit = [(i, lv) for i in JIT for lv in "ps" if any((i, lv, q) in cells for q in queries)]
+    # les temps eux-mêmes : chaque implémentation d'origine avec ses témoins, un témoin « d'avant » au-dessus d'elle
+    times = []
+    for src in dict.fromkeys(s for _, _, s in WITNESSES):
+        mine = [w for w, _, s in WITNESSES if s == src]
+        for lv in "ps":
+            group = [i for i in [w for w in mine if w in BEFORE] + [src] + [w for w in mine if w not in BEFORE]
+                     if all((i, lv, q) in cells for q in queries)]
+            if len(group) > 1:
+                times += [(NAMES[i] + ("" if lv == "p" else f", {LEVELS[lv]}"),
+                           [statistics.median(cells[(i, lv, q)].values()) for q in queries]) for i in group]
+    if times:
+        print(f"## Temps des témoins et de leurs origines : {top} fils\n")
+        print("Millisecondes ; médiane des passes. Chaque implémentation d'origine est avec ses témoins ; un témoin "
+              "« d'avant » est au-dessus d'elle : l'avant, puis l'après.\n")
+        print("| Implémentation | " + " | ".join(q.upper() for q in queries) + " |")
+        print("|---|" + "---:|" * len(queries))
+        for label, t in times:
+            print(f"| {label} | " + " | ".join(fr(1e3 * x, 1 if x < 0.1 else 0) for x in t) + " |")
+        print("")
+
+    jit =[(i, lv) for i in JIT for lv in "ps" if any((i, lv, q) in cells for q in queries)]
     if jit:
         print("## Échauffement des implémentations compilées à la volée\n")
         print("Par implémentation et par niveau, sur ses requêtes : exécutions d'échauffement et temps qu'elles ont pris à "
