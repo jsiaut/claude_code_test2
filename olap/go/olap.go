@@ -419,25 +419,34 @@ func (m *Map) grow() {
 	m.count = old.count
 }
 
-// Rend la case de la clé, créée avec la valeur 0 si elle manquait (le booléen le dit).
-func (m *Map) upsertFresh(key int64) (*Cell, bool) {
-	if (m.count+1)*2 > m.mask+1 {
-		m.grow()
-	}
+// Case de la clé, ou la case vide où elle irait. Le compilateur n'intègre une fonction que sous un coût de 80, et
+// un appel qu'il n'intègre pas en vaut 57 : une insertion complète (sondage, doublement) ne passe pas. Elle s'écrit
+// donc en deux temps aux endroits parcourus ligne à ligne : slot, intégrée, puis claim si la clé manquait.
+func (m *Map) slot(key int64) *Cell {
 	for i := hash64(uint64(key)) & m.mask; ; i = (i + 1) & m.mask {
-		c := m.cell(i)
-		if c.key == key {
-			return c, false
-		}
-		if c.key == -1 {
-			c.key, c.val = key, 0
-			m.count++
-			return c, true
+		if c := m.cell(i); c.key == key || c.key == -1 {
+			return c
 		}
 	}
 }
+
+// Prend pour la clé la case vide c, avec la valeur 0 ; la table double d'abord si elle est à moitié pleine.
+func (m *Map) claim(c *Cell, key int64) *Cell {
+	if (m.count+1)*2 > m.mask+1 {
+		m.grow()
+		c = m.slot(key)
+	}
+	c.key, c.val = key, 0
+	m.count++
+	return c
+}
+
+// Rend la case de la clé, créée avec la valeur 0 si elle manquait : pour les constructions hors des boucles chaudes.
 func (m *Map) upsert(key int64) *Cell {
-	c, _ := m.upsertFresh(key)
+	c := m.slot(key)
+	if c.key != key {
+		c = m.claim(c, key)
+	}
 	return c
 }
 
@@ -500,23 +509,28 @@ func (m *SMap) grow() {
 	}
 	m.n = old.n
 }
-func (m *SMap) add(hash uint64, ikey int64, pos uint64, length uint32) {
-	if (m.n+1)*2 > m.mask+1 {
-		m.grow()
-	}
+
+// Case de la clé (hachage, entier, chaîne de length octets à pos), ou la case vide où elle irait ; puis claim si
+// elle manquait, comme pour Map.
+func (m *SMap) slot(hash uint64, ikey int64, pos uint64, length uint32) *SCell {
 	for i := hash & m.mask; ; i = (i + 1) & m.mask {
 		c := m.cell(i)
-		if c.hash == hash && c.ikey == ikey && c.len == length &&
+		if c.hash == 0 || c.hash == hash && c.ikey == ikey && c.len == length &&
 			bytes.Equal(m.bytes[c.pos:c.pos+uint64(length)], m.bytes[pos:pos+uint64(length)]) {
-			c.count++
-			return
-		}
-		if c.hash == 0 {
-			*c = SCell{hash, ikey, pos, length, 1}
-			m.n++
-			return
+			return c
 		}
 	}
+}
+
+// Prend pour la clé la case vide c, avec un compte nul ; la table double d'abord si elle est à moitié pleine.
+func (m *SMap) claim(c *SCell, hash uint64, ikey int64, pos uint64, length uint32) *SCell {
+	if (m.n+1)*2 > m.mask+1 {
+		m.grow()
+		c = m.slot(hash, ikey, pos, length)
+	}
+	*c = SCell{hash, ikey, pos, length, 0}
+	m.n++
+	return c
 }
 
 // ------------------------------------------------------------------------------------------------ partitions
@@ -539,6 +553,7 @@ func (p *Parts) init(a *Arena, tsize uintptr) {
 	*p = Parts{tsize: tsize, arena: a}
 }
 func (p *Parts) chunk(k uint32) uintptr {
+	k &= NPART - 1
 	c := (*PChunk)(p.arena.alloc(64 + CHUNK))
 	c.next, c.used = nil, 0
 	if t := p.tail[k]; t != nil {
@@ -553,13 +568,13 @@ func (p *Parts) chunk(k uint32) uintptr {
 	return p.cur[k]
 }
 
-// Place du prochain tuple (de type T, de taille tsize) de la partition k.
-func push[T any](p *Parts, k uint32) *T {
+// Écriture d'un tuple dans la partition k, en deux temps pour la même raison que slot et claim : si le morceau
+// courant est plein (full), chunk en prend un autre, hors ligne ; puis take rend la place du tuple (de type T, de
+// taille tsize). Les deux sont intégrées.
+func (p *Parts) full(k uint32) bool { return p.cur[k&(NPART-1)] == p.end[k&(NPART-1)] }
+func take[T any](p *Parts, k uint32) *T {
 	k &= NPART - 1
 	t := p.cur[k]
-	if t == p.end[k] {
-		t = p.chunk(k)
-	}
 	var zero T
 	p.cur[k] = t + unsafe.Sizeof(zero)
 	return (*T)(unsafe.Pointer(t))
@@ -613,10 +628,13 @@ type List struct {
 }
 
 func (l *List) init(a *Arena) { l.v, l.a = nil, a }
-func (l *List) push(x int64) {
+func (l *List) grow() {
+	v := array[int64](l.a, uint64(max(2*cap(l.v), 1024)))
+	l.v = v[:copy(v, l.v)]
+}
+func (l *List) push(x int64) { // intégrée : l'agrandissement est hors ligne
 	if len(l.v) == cap(l.v) {
-		v := array[int64](l.a, uint64(max(2*cap(l.v), 1024)))
-		l.v = v[:copy(v, l.v)]
+		l.grow()
 	}
 	l.v = append(l.v, x)
 }
@@ -1023,7 +1041,11 @@ func (q *T9) lineTask(tid int) {
 			for i := range k {
 				cost := q.ps.find(int64(s.b[i])<<32 | int64(s.c[i])).val
 				nation := q.supp.find(int64(s.c[i])).val
-				t := push[T9Tuple](p, partOf(hash64(uint64(s.d[i]))))
+				part := partOf(hash64(uint64(s.d[i])))
+				if p.full(part) {
+					p.chunk(part)
+				}
+				t := take[T9Tuple](p, part)
 				t.okey, t.nation = s.d[i], int32(nation)
 				t.amount = int64(s.f[i])*int64(100-s.g[i]) - cost*int64(s.e[i])
 			}
@@ -1043,7 +1065,11 @@ func (q *T9) ordersTask(tid int) {
 			key, date, h := s.a[:n], s.b[:n], s.h[:n]
 			hashKeys(key, h)
 			for i := range h {
-				*push[T9Order](p, partOf(h[i])) = T9Order{key[i], date[i]}
+				part := partOf(h[i])
+				if p.full(part) {
+					p.chunk(part)
+				}
+				*take[T9Order](p, part) = T9Order{key[i], date[i]}
 			}
 		}
 	}
@@ -1063,10 +1089,12 @@ func (q *T9) joinTask(tid int) {
 		for _, p := range parts {
 			for c := p.head[k]; c != nil; c = c.next {
 				for _, t := range tuples[T9Tuple](c) {
-					cell, fresh := m.upsertFresh(int64(t.okey))
+					cell := m.slot(int64(t.okey))
 					tu[i], next[i] = t, -1
-					if !fresh {
+					if cell.key == int64(t.okey) {
 						next[i] = int32(cell.val)
+					} else {
+						cell = m.claim(cell, int64(t.okey))
 					}
 					cell.val = int64(i)
 					i++
@@ -1082,7 +1110,12 @@ func (q *T9) joinTask(tid int) {
 					}
 					year := yearOf(o.date)
 					for j := int32(cell.val); j >= 0; j = next[j] {
-						agg.upsert(int64(tu[j].nation)<<16 | year).val += tu[j].amount
+						key := int64(tu[j].nation)<<16 | year
+						c := agg.slot(key)
+						if c.key != key {
+							c = agg.claim(c, key)
+						}
+						c.val += tu[j].amount
 					}
 				}
 			}
@@ -1198,7 +1231,11 @@ func (q *T18) scatterTask(tid int) { // lineitem réparti par commande
 			key, qty, h := s.a[:n], s.b[:n], s.h[:n]
 			hashKeys(key, h)
 			for i := range h {
-				*push[KQ](p, partOf(h[i])) = KQ{key[i], qty[i]}
+				part := partOf(h[i])
+				if p.full(part) {
+					p.chunk(part)
+				}
+				*take[KQ](p, part) = KQ{key[i], qty[i]}
 			}
 		}
 	}
@@ -1213,7 +1250,11 @@ func (q *T18) aggTask(tid int) { // une partition : somme par commande ; garde c
 		for _, p := range parts {
 			for c := p.head[k]; c != nil; c = c.next {
 				for _, t := range tuples[KQ](c) {
-					m.upsert(int64(t.key)).val += int64(t.qty)
+					cell := m.slot(int64(t.key))
+					if cell.key != int64(t.key) {
+						cell = m.claim(cell, int64(t.key))
+					}
+					cell.val += int64(t.qty)
 				}
 			}
 		}
@@ -1287,7 +1328,11 @@ func (q *T18) sumTask(tid int) { // lineitem des commandes retenues : somme des 
 			}
 			unpackSel(&q.lQty, b, s.pos[:k], s.c[:], s.tmp[:])
 			for i := range k {
-				m.upsert(int64(s.b[i])).val += int64(s.c[i])
+				cell := m.slot(int64(s.b[i]))
+				if cell.key != int64(s.b[i]) {
+					cell = m.claim(cell, int64(s.b[i]))
+				}
+				cell.val += int64(s.c[i])
 			}
 		}
 	}
@@ -1402,7 +1447,11 @@ func (q *TS) scatterTask(tid int) { // tuples (clé de tri, commande) répartis 
 				gap[i] = q.pmax - int64(price[i])
 			}
 			for i := range gap {
-				*push[TSTuple](p, uint32(gap[i]>>q.shift)) = TSTuple{gap[i]<<16 | int64(date[i]), int64(okey[i])}
+				part := uint32(gap[i] >> q.shift)
+				if p.full(part) {
+					p.chunk(part)
+				}
+				*take[TSTuple](p, part) = TSTuple{gap[i]<<16 | int64(date[i]), int64(okey[i])}
 			}
 		}
 	}
@@ -1532,7 +1581,11 @@ func (q *C4) run() {
 				h := s.h[:len(vv)]
 				hashLongs(vv, h)
 				for i := range h {
-					*push[int64](p, partOf(h[i])) = vv[i]
+					part := partOf(h[i])
+					if p.full(part) {
+						p.chunk(part)
+					}
+					*take[int64](p, part) = vv[i]
 				}
 			}
 		}
@@ -1548,8 +1601,8 @@ func (q *C4) run() {
 					for _, t := range tuples[int64](c) {
 						if t == -1 {
 							minus1[tid][0] = true // la valeur qui marque les cases vides est comptée à part
-						} else {
-							m.upsert(t)
+						} else if cell := m.slot(t); cell.key != t {
+							m.claim(cell, t)
 						}
 					}
 				}
@@ -1675,7 +1728,11 @@ func (q *CS) scatterTask(tid int) {
 				}
 			}
 			for j, i := range sel {
-				t := push[STuple](p, partOf(h[j]))
+				part := partOf(h[j])
+				if p.full(part) {
+					p.chunk(part)
+				}
+				t := take[STuple](p, part)
 				t.hash, t.pos, t.len = h[j], uint64(x[i]), uint32(length[i])
 				if uid != nil {
 					t.ikey = uid[st+int(i)]
@@ -1695,7 +1752,11 @@ func (q *CS) aggTask(tid int) {
 		for _, p := range parts {
 			for c := p.head[k]; c != nil; c = c.next {
 				for _, t := range tuples[STuple](c) {
-					m.add(t.hash, t.ikey, t.pos, t.len)
+					cell := m.slot(t.hash, t.ikey, t.pos, t.len)
+					if cell.hash == 0 {
+						cell = m.claim(cell, t.hash, t.ikey, t.pos, t.len)
+					}
+					cell.count++
 				}
 			}
 		}

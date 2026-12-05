@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Témoins (docs/V7.md, 31) : ce qu'une campagne à part dit d'un témoin, rapporté à l'implémentation dont il vient.
+"""Témoins (docs/V7.md, 31 et 33) : ce qu'une campagne à part dit d'un témoin, rapporté à l'implémentation dont il
+vient.
 
 Usage : witness.py <répertoire de la campagne> > <répertoire>/witness.md
 
 Lit raw.jsonl et calib.json (campaign.py). Un rapport se lit passe par passe : le temps du témoin sur celui de son
-origine, mesurés dans le même groupe de la même passe ; puis la médiane des passes. La moyenne géométrique des
-requêtes est donnée avec son étendue d'une passe à l'autre. Rien n'est mesuré ici."""
+origine, mesurés dans le même groupe de la même passe ; puis la médiane des passes. Pour un témoin « d'avant » (un
+portage tel qu'il était avant une correction), le rapport est pris dans l'autre sens : le portage corrigé sur ce
+qu'il était. La moyenne géométrique des requêtes est donnée avec son étendue d'une passe à l'autre. Rien n'est
+mesuré ici."""
 import json, math, os, statistics, sys
 
 QUERIES = ["t1", "t6", "t9", "t18", "ts", "c4", "c12", "c16", "c20", "c33", "c36", "vk"]
@@ -14,8 +17,12 @@ JIT = ("java", "csharp", "julia")
 WITNESSES = [("c_copy1", "C, copie 1", "c"), ("c_copy2", "C, copie 2", "c"), ("c_novec", "C sans vectoriseur", "c"),
              ("c_gcc", "C par gcc 16", "c"), ("zig_stable", "Zig 0.17.0, stable", "zig"),
              ("go_nobounds", "Go sans vérifications de bornes", "go"), ("go_pgo", "Go avec profil", "go"),
-             ("haskell_native", "Haskell pour le processeur de la machine", "haskell")]
-NAMES = {"c": "C", "zig": "Zig", "go": "Go", "haskell": "Haskell", "java": "Java", "csharp": "C#", "julia": "Julia"}
+             ("haskell_native", "Haskell, jeux d'instructions donnés à llc seul", "haskell"),
+             ("go_before", "Go d'avant", "go"), ("haskell_before", "Haskell d'avant", "haskell"),
+             ("oxcaml_vectorize", "OxCaml avec son vectoriseur", "oxcaml")]
+BEFORE = ("go_before", "haskell_before")  # le portage d'avant une correction : rapport pris dans l'autre sens
+NAMES = {"c": "C", "zig": "Zig", "go": "Go", "haskell": "Haskell", "java": "Java", "csharp": "C#", "julia": "Julia",
+         "oxcaml": "OxCaml"}
 NAMES.update({w: label for w, label, _ in WITNESSES})
 LEVELS = {"p": "portable", "s": "spécialisé"}
 
@@ -54,6 +61,8 @@ def main():
         return med, geo(med), min(by_pass), max(by_pass)
 
     def table(title, intro, entries):
+        if all(r is None for _, _, r in entries):
+            return
         print(f"## {title}\n")
         print(intro + "\n")
         print("| Implémentation | Rapportée à | " + " | ".join(q.upper() for q in queries)
@@ -67,10 +76,21 @@ def main():
     name = os.path.basename(os.path.normpath(out))
     print(f"# Campagne {name} : témoins\n")
     print("*Écrit par `olap/tools/witness.py`. Ne pas modifier à la main.*\n")
+    def pair(w, src, lv):
+        """Ligne d'un témoin à un niveau : le témoin sur son origine ; l'origine sur le témoin s'il est « d'avant »."""
+        a, b = (src, w) if w in BEFORE else (w, src)
+        tail = "" if lv == "p" else f", {LEVELS[lv]}"
+        return NAMES[a] + tail, NAMES[b] + tail, line(a, lv, b, lv)
+
+    before = " Pour un témoin « d'avant », le portage corrigé est rapporté à ce qu'il était : au-dessous de 1,00, la " \
+             "correction gagne." if any((w, "p", q) in cells for w in BEFORE for q in queries) else ""
     table(f"Témoins : niveau portable, {top} fils",
           "Temps du témoin rapporté à celui de l'implémentation dont il vient, dans le même groupe de la même passe ; médiane "
-          "des passes. Au-dessous de 1,00, le témoin est plus rapide.",
-          [(NAMES[w], NAMES[src], line(w, "p", src, "p")) for w, _, src in WITNESSES])
+          "des passes. Au-dessous de 1,00, le témoin est plus rapide." + before,
+          [pair(w, src, "p") for w, _, src in WITNESSES])
+    table(f"Témoins : niveau spécialisé, {top} fils",
+          "Même lecture, pour les témoins construits aux deux niveaux.",
+          [pair(w, src, "s") for w, _, src in WITNESSES])
     others = sorted({k[0] for k in cells if k[0] != "c" and k[0] not in {w for w, _, _ in WITNESSES}})
     table(f"Rapport à C dans cette campagne : {top} fils",
           "Temps de chaque implémentation rapporté à celui de C au même niveau, dans le même groupe de la même passe ; "

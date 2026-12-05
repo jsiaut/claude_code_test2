@@ -2,8 +2,9 @@
 
 Un témoin est une implémentation du banc construite autrement : un autre nom, d'autres options, un autre compilateur.
 Sa source est celle d'un portage (`olap/<langage>`), jamais une copie. Il dit ce qu'une chose pèse dans une mesure ;
-il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`--impls`). Plan et résultats :
-[`docs/V7.md`](../../docs/V7.md), 31 et 32 ; mesures : [`results/witness`](../../results/witness).
+il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`--impls`). Plans et résultats :
+[`docs/V7.md`](../../docs/V7.md), 31 à 34 ; mesures : [`results/witness`](../../results/witness) (2 décembre 2026)
+et [`results/witness2`](../../results/witness2) (5 décembre).
 
 | Témoin | Source | Ce qui change | Ce qu'il mesure |
 |---|---|---|---|
@@ -13,6 +14,10 @@ il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande 
 | `zig_stable` | `olap/zig` | Zig 0.17.0 au lieu de la 0.18 de développement | ce que coûte le vectoriseur de boucles coupé dans les versions stables |
 | `go_nobounds` | `olap/go` | `-gcflags=all=-B` | ce que coûtent les vérifications de bornes qui restent |
 | `go_pgo` | `olap/go` | compilation guidée par un profil des douze requêtes | ce qu'un profil rend, les sondes des tables n'étant pas intégrées sans lui |
-| `haskell_native` | `olap/haskell` | `-mavx512f -mfma` en plus de `-mbmi2` | ce que le niveau portable gagne à viser le processeur de la machine |
+| `haskell_native` | `olap/haskell` | `-mavx512f -mfma` en plus de `-mbmi2` | rien de ce qu'il visait : GHC ne donne ces options qu'à `llc`, et `opt`, où sont les vectoriseurs, ne les reçoit pas ; gardé pour sa mesure du 2 décembre |
+| `go_before` | `olap/go` au commit `abd1522` | la source d'avant l'écriture en deux temps des insertions et des écritures en partition | ce que rend l'intégration en ligne de ces chemins |
+| `haskell_before` | `olap/haskell` | sans `-optlo=-mcpu=native` : `opt` et `llc` pour un x86-64 de base, comme avant le 5 décembre | ce que rend LLVM quand il vise le processeur de la machine |
+| `oxcaml_vectorize` | `olap/oxcaml` | `-vectorize -vectorize-max-block-size 2000` | ce que rend le vectoriseur expérimental du compilateur |
 
-Chaque `build.sh` écrit `olap_p` dans son répertoire. Seul le niveau portable est construit.
+Chaque `build.sh` écrit `olap_p` dans son répertoire ; `go_before` et `haskell_before`, qui sont des portages tels
+qu'ils étaient, écrivent aussi `olap_s`. Leur rapport se lit dans l'autre sens : le portage corrigé sur le témoin.

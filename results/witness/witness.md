@@ -15,7 +15,7 @@ Temps du témoin rapporté à celui de l'implémentation dont il vient, dans le 
 | Zig 0.17.0, stable | Zig | 1,06 | 0,95 | 0,98 | 1,04 | 0,97 | 1,09 | 1,00 | 1,01 | 0,99 | 0,94 | 1,06 | 2,41 | 1,08 | 1,05 à 1,11 |
 | Go sans vérifications de bornes | Go | 0,90 | 0,95 | 1,08 | 1,01 | 0,96 | 1,05 | 1,01 | 1,02 | 0,92 | 0,93 | 1,03 | 1,02 | 0,99 | 0,98 à 1,01 |
 | Go avec profil | Go | 0,87 | 0,89 | 0,99 | 0,89 | 0,94 | 0,86 | 0,98 | 0,95 | 0,97 | 0,97 | 0,97 | 1,01 | 0,94 | 0,92 à 0,95 |
-| Haskell pour le processeur de la machine | Haskell | 1,16 | 0,94 | 1,06 | 1,02 | 1,00 | 1,03 | 1,00 | 0,98 | 1,04 | 1,10 | 1,06 | 1,02 | 1,03 | 0,99 à 1,06 |
+| Haskell, jeux d'instructions donnés à llc seul | Haskell | 1,16 | 0,94 | 1,06 | 1,02 | 1,00 | 1,03 | 1,00 | 0,98 | 1,04 | 1,10 | 1,06 | 1,02 | 1,03 | 0,99 à 1,06 |
 
 ## Rapport à C dans cette campagne : 4 fils
 
@@ -38,7 +38,7 @@ Temps de chaque implémentation rapporté à celui de C au même niveau, dans le
 | Zig 0.17.0, stable | C, portable | 1,37 | 1,01 | 1,01 | 1,06 | 1,02 | 1,13 | 1,14 | 0,98 | 1,11 | 1,04 | 1,27 | 3,02 | 1,19 | 1,18 à 1,20 |
 | Go sans vérifications de bornes | C, portable | 1,91 | 1,09 | 1,19 | 1,29 | 1,12 | 1,56 | 1,30 | 1,13 | 1,19 | 1,22 | 1,32 | 8,88 | 1,51 | 1,50 à 1,53 |
 | Go avec profil | C, portable | 1,89 | 1,12 | 1,09 | 1,17 | 1,07 | 1,32 | 1,24 | 1,01 | 1,17 | 1,21 | 1,25 | 8,53 | 1,43 | 1,40 à 1,46 |
-| Haskell pour le processeur de la machine | C, portable | 1,98 | 0,96 | 1,10 | 1,28 | 0,92 | 1,21 | 1,40 | 1,20 | 1,06 | 1,22 | 1,38 | 3,85 | 1,34 | 1,31 à 1,37 |
+| Haskell, jeux d'instructions donnés à llc seul | C, portable | 1,98 | 0,96 | 1,10 | 1,28 | 0,92 | 1,21 | 1,40 | 1,20 | 1,06 | 1,22 | 1,38 | 3,85 | 1,34 | 1,31 à 1,37 |
 
 ## Échauffement des implémentations compilées à la volée
 
