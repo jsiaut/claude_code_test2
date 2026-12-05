@@ -74,6 +74,11 @@
 * Les points d'arrêt que le compilateur pose dans chaque boucle (pour que le ramasse-miettes puisse arrêter les
   domaines) coûtent 1 à 3 % : ils sont gardés.
 * Dans cette version, les types non boxés s'écrivent `int64_u`, `int32_u` et `nativeint_u`.
+* Intégration en ligne, vérifiée le 5 décembre 2026 dans l'assembleur produit (`-S`) : aucun appel ne reste vers les
+  fonctions marquées `[@inline always]` (insertions, sondes, écritures en partition, listes, produit scalaire,
+  hachages) ; restent les chemins froids, les primitives par vecteur, le tri, et `top_add`, appelée une fois par groupe,
+  que la référence ne marque pas non plus. Forcée en ligne, essai hors campagne : 0,98 fois le temps sur les quatre
+  agrégations par chaîne, dans le bruit ; rien n'est changé ([`docs/V7.md`](../../docs/V7.md), 35).
 
 **Ce que le niveau spécialisé a appris** (30 novembre 2026, v7.2).
 

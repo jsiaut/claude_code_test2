@@ -62,7 +62,9 @@ static unsafe partial class Olap {
 
     /// Produit scalaire de deux vecteurs de VK, en simple précision. Huit voies : la composante k va à l'accumulateur
     /// k mod 8. Le compilateur à la volée ne vectorise pas : huit accumulateurs scalaires ; MathF.FusedMultiplyAdd
-    /// demande la multiplication et l'addition fusionnées, que le langage ne fait pas de lui-même.
+    /// demande la multiplication et l'addition fusionnées, que le langage ne fait pas de lui-même. Intégré en ligne
+    /// à la demande, comme celui du niveau spécialisé : sans l'attribut, il restait un appel par couple de vecteurs.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static float Dot(float* a, float* b) {
         float s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0;
         for (int k = 0; k < VK_DIM; k += 8) {

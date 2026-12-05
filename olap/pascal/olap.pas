@@ -2743,15 +2743,21 @@ var
   vk_nq: Int32;
   vk_best: PNear;
 
-{ Produit scalaire de deux vecteurs de VK, en simple précision. Huit voies : la composante k va à l'accumulateur
-  k mod 8. Le compilateur ne vectorise pas et ne fusionne pas la multiplication et l'addition : huit accumulateurs
-  scalaires. }
-function Dot(a, b: PF32): Single;
+{ Par le générateur de code LLVM, le compilateur garde par défaut les exceptions de la virgule flottante, et émet des
+  opérations que LLVM ne vectorise pas. FASTMATH, pour cette section seulement, les rend ordinaires : ce que fait un
+  compilateur C sans qu'on le lui demande. Rien n'y est réordonné pour autant : l'ordre des additions est écrit. }
+{$PUSH}{$OPTIMIZATION FASTMATH}
+
+{ Les seize voies du produit scalaire de a et b, en simple précision, écrites à l : la composante k va à la voie
+  k mod 16. Le produit est en deux temps, comme en D, Odin, Swift ou Chapel : écrites en mémoire, les seize voies
+  donnent au vectoriseur de LLVM de quoi les assembler ; rendues par une somme, il ne les assemble que deux par deux. }
+procedure DotLanes(l, a, b: PF32);
 var
-  s0, s1, s2, s3, s4, s5, s6, s7: Single;
+  s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15: Single;
   k: Int32;
 begin
   s0 := 0; s1 := 0; s2 := 0; s3 := 0; s4 := 0; s5 := 0; s6 := 0; s7 := 0;
+  s8 := 0; s9 := 0; s10 := 0; s11 := 0; s12 := 0; s13 := 0; s14 := 0; s15 := 0;
   k := 0;
   while k < VK_DIM do
   begin
@@ -2763,10 +2769,34 @@ begin
     s5 := s5 + a[k + 5] * b[k + 5];
     s6 := s6 + a[k + 6] * b[k + 6];
     s7 := s7 + a[k + 7] * b[k + 7];
-    k := k + 8;
+    s8 := s8 + a[k + 8] * b[k + 8];
+    s9 := s9 + a[k + 9] * b[k + 9];
+    s10 := s10 + a[k + 10] * b[k + 10];
+    s11 := s11 + a[k + 11] * b[k + 11];
+    s12 := s12 + a[k + 12] * b[k + 12];
+    s13 := s13 + a[k + 13] * b[k + 13];
+    s14 := s14 + a[k + 14] * b[k + 14];
+    s15 := s15 + a[k + 15] * b[k + 15];
+    k := k + 16;
   end;
-  { réduction par moitiés : les voies j et j + 4, puis j et j + 2, puis 0 et 1 }
-  Result := ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7));
+  l[0] := s0; l[1] := s1; l[2] := s2; l[3] := s3; l[4] := s4; l[5] := s5; l[6] := s6; l[7] := s7;
+  l[8] := s8; l[9] := s9; l[10] := s10; l[11] := s11; l[12] := s12; l[13] := s13; l[14] := s14; l[15] := s15;
+end;
+
+{ Réduction par moitiés des seize voies : les voies j et j + 8, puis j et j + 4, j et j + 2, 0 et 1. }
+function LanesSum(l: PF32): Single;
+begin
+  Result := (((l[0] + l[8]) + (l[4] + l[12])) + ((l[2] + l[10]) + (l[6] + l[14])))
+    + (((l[1] + l[9]) + (l[5] + l[13])) + ((l[3] + l[11]) + (l[7] + l[15])));
+end;
+
+{ Produit scalaire de deux vecteurs : pour les normes, hors de la boucle chaude. }
+function Dot(a, b: PF32): Single;
+var
+  l: array[0..15] of Single;
+begin
+  DotLanes(@l[0], a, b);
+  Result := LanesSum(@l[0]);
 end;
 
 function NearBefore(d: Single; id: Int32; const x: TNear): Boolean; inline;
@@ -2802,7 +2832,7 @@ end;
 procedure VkTask(tid: Int32);
 var
   mine, bq: PNear;
-  norm, v, x: PF32;
+  norm, v, x, lanes: PF32;
   m, row: Int64;
   n, t, te, q, i, id: Int32;
   xn, d: Single;
@@ -2810,6 +2840,7 @@ begin
   mine := vk_best + Int64(tid) * vk_nq * VK_K;
   NearClear(mine, vk_nq * VK_K);
   norm := ArenaAlloc(arena[tid], VEC * SizeOf(Single));
+  lanes := ArenaAlloc(arena[tid], VK_TILE * 16 * SizeOf(Single));
   while true do
   begin
     m := Take;
@@ -2834,9 +2865,11 @@ begin
         x := vk_qv + q * VK_DIM;
         xn := vk_qn[q];
         bq := mine + q * VK_K;
-        for i := t to te - 1 do
+        for i := t to te - 1 do  { premier temps : les seize voies de chaque produit de la tranche }
+          DotLanes(lanes + (i - t) * 16, x, v + i * VK_DIM);
+        for i := t to te - 1 do  { second temps : leur réduction, puis la comparaison }
         begin
-          d := xn + norm[i] - 2.0 * Dot(x, v + i * VK_DIM);
+          d := xn + norm[i] - 2.0 * LanesSum(lanes + (i - t) * 16);
           id := row + i;
           if NearBefore(d, id, bq[VK_K - 1]) then
             NearInsert(bq, d, id);
@@ -2890,6 +2923,8 @@ begin
 end;
 
 { ================================================================================================ principal }
+{$POP}
+
 procedure NothingTask(tid: Int32);
 begin
 end;

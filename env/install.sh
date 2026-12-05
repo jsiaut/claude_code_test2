@@ -52,7 +52,7 @@ step_apt() {
     build-essential cmake ninja-build git curl ca-certificates gnupg xz-utils unzip pkg-config tzdata \
     python3 python3-venv libpython3-dev \
     libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev gnat-13 \
-    llvm-18 clang-18 llvm-21-dev llvm-22-dev clang-22 libclang-22-dev libclang-cpp22-dev \
+    llvm-18 clang-18 lld-18 llvm-21-dev llvm-22-dev clang-22 libclang-22-dev libclang-cpp22-dev \
     libxml2-dev libsqlite3-dev libffi-dev libedit-dev libncurses-dev libcurl4-openssl-dev libzstd-dev libz3-dev \
     libicu74 libnuma1
 }
@@ -216,6 +216,47 @@ step_fpc() {
   rm -rf "$SRC/fpc-install"
 }
 
+# Free Pascal de développement (3.3.1, commit 0cbc16b5 du 5 décembre 2026), construit de ses sources par la 3.2.2,
+# deux fois. Avec son générateur de code natif : /opt/fpc-dev (témoin pascal_native). Avec son générateur de code
+# LLVM : /opt/fpc-llvm, le compilateur du portage (docs/V7.md, 35 et 36). Ce générateur annonce LLVM 7 à 17 ; il est
+# employé avec clang 18, en lui déclarant la version 17.0 (-Clv17.0), et lié par lld 18 (-XLL), l'éditeur de liens
+# GNU refusant les tables d'exceptions qu'il produit. Seuls le compilateur et sa bibliothèque d'exécution sont
+# installés : les utilitaires ne se lient pas ainsi, et le banc n'en a pas besoin.
+step_fpcdev() {
+  if has "3.3.1" /opt/fpc-llvm/lib/fpc/3.3.1/ppcx64 -iV && has "3.3.1" /opt/fpc-dev/lib/fpc/3.3.1/ppcx64 -iV \
+     && [ -f /opt/fpc-llvm/etc/fpc.cfg ] && [ -f /opt/fpc-dev/etc/fpc.cfg ]; then return; fi
+  step_fpc
+  say "Free Pascal 3.3.1 de développement, natif puis LLVM"
+  c=0cbc16b5a63f71dcae305a19f2fd709632ce2801
+  fetch https://gitlab.com/freepascal.org/fpc/source/-/archive/$c/source-$c.tar.gz fpc-source-$c.tar.gz \
+    4a25d071006046f6f3f65713afd288fed75addd7a8c9573209541bd13daab7a6
+  untar fpc-source-$c.tar.gz "$SRC/fpc-dev"
+  old=/opt/fpc/lib/fpc/3.2.2/ppcx64
+  new="-Clv17.0 -XlS-18 -XLL -FD/opt/fpc-llvm/bin"
+  rm -rf /opt/fpc-dev /opt/fpc-llvm
+  mkdir -p /opt/fpc-llvm/bin
+  ln -s /usr/bin/ld.lld-18 /opt/fpc-llvm/bin/ld.lld
+  (
+    cd "$SRC/fpc-dev"
+    make all FPC=$old > build-native.log 2>&1
+    cp utils/fpcm/bin/x86_64-linux/fpcmake "$SRC/fpcmake-3.3.1"
+    make compiler_install rtl_install FPC="$PWD/compiler/ppcx64" FPCMAKE="$SRC/fpcmake-3.3.1" \
+      INSTALL_PREFIX=/opt/fpc-dev > install-native.log 2>&1
+    make distclean FPC=$old > /dev/null 2>&1
+    make compiler_cycle LLVM=1 FPC=$old OPTNEW="$new" > build-llvm.log 2>&1
+    # le cycle laisse une bibliothèque d'exécution compilée avec les données de son optimisation globale : la refaire
+    make rtl_clean rtl_all LLVM=1 FPC="$PWD/compiler/ppcx64" OPT="$new" >> build-llvm.log 2>&1
+    make compiler_install rtl_install LLVM=1 FPC="$PWD/compiler/ppcx64" FPCMAKE="$SRC/fpcmake-3.3.1" OPT="$new" \
+      INSTALL_PREFIX=/opt/fpc-llvm > install-llvm.log 2>&1
+  )
+  libgcc=$(dirname "$(gcc -print-libgcc-file-name)")
+  for p in dev llvm; do
+    mkdir -p /opt/fpc-$p/etc
+    printf -- '-Fu/opt/fpc-%s/lib/fpc/3.3.1/units/x86_64-linux/rtl\n-Fl%s\n' "$p" "$libgcc" > /opt/fpc-$p/etc/fpc.cfg
+  done
+  rm -rf "$SRC/fpc-dev" "$SRC/fpcmake-3.3.1"
+}
+
 # Mojo 1.2.0 : paquet « mojo » de PyPI, dans un environnement virtuel du Python du système
 step_mojo() {
   if has "Mojo 1.2.0" /opt/mojo-venv/bin/mojo --version; then return; fi
@@ -350,7 +391,7 @@ step_olap() {
   done
 }
 
-STEPS="apt gcc16 llvm23 zigdev go julia nim jdk dotnet swift odin c3 rust fpc mojo ghc oxcaml ldc chapel olap"
+STEPS="apt gcc16 llvm23 zigdev go julia nim jdk dotnet swift odin c3 rust fpc fpcdev mojo ghc oxcaml ldc chapel olap"
 
 main() {
   if [ "${1:-}" = "--list" ]; then echo "$STEPS"; exit 0; fi

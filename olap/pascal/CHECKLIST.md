@@ -1,13 +1,14 @@
 # Pascal : liste de contrôle ([`SPEC.md`](../SPEC.md), 8)
 
-* **Chaîne** : Free Pascal 3.2.2 (2021), mode ObjFPC, `-O3 -CpCOREAVX2 -OpCOREAVX2` (le processeur le plus récent
-  que connaisse cette version). **Les limites notées ici sont celles de cette version du compilateur, pas du
-  langage.** Sa branche de développement (3.3.1), lue dans ses sources le 5 décembre 2026 et non exécutée, a des
-  processeurs cibles jusqu'à Zen 5 (`-Cp`), un niveau AVX-512 pour les flottants (`-CfAVX512F`), l'AVX-512 dans
-  l'assembleur en ligne et un générateur de code LLVM (LLVM 7 à 17) ; des intrinsèques vectorielles y sont écrites
-  jusqu'à SSE4.2, pas encore activées. Ni elle ni la 3.2.4 ne sont mesurées
-  ([`docs/V7.md`](../../docs/V7.md), 33 et 34). Règle de l'auteur : la version de développement deviendra la chaîne
-  du banc, par exception comme pour Zig, si elle s'avère meilleure.
+* **Chaîne** : Free Pascal 3.3.1, la version de développement (commit `0cbc16b5` du 5 décembre 2026), par son générateur
+  de code LLVM, mode ObjFPC : `-Clv17.0 -XlS-18 -XLL -O3 -CpCOREAVX2 -OpCOREAVX2`, puis `-ao-march=native`. C'est une
+  exception à la règle des versions publiées, comme pour Zig, décidée par l'auteur ([`docs/V7.md`](../../docs/V7.md), 35
+  et 36). **La campagne publiée a mesuré ce portage par Free Pascal 3.2.2 (2021) et son générateur natif** ; cette
+  chaîne et le générateur natif de la 3.3.1 se mesurent encore par deux témoins (`pascal_before`, `pascal_native`). Ce
+  qu'il a fallu trouver pour le générateur LLVM : il annonce LLVM 7 à 17 et s'emploie avec clang 18 en lui déclarant la
+  version 17.0 ; l'éditeur de liens GNU refuse ses tables d'exceptions, il faut lld (`-XLL`) ; le compilateur ne dit pas
+  le processeur à clang, ce que fait `-ao-march=native` ; ses utilitaires ne se lient pas ainsi, et seuls le compilateur
+  et sa bibliothèque d'exécution sont installés (`env/install.sh`, étape `fpcdev`).
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable seulement (voir les manques).
 * **Échappatoires** : pointeurs typés et arithmétique de pointeurs partout (`{$POINTERMATH ON}` : colonnes chargées,
@@ -19,9 +20,9 @@
 | Calcul d'expressions | décodage par routines spécialisées par largeur | routines engendrées par un programme (`gen_unpack.pas` écrit `unpack_gen.inc`) : cette version du langage n'a pas de généricité sur les constantes, et son compilateur ne déroule pas ces boucles ; chaque routine est la suite des 64 affectations d'un groupe, à positions constantes |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence |
-| Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires : le compilateur ne vectorise pas et ne fusionne pas la multiplication et l'addition (VK à 8 × C ; quatre accumulateurs ne font pas mieux) |
-| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | sans objet : le compilateur ne vectorise pas, le code est scalaire et il n'y a pas de registres où garder 128 composantes |
-| Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; le compilateur ne vectorise pas : ces boucles restent scalaires |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | seize voies, en deux temps : les seize voies de chaque produit d'une tranche sont écrites en mémoire, puis réduites par moitiés au moment de la comparaison, comme en D, Odin, Swift ou Chapel ; LLVM les assemble alors en registres de 256 bits, quand il n'assemblait les accumulateurs d'une somme que deux par deux. La section de VK est sous `{$OPTIMIZATION FASTMATH}` : sans cette directive, le compilateur garde les exceptions de la virgule flottante et émet des opérations que LLVM ne vectorise pas ; avec elle, elles sont celles d'un compilateur C, et rien n'est réordonné. Pas de fusion de la multiplication et de l'addition. Essais du 5 décembre, quatre fils, VK : 799 ms sans la directive, 413 avec elle et huit accumulateurs, 191 en deux temps (C : 112). Jusqu'au 5 décembre, par FPC 3.2.2 : huit accumulateurs scalaires, VK à 9 fois le temps de C |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | non fait : le langage n'a pas d'attribut de non-recouvrement, et la requête est relue à chaque produit |
+| Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; par LLVM, une partie de ces boucles est vectorisée (T1 à 0,80 fois son temps d'avant, essai du 5 décembre) ; le générateur natif de Free Pascal les laissait scalaires |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence (`BsfQWord` pour le rang du premier bit) |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence |
@@ -40,17 +41,20 @@
 
 **Manques.**
 
-* Pas de SIMD explicite dans FPC 3.2.2 : ni types vectoriels ni intrinsèques. L'assembleur en ligne existe, mais
-  écrire les primitives en assembleur sortirait du langage : pas de niveau spécialisé. Essai du 30 novembre 2026
-  avec FPC 3.2.2 ([`docs/V7.md`](../../docs/V7.md), 27) : l'assembleur en ligne accepte AVX2 et refuse AVX-512
-  (registres `zmm` et opérations inconnus de cette version), et une routine en assembleur n'est jamais mise en
-  ligne. Le niveau serait fait de noyaux entiers en assembleur AVX2.
-* Pas de vectorisation automatique dans FPC 3.2.2 : décodage, expressions et hachages par vecteur sont scalaires. Le
-  générateur de code LLVM de la branche de développement en apporterait une ; non mesuré.
+* Pas de SIMD explicite : ni types vectoriels ni intrinsèques (celles que la 3.3.1 prépare, de SSE à SSE4.2, ne sont pas
+  activées). L'assembleur en ligne existe, mais écrire les primitives en assembleur sortirait du langage : pas de niveau
+  spécialisé. Essai du 30 novembre 2026 avec FPC 3.2.2 ([`docs/V7.md`](../../docs/V7.md), 27) : l'assembleur en ligne
+  accepte AVX2 et refuse AVX-512 (registres `zmm` et opérations inconnus de cette version ; la 3.3.1 les connaît), et
+  une routine en assembleur n'est jamais mise en ligne. Le niveau serait fait de noyaux entiers en assembleur.
+* Le générateur de code natif de Free Pascal ne vectorise pas, dans la 3.2.2 comme dans la 3.3.1 : par lui, décodage,
+  expressions et hachages par vecteur sont scalaires. C'est son générateur LLVM qui apporte la vectorisation, depuis le
+  5 décembre. Le portage n'est pas réglé pour lui au-delà de VK : T1 et T6 restent à 1,4 et 1,5 fois le temps de C,
+  quand les autres portages compilés par LLVM sont à 1,3 au plus.
 * Pas de généricité sur les constantes dans cette version : routines de décodage engendrées.
 * Vérifié le 5 décembre, après le défaut trouvé en Go : le compilateur intègre bien les vingt fonctions que le
   portage marque `inline` (insertion dans une table, écriture dans une partition, sondes). Construit avec ses notes
-  (`-vnh`), il n'en signale aucune comme non intégrée, et le code flottant vise bien AVX (`vmulss`).
+  (`-vnh`), il n'en signale aucune comme non intégrée, et le code flottant vise bien AVX (`vmulss`). Ce contrôle
+  a été fait sur la 3.2.2 ; par LLVM, c'est son intégrateur qui décide.
 * La comparaison d'octets de la bibliothèque (`CompareByte`) est lente sur les longues chaînes (C33 à un fil :
   3,3 s). L'égalité de deux chaînes passe par `memcmp` de la bibliothèque C à partir de 32 octets, comme la
   référence, et par mots de 8 octets en dessous (C33 : 2,5 s par mots seuls, 2,3 s ainsi).

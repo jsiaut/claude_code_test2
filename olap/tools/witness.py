@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Témoins (docs/V7.md, 31 et 33) : ce qu'une campagne à part dit d'un témoin, rapporté à l'implémentation dont il
+"""Témoins (docs/V7.md, 31, 33 et 35) : ce qu'une campagne à part dit d'un témoin, rapporté à l'implémentation dont il
 vient.
 
 Usage : witness.py <répertoire de la campagne> > <répertoire>/witness.md
@@ -19,10 +19,14 @@ WITNESSES = [("c_copy1", "C, copie 1", "c"), ("c_copy2", "C, copie 2", "c"), ("c
              ("go_nobounds", "Go sans vérifications de bornes", "go"), ("go_pgo", "Go avec profil", "go"),
              ("haskell_native", "Haskell, jeux d'instructions donnés à llc seul", "haskell"),
              ("go_before", "Go d'avant", "go"), ("haskell_before", "Haskell d'avant", "haskell"),
-             ("oxcaml_vectorize", "OxCaml avec son vectoriseur", "oxcaml")]
-BEFORE = ("go_before", "haskell_before")  # le portage d'avant une correction : rapport pris dans l'autre sens
+             ("oxcaml_vectorize", "OxCaml avec son vectoriseur", "oxcaml"),
+             ("pascal_before", "Pascal d'avant", "pascal"),
+             ("pascal_native", "Pascal d'avant, par FPC 3.3.1 natif", "pascal_before"),  # rapporté à un autre témoin
+             ("csharp_before", "C# d'avant", "csharp")]
+# le portage d'avant une correction : rapport pris dans l'autre sens
+BEFORE = ("go_before", "haskell_before", "pascal_before", "csharp_before")
 NAMES = {"c": "C", "zig": "Zig", "go": "Go", "haskell": "Haskell", "java": "Java", "csharp": "C#", "julia": "Julia",
-         "oxcaml": "OxCaml"}
+         "oxcaml": "OxCaml", "pascal": "Pascal"}
 NAMES.update({w: label for w, label, _ in WITNESSES})
 LEVELS = {"p": "portable", "s": "spécialisé"}
 
@@ -98,12 +102,16 @@ def main():
           [(f"{NAMES.get(i, i)}, {LEVELS[lv]}", f"C, {LEVELS[lv]}", line(i, lv, "c", lv)) for lv in "ps" for i in others]
           + [(NAMES[w], "C, portable", line(w, "p", "c", "p")) for w, _, src in WITNESSES if src != "c"])
 
-    # les temps eux-mêmes : chaque implémentation d'origine avec ses témoins, un témoin « d'avant » au-dessus d'elle
+    # les temps eux-mêmes : chaque implémentation d'origine avec ses témoins ; un témoin « d'avant » et ceux qui lui
+    # sont rapportés sont au-dessus d'elle
+    names = {w for w, _, _ in WITNESSES}
     times = []
-    for src in dict.fromkeys(s for _, _, s in WITNESSES):
+    for src in dict.fromkeys(s for _, _, s in WITNESSES if s not in names):
         mine = [w for w, _, s in WITNESSES if s == src]
+        before = [w for w in mine if w in BEFORE]
+        before += [w for w, _, s in WITNESSES if s in before]
         for lv in "ps":
-            group = [i for i in [w for w in mine if w in BEFORE] + [src] + [w for w in mine if w not in BEFORE]
+            group = [i for i in before + [src] + [w for w in mine if w not in before]
                      if all((i, lv, q) in cells for q in queries)]
             if len(group) > 1:
                 times += [(NAMES[i] + ("" if lv == "p" else f", {LEVELS[lv]}"),

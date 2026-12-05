@@ -64,3 +64,13 @@
   onze requêtes de 1,54 à 1,40. C'est l'outil des moteurs écrits en Java ; le JDK annonce son retrait.
 * Les deux autres formes essayées pour le tri, à un fil (2,7 s avec l'API FFM, 1,5 s avec `Unsafe`, 1,2 s en C) :
   tuples recopiés dans un tableau du tas (`long[]`), 1,5 s ; tri découpé en petites méthodes avec l'API FFM, 2,2 s.
+
+**Ce que la vérification de l'intégration en ligne a montré** (5 décembre 2026, v7.7). Le journal de compilation de
+HotSpot (`-XX:+LogCompilation`), dépouillé pour la dernière compilation C2 de chaque méthode sur les douze requêtes :
+les fonctions appelées une fois par ligne sont intégrées (`Map.upsert`, `Map.find`, `Map.add`, `Parts.push`,
+`LongList.push`, `Bloom.test`, `hash64`, `partOf`) ; restent des appels les chemins froids et les primitives par
+vecteur. Une exception : `SMap.add` (216 octets de code intermédiaire) reste un appel par ligne dans les agrégations par
+chaîne quand C2 l'a déjà compilée à part (« already compiled into a big method ») : six exécutions sur six pour C16 et
+C36, cinq sur six pour C12, aucune sur six pour C33. Forcée en ligne par `-XX:CompileCommand=inline,Olap$SMap::add`,
+essai hors campagne à quatre fils : C12 1,02, C16 1,04, C33 1,03, C36 0,96 fois le temps, 1,01 en moyenne géométrique.
+Rien à gagner : l'option n'est pas ajoutée ([`docs/V7.md`](../../docs/V7.md), 35).

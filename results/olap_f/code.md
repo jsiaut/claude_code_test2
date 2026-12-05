@@ -5,7 +5,7 @@
 | c3 | 2441 | 255 | 0 | 16147 | conversions de pointeurs : 20 ; fonctions du système déclarées : 6 | 131 | 0 |
 | chapel | 2161 | 348 | 0 | 16442 | pointeurs C : 256 ; déréférencements : 92 ; fonctions du système déclarées : 2 ; types et fonctions de l'en-tête de clang déclarés : 41 | 247 | 130 |
 | cpp | 1616 | 189 | 0 | 15559 | reinterpret_cast : 29 | 85 | 85 |
-| csharp | 1729 | 247 | 2213 | 16246 | unsafe : 14 ; stackalloc, fixed : 11 ; mémoire native, système : 2 | 192 | 44 |
+| csharp | 1730 | 247 | 2213 | 16247 | unsafe : 14 ; stackalloc, fixed : 11 ; mémoire native, système : 2 | 192 | 44 |
 | d | 2175 | 275 | 0 | 16124 | cast : 190 ; __gshared : 20 ; fonctions du système déclarées : 2 ; IR de LLVM en ligne : 12 | 109 | 9 |
 | fortran | 2651 | 0 | 0 | 15555 | c_f_pointer, transfer : 51 ; fonctions du système : 2 | 0 | 0 |
 | go | 2176 | 240 | 2247 | 15356 | unsafe : 85 ; mémoire hors tas, système : 2 | 86 | 86 |
@@ -16,7 +16,7 @@
 | nim | 1860 | 220 | 0 | 15804 | cast : 88 ; addr : 112 ; fonctions importées : 44 ; gcsafe forcé : 20 | 95 | 36 |
 | odin | 2553 | 273 | 0 | 16388 | conversions de pointeurs : 59 ; fonctions du système déclarées : 11 | 65 | 1 |
 | oxcaml | 2162 | 303 | 2791 | 18893 | accès par adresse : 243 ; primitives du compilateur : 54 ; fonctions C appelées directement : 6 ; Obj.magic : 1 | 247 | 35 |
-| pascal | 2769 | 0 | 2440 | 14638 | pointeurs (^ et @) : 656 ; fonctions du système : 3 | 0 | 0 |
+| pascal | 2796 | 0 | 2440 | 15024 | pointeurs (^ et @) : 658 ; fonctions du système : 3 | 0 | 0 |
 | rust | 2369 | 272 | 0 | 17799 | unsafe : 191 ; accès sans borne : 23 ; fonctions du système : 1 | 91 | 91 |
 | swift | 2176 | 300 | 2488 | 17805 | pointeurs non vérifiés : 243 ; mémoire réinterprétée : 57 ; état partagé hors contrôle : 21 ; intrinsèques de clang, module Builtin : 60 | 156 | 58 |
 | zig | 2114 | 2 | 0 | 16127 | conversions de pointeurs : 55 ; appels du système : 9 ; assembleur : 3 | 45 | 3 |
