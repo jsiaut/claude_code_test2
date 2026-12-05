@@ -11,14 +11,16 @@ l'étude d'avant (v1 à v6.1 : sept noyaux, un code naturel, une grille jugée) 
 
 **En bref.** Quatorze langages sur vingt tiennent dans 9 % : écrits selon la même architecture, Odin, C3, C, C++, D,
 Swift, Mojo, Chapel, Fortran, Rust, Nim, Ada, Zig et Julia donnent à peu près le même moteur. À cette échelle, le
-compilateur pèse autant que le langage, et la mesure presque autant : la même source de C compilée par gcc au lieu
-de clang perd 8 %, soit tout ce qui sépare le troisième du quatorzième ; Zig compilé par sa version stable, qui
-coupe un vectoriseur, perd 8 % aussi ; et deux copies du même binaire de C, mesurées comme deux langages de plus,
-s'écartent déjà de C de 2 % sur la note et de 15 % sur une requête. Les six autres langages sont derrière, à 1,3 à
-1,7 fois le temps du premier. Le vectoriseur en fait une part, que des témoins chiffrent : C privé du sien perd
-24 %, soit de 41 à 62 % du retard de C#, Go, Pascal, Java et OxCaml. Il fait l'essentiel de leur écart sur deux
-requêtes, le calcul d'expressions et le produit scalaire, et presque rien sur les dix autres, où ils restent de 16
-à 41 % derrière C. Le ramasse-miettes, lui, n'entre pas en jeu : toute la mémoire des données est hors du tas.
+compilateur pèse autant que le langage, et la mesure presque autant : la même source de C compilée par gcc au lieu de
+clang perd 8 %, soit tout ce qui sépare le troisième du quatorzième ; Zig compilé par sa version stable, qui coupe un
+vectoriseur, perd 8 % aussi ; et deux copies du même binaire de C, mesurées comme deux langages de plus, s'écartent déjà
+de C de 2 % sur la note et de 15 % sur une requête. Les six autres langages sont derrière, à 1,3 à 1,7 fois le temps du
+premier. Le vectoriseur en fait une part, que des témoins chiffrent : C privé du sien perd 24 %, soit de 41 à 62 % du
+retard de C#, Go, Pascal, Java et OxCaml. Il fait l'essentiel de leur écart sur deux requêtes, le calcul d'expressions
+et le produit scalaire, et presque rien sur les dix autres, où ils restent de 16 à 41 % derrière C. Le ramasse-miettes,
+lui, n'entre pas en jeu : toute la mémoire des données est hors du tas. Et l'un des six devait les deux tiers de son
+retard à son compilateur : mesuré à part par la version de développement de Free Pascal et son générateur de code LLVM,
+Pascal passe de 1,58 à 1,16 fois le temps de C.
 
 **Depuis la publication du 1er décembre** ([`docs/V7.md`](docs/V7.md), 30). Une relecture extérieure, vérifiée
 point par point (31 et 32), a trouvé cinq affirmations fausses ou trop larges, deux défauts du protocole et trois
@@ -40,6 +42,16 @@ part, sur une autre machine que la campagne : **le classement publié n'est pas 
 entreront dans la prochaine campagne. Trois textes changent ici : le tableau donne le rang de chaque langage à son
 meilleur niveau à côté du rang publié ; le « rang plausible » dit ce qu'il ne couvre pas ; les limites de Pascal sont
 dites pour ce qu'elles sont, celles de Free Pascal 3.2.2.
+
+**Free Pascal de développement et intégration en ligne, 5 décembre** ([`docs/V7.md`](docs/V7.md), 35 à 37). Deux
+vérifications de plus, demandées par l'auteur. L'intégration en ligne des appels chauds, qui manquait à Go, ne manque ni
+à Java, ni à C#, ni à OxCaml : un seul appel par ligne reste en Java, sans coût mesurable, et un attribut oublié en C#
+rend 5 % sur une requête, rien sur la note. Et la version de développement de Free Pascal, que la seconde relecture
+demandait d'essayer : par son générateur de code LLVM, le portage Pascal prend 0,73 fois son temps d'avant, et 0,19 fois
+sur VK. Sa 18e place était celle de Free Pascal 3.2.2 et de son générateur natif, pas celle du langage. Le portage se
+compile maintenant par cette version, par exception comme Zig, et la prochaine campagne le mesurera ainsi. Deux défauts
+de l'outil de mesure, trouvés en chemin, sont corrigés : voir « Comment c'est mesuré ». **Le classement publié, lui,
+n'est toujours pas retouché.**
 
 ## Le classement
 
@@ -79,9 +91,10 @@ dites pour ce qu'elles sont, celles de Free Pascal 3.2.2.
   chaque requête, les mêmes pour tous les langages, puis les poids des requêtes. Il ne couvre que cela : le bruit des
   passes et le choix des poids. Il ne dit rien de la qualité d'un portage ni du choix d'une chaîne de compilation, qui
   déplacent davantage : un choix d'interface a fait passer Java de 1,65 à 1,37 fois le temps de C
-  ([`docs/V7.md`](docs/V7.md), 24), et trois appels intégrés en ligne rendent 7 % à Go, qui passerait devant C# si ce
-  gain, mesuré à part sur une autre machine, vaut pour la campagne (« Seconde relecture », plus bas). « 15 à 15 » dit
-  que les passes ne déplacent pas Haskell, pas que sa place est sûre.
+  ([`docs/V7.md`](docs/V7.md), 24) ; trois appels intégrés en ligne rendent 7 % à Go, qui passerait devant C# ; un autre
+  compilateur rend 27 % à Pascal, qui passerait de la 18e à la 15e place (mesures à part, sur une autre machine :
+  « Seconde relecture » et « Free Pascal de développement », plus bas). « 15 à 15 » dit que les passes ne déplacent pas
+  Haskell, pas que sa place est sûre.
 * **Devance le suivant** : la part des variantes où le langage a une meilleure note que celui de la ligne suivante.
 * **Étage** : deux étages ne sont séparés que si chaque langage du premier devance chaque langage du second dans
   95 % des variantes au moins. Seul l'ordre des étages est établi.
@@ -91,6 +104,10 @@ dites pour ce qu'elles sont, celles de Free Pascal 3.2.2.
   publiée : depuis la 0.16.0, les versions stables de Zig coupent le vectoriseur de boucles de LLVM, pour
   contourner une régression que la 0.18 lève. Ce que la version stable donne est mesuré à part : voir « Les
   témoins ».
+* **Pascal** est mesuré ici par Free Pascal 3.2.2 (2021) et son générateur de code natif. Depuis le 5 décembre, le
+  portage se compile par la version de développement (3.3.1) et son générateur de code LLVM, par exception comme Zig :
+  mesuré à part, il y prend 0,73 fois son temps. La prochaine campagne le mesurera ainsi : voir « Free Pascal de
+  développement ».
 * *En italique* : les deux moteurs de référence, hors classement.
 
 ### Ce qui est sûr, et ce qui ne l'est pas
@@ -99,8 +116,9 @@ dites pour ce qu'elles sont, celles de Free Pascal 3.2.2.
   Pascal et Java, à 1,59 et 1,65 ; OxCaml, à 1,72. Le tirage apparié en sépare un de plus que le tirage d'avant, qui
   laissait OxCaml avec Pascal et Java ([`docs/V7.md`](docs/V7.md), 32).
 * **Pascal et Java ne sont pas départagés**, et pas seulement par les variantes (Pascal devant dans 93 %). Le temps
-  publié de Java sur C36 n'est pas un temps établi (voir « Comment c'est mesuré ») : au temps établi, sa note passe
-  de 197 à 203, celle de Pascal étant de 205. Leur écart, 1 %, est sous le plancher de bruit de la mesure.
+  publié de Java sur C36 n'est pas un temps établi (voir « Comment c'est mesuré ») : au temps établi, sa note passe de
+  197 à 203, celle de Pascal étant de 205. Leur écart, 1 %, est sous le plancher de bruit de la mesure. Avec sa nouvelle
+  chaîne de compilation, Pascal quitterait cet étage (« Free Pascal de développement »).
 * **Dans le premier étage, pas de coupure.** 9 % séparent Odin de Julia. Julia ferme l'étage : onze des treize
   autres la devancent dans 95 % des variantes au moins ; Ada dans 78 %, Zig dans 93 %. Entre les quatre premiers,
   rien n'est établi : Odin devance C3 dans 46 % des variantes, et C dans 44 %.
@@ -112,17 +130,17 @@ dites pour ce qu'elles sont, celles de Free Pascal 3.2.2.
   la 1re place, C3 de la 6e à la 2e, C de la 1re à la 3e, D de la 2e à la 5e, Chapel de la 5e à la 8e. VK n'y est
   pour rien : sans elle, ces cinq langages sont 1er, 2e, 3e, 6e et 9e. Il se lit mieux dans les quatre campagnes
   réunies : voir ci-dessous.
-* **Les rapports entre langages dépendent du démarrage de la machine.** La machine virtuelle a deux comportements,
-  fixés à son démarrage ; sur neuf démarrages observés, cinq de l'un et quatre de l'autre. La campagne précédente
-  était dans le premier, celle-ci est dans le second, la campagne des témoins de nouveau dans le premier. La
-  recherche de sous-chaîne (C20) dure ici 186 ms pour le binaire portable de C à quatre fils, et 114 dans la
-  campagne précédente ; Java, Haskell et Go y sont ici devant C (0,83, 0,79 et 0,88 fois son temps), et ne le sont
-  plus dans les deux autres (1,08, 0,99 et 1,19 ; puis 1,14, 1,01 et 1,29). C20 n'est pas seule. Entre les deux
-  campagnes précédentes, C et treize autres langages avaient les mêmes binaires portables, et 17 des 143 rapports à
-  C de ces treize avaient changé de plus de 10 % ; pour 14 de ces 17, cette campagne est plus près de celle du même
-  comportement. T1 en Java : 2,89 fois le temps de C, puis 2,34, 2,95 ici, et 2,46 dans la campagne des témoins. Ni
-  les binaires, ni les données, ni le processeur annoncé ne l'expliquent ; reste l'hôte, que la machine virtuelle
-  ne voit pas ([`docs/V7.md`](docs/V7.md), 26, point 6, 30 et 32).
+* **Les rapports entre langages dépendent du démarrage de la machine.** La machine virtuelle a deux comportements, fixés
+  à son démarrage ; sur neuf démarrages observés, cinq de l'un et quatre de l'autre. La campagne précédente était dans
+  le premier, celle-ci est dans le second, la campagne des témoins de nouveau dans le premier. La recherche de
+  sous-chaîne (C20) dure ici 186 ms pour le binaire portable de C à quatre fils, et 114 dans la campagne précédente ;
+  Java, Haskell et Go y sont ici devant C (0,83, 0,79 et 0,88 fois son temps), et ne le sont plus dans les deux autres
+  (1,08, 0,99 et 1,19 ; puis 1,14, 1,01 et 1,29). C20 n'est pas seule. Entre les deux campagnes précédentes, C et treize
+  autres langages avaient les mêmes binaires portables (pour C# et Java, les mêmes sources : leur empreinte n'était que
+  celle d'un lanceur), et 17 des 143 rapports à C de ces treize avaient changé de plus de 10 % ; pour 14 de ces 17,
+  cette campagne est plus près de celle du même comportement. T1 en Java : 2,89 fois le temps de C, puis 2,34, 2,95 ici,
+  et 2,46 dans la campagne des témoins. Ni les binaires, ni les données, ni le processeur annoncé ne l'expliquent ;
+  reste l'hôte, que la machine virtuelle ne voit pas ([`docs/V7.md`](docs/V7.md), 26, point 6, 30 et 32).
 * **Le bruit.** Entre deux passes, le temps d'une même cellule varie de 7,6 % en médiane, et de plus de 18,2 % une
   fois sur dix : la machine est partagée. À quatre fils, 58 % de cette variance est commune aux cellules d'une même
   requête mesurées dans la même passe : c'est l'état de la machine, pas un écart entre langages, et les variantes
@@ -196,11 +214,12 @@ plus rapide que C.
 | Java | 2,95 | 1,62 | 1,32 | 1,40 | 1,25 | 1,28 | 1,33 | 1,13 | 0,83 | 1,37 | 2,11 | 7,06 | 1,63 | VK : 7,06 |
 | OxCaml | 2,22 | 1,73 | 1,39 | 1,42 | 1,27 | 1,28 | 1,56 | 1,29 | 1,19 | 1,51 | 1,50 | 9,24 | 1,71 | VK : 9,24 |
 
-* **Le calcul d'expressions départage d'abord.** T1 décode six colonnes, calcule trois expressions par ligne et
-  agrège : de 0,99 à 1,28 fois le temps de C dans le premier étage ; de 1,80 à 2,95 pour les six langages dont le
-  compilateur ne vectorise pas ces boucles. C lui-même, privé de ses vectoriseurs, y est à 1,80 (« Les témoins »).
-  « Ne vectorise pas ces boucles » ne veut pas dire « ne vectorise rien » : HotSpot a un vectoriseur, et le couper
-  coûte encore 14 % à Java sur T1 ; il ne prend ni le produit scalaire de VK, ni le décodage.
+* **Le calcul d'expressions départage d'abord.** T1 décode six colonnes, calcule trois expressions par ligne et agrège :
+  de 0,99 à 1,28 fois le temps de C dans le premier étage ; de 1,80 à 2,95 pour les six langages dont le compilateur ne
+  vectorise pas ces boucles. C lui-même, privé de ses vectoriseurs, y est à 1,80 (« Les témoins »). « Ne vectorise pas
+  ces boucles » ne veut pas dire « ne vectorise rien » : HotSpot a un vectoriseur, et le couper coûte encore 14 % à Java
+  sur T1 ; il ne prend ni le produit scalaire de VK, ni le décodage. Pascal n'est de ces six que par le générateur natif
+  de Free Pascal : compilé par LLVM, mesuré à part, il passe sur T1 de 1,72 à 1,40 fois le temps de C.
 * **T6, le filtre sélectif, tient au décodage.** De 0,94 (C3) à 1,33 (Ada) dans le premier étage ; 0,97 pour
   Haskell, dont les routines engendrées, en ligne droite, sont vectorisées par LLVM ; 1,25 pour Go, 1,34 pour C#,
   1,41 pour Pascal, 1,62 pour Java, 1,73 pour OxCaml.
@@ -270,7 +289,8 @@ plus rapide que C.
   sur la même cause que D, Odin, Swift et Chapel, sans leur remède. L'essai du 1er décembre qui le disait était fait
   avec un LLVM réglé pour un processeur de base, et ne prouvait rien ; refait le 5 décembre avec LLVM réglé pour la
   machine, il donne la même réponse : l'écriture en deux temps y prend de 1,6 à 2,3 fois le temps de l'écriture
-  actuelle, seize accumulateurs 1,5 fois (« Seconde relecture »).
+  actuelle, seize accumulateurs 1,5 fois (« Seconde relecture »). Pascal, depuis qu'il se compile par LLVM, prend la
+  forme en deux temps lui aussi : VK y passe de 9,1 à 1,7 fois le temps de C, mesuré à part.
 * **Les résultats ne dépendent pas de l'ordre des additions** : les composantes de SIFT1M sont de petits entiers, et
   toute somme partielle est exacte en simple précision. VK mesure le débit du calcul flottant, pas ses arrondis.
 
@@ -297,13 +317,14 @@ Chaque rapport se lit donc dans cette mesure, passe par passe, et aucun temps n'
   plus, elles sont à 1,01 et 1,02 fois son temps en moyenne géométrique (jusqu'à 1,06 dans une passe), de 0,95 à
   1,07 sur onze requêtes, et à 1,07 et 1,15 sur T1. C'est le plancher : un écart de cet ordre entre deux langages
   ne dit rien d'eux.
-* **Le vectoriseur.** Sans les vectoriseurs de clang, C perd 24 % : 1,80 fois son temps sur T1, 6,4 fois sur VK, et
-  rien ailleurs (de 0,97 à 1,05). C'est la mesure qui manquait à « leur compilateur ne vectorise pas ». Sur T1 et
-  VK, les cinq langages sans vectoriseur sont à 1,8 à 3,0 et à 7,1 à 9,2 fois le temps de C : l'essentiel de leur
-  écart y est là, et le reste (Java et OxCaml sur T1, tous sur VK) tient à autre chose. Sur les dix autres
-  requêtes, le vectoriseur n'explique rien, et ces langages y sont à 1,16 (C#), 1,22 (Go), 1,30 (Pascal), 1,33
-  (Java) et 1,41 (OxCaml) fois le temps de C. Sur la note entière, il fait 62 % du retard de C#, 55 % de celui de
-  Go, 48 % pour Pascal, 45 % pour Java, 41 % pour OxCaml.
+* **Le vectoriseur.** Sans les vectoriseurs de clang, C perd 24 % : 1,80 fois son temps sur T1, 6,4 fois sur VK, et rien
+  ailleurs (de 0,97 à 1,05). C'est la mesure qui manquait à « leur compilateur ne vectorise pas ». Sur T1 et VK, les
+  cinq langages sans vectoriseur sont à 1,8 à 3,0 et à 7,1 à 9,2 fois le temps de C : l'essentiel de leur écart y est
+  là, et le reste (Java et OxCaml sur T1, tous sur VK) tient à autre chose. Sur les dix autres requêtes, le vectoriseur
+  n'explique rien, et ces langages y sont à 1,16 (C#), 1,22 (Go), 1,30 (Pascal), 1,33 (Java) et 1,41 (OxCaml) fois le
+  temps de C. Sur la note entière, il fait 62 % du retard de C#, 55 % de celui de Go, 48 % pour Pascal, 45 % pour Java,
+  41 % pour OxCaml. Pour Pascal, la contre-épreuve existe depuis le 5 décembre : compilé par LLVM, il regagne 27 %, pour
+  moitié sur T1 et VK, pour moitié sur les dix autres requêtes (« Free Pascal de développement »).
 * **Le compilateur.** La même source de C, par gcc 16 au lieu de clang 23 : 8 % de plus en moyenne géométrique,
   1,26 fois sur T1, 1,76 sur VK, mais 0,90 sur C33 et 0,93 sur C20. Dans le classement, 8 % séparent C de Julia,
   la dernière du premier étage. La même source de Zig, par la version stable 0.17.0 au lieu de la 0.18 de
@@ -380,7 +401,69 @@ Niveau spécialisé, pour les deux portages corrigés :
   requête. Les 7 % de Go sont très au-dessus, les 13 % de Haskell sur T1 aussi ; rien d'autre ne l'est.
 * **Ce que cela change.** Rien au classement publié, qui mesure les portages d'avant. Les deux corrections sont dans le
   dépôt et entreront dans la prochaine campagne ; les trois options sont écartées. L'essai de la version de
-  développement de Free Pascal, demandé avec les autres, n'a pas pu avoir lieu : voir « Limites ».
+  développement de Free Pascal, demandé avec les autres, a eu lieu ensuite : voir ci-dessous.
+
+### Free Pascal de développement, et l'intégration en ligne vérifiée
+
+La seconde relecture demandait d'essayer la version de développement de Free Pascal, et sa conclusion laissait une
+question : l'intégration en ligne des appels chauds, qui manquait à Go, manque-t-elle à Java, à C# et à OxCaml ? Les
+deux réponses sont mesurées à part le 5 décembre, comme les précédentes : quatre fils, douze requêtes, trois passes
+([`results/witness3`](results/witness3) et [`results/witness4`](results/witness4), avec les temps en millisecondes ;
+[`docs/V7.md`](docs/V7.md), 35 à 37). La machine est de nouveau un Xeon de modèle 173, pas celui de la campagne
+publiée : aucun temps n'en sort, et les portages d'avant y sont au rapport de C qu'ils ont dans la campagne (Pascal à
+1,58 fois son temps pour 1,57, C# à 1,41 pour 1,42). « Pascal d'avant » est le portage de la campagne publiée, le même
+binaire à l'octet près. Au-dessous de 1,00, le changement gagne. Pascal :
+
+| Implémentation | Rapportée à | T1 | T6 | T9 | T18 | TS | C4 | C12 | C16 | C20 | C33 | C36 | VK | Moyenne géométrique | Étendue des passes |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| C, copie 1 | C | 1,00 | 0,98 | 1,00 | 0,97 | 0,99 | 1,00 | 1,03 | 0,97 | 0,96 | 1,02 | 0,86 | 1,01 | 0,98 | 0,98 à 1,01 |
+| C, copie 2 | C | 0,99 | 0,99 | 1,00 | 1,03 | 1,00 | 1,02 | 1,02 | 0,95 | 1,08 | 0,99 | 0,98 | 1,00 | 1,00 | 0,97 à 1,01 |
+| Pascal | Pascal d'avant | 0,81 | 1,03 | 0,87 | 0,78 | 0,70 | 0,81 | 0,78 | 0,83 | 1,04 | 0,84 | 0,72 | 0,19 | 0,73 | 0,73 à 0,74 |
+| Pascal d'avant, par FPC 3.3.1 natif | Pascal d'avant | 1,05 | 0,98 | 0,92 | 0,91 | 0,83 | 0,96 | 0,94 | 0,92 | 0,85 | 0,87 | 0,83 | 0,93 | 0,91 | 0,91 à 0,93 |
+
+* **Pascal : sa place était celle d'un compilateur.** La version de développement de Free Pascal (3.3.1) compile le
+  portage sans retouche. Par son générateur de code natif, elle rend 9 % : 0,91 fois le temps de la 3.2.2. Par son
+  générateur de code LLVM, avec le produit scalaire de VK récrit pour lui, le portage prend 0,73 fois son temps
+  d'avant : T1 de 99,5 à 80,4 ms, T18 de 396 à 307, TS de 320 à 225, VK de 1 030 à 193 ; seules T6 et C20 ne bougent
+  pas. Rapporté à C, Pascal passe de 1,58 à 1,16 fois son temps. Si ce gain vaut pour la campagne publiée, sa note passe
+  de 205 à 279 : de la 18e à la 15e place, devant Haskell, à 7 % de Julia, qui ferme le premier étage.
+* **Pas seulement le vectoriseur.** La moitié du gain vient de T1 et de VK, que LLVM vectorise. L'autre vient des dix
+  requêtes où le vectoriseur n'explique rien : Pascal y passe de 1,32 à 1,09 fois le temps de C. Le témoin de C sans
+  vectoriseur attribuait au vectoriseur 48 % du retard de Pascal ; le reste, que rien n'attribuait, tenait à son
+  compilateur lui aussi, pour les deux tiers. Pour C#, Go, Java et OxCaml, cette contre-épreuve n'existe pas.
+* **Ce qu'il a fallu régler.** Le générateur LLVM de Free Pascal annonce LLVM 7 à 17 : il est employé avec clang 18.
+  L'éditeur de liens GNU refuse ce qu'il produit : il faut celui de LLVM. Il ne dit pas à LLVM pour quel processeur
+  compiler, comme GHC plus haut : une option le lui dit. Et il garde par défaut les exceptions de la virgule flottante,
+  ce qui interdit à LLVM de vectoriser un calcul flottant : une directive du langage, posée sur la section de VK, les
+  lève sans rien réordonner. Le produit scalaire y est écrit en deux temps, comme en D, Odin, Swift et Chapel.
+  L'installation est dans `env/install.sh`, rejouée de zéro.
+* **Ce qui reste loin de C.** Le décodage et les expressions : T6 à 1,57 fois le temps de C, T1 à 1,40 ; et VK à 1,69.
+  Les portages du premier étage compilés par LLVM sont à 1,3 au plus sur T1 et T6. Le portage Pascal n'est pas réglé
+  pour LLVM au-delà de VK.
+
+C#, dans une seconde mesure à part : la première comparait deux protocoles d'échauffement, et sa ligne est écartée
+(« Comment c'est mesuré »).
+
+| Implémentation | Rapportée à | T1 | T6 | T9 | T18 | TS | C4 | C12 | C16 | C20 | C33 | C36 | VK | Moyenne géométrique | Étendue des passes |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| C, copie 1 | C | 1,00 | 0,99 | 1,01 | 1,00 | 1,01 | 1,01 | 1,06 | 0,98 | 1,03 | 0,99 | 0,99 | 1,03 | 1,01 | 0,99 à 1,01 |
+| C, copie 2 | C | 0,98 | 1,02 | 1,02 | 1,00 | 0,96 | 1,04 | 1,04 | 1,00 | 0,94 | 1,03 | 0,96 | 1,00 | 1,00 | 0,99 à 1,00 |
+| C# | C# d'avant | 1,01 | 0,97 | 0,97 | 1,01 | 0,99 | 0,96 | 0,94 | 1,02 | 1,13 | 1,00 | 1,07 | 0,95 | 1,00 | 0,99 à 1,01 |
+
+* **L'intégration en ligne ne manquait qu'à Go.** HotSpot, le compilateur à la volée de .NET et OxCaml intègrent ce que
+  leurs portages appellent une fois par ligne : c'est lu dans le journal de compilation de HotSpot, dans le code que
+  .NET produit et dans l'assembleur d'OxCaml. Deux exceptions. En Java, l'insertion par clé de chaîne reste un appel sur
+  trois requêtes, selon l'ordre dans lequel le compilateur à la volée a compilé les méthodes ; forcée en ligne, elle ne
+  rend rien (1,01), et rien n'est changé. En C#, le produit scalaire du niveau portable n'avait pas l'attribut de celui
+  du niveau spécialisé : il l'a, et VK y gagne 5 % (de 968 à 928 ms). Sur la note, rien : 1,00.
+* **Le plancher de ces mesures.** Les copies de C sont à 0,98 et 1,00 fois son temps dans la première, à 1,01 et 1,00
+  dans la seconde. Requête par requête, c'est autre chose : une copie est à 0,86 sur C36, qui dure 6 ms ; et sur C20,
+  les deux mêmes sources de C# donnent 0,86 dans la première mesure et 1,13 dans la seconde. À trois passes, un
+  avant-après ne se lit pas requête par requête à moins de 15 %. Les gains de Pascal sont très au-dessus ; celui de C#
+  sur VK se retrouve dans chaque essai (de 0,93 à 0,97).
+* **Ce que cela change.** Rien au classement publié, qui a mesuré Pascal par Free Pascal 3.2.2. Le portage se compile
+  maintenant par la version de développement et LLVM, par exception comme Zig ; les deux chaînes d'avant restent
+  mesurables par des témoins. La prochaine campagne dira la place de Pascal.
 
 ### Les manques qui ont coûté
 
@@ -390,7 +473,7 @@ rapportés à C, quatre fils ; le détail est dans la liste de contrôle de chaq
 
 | Langage | Manque | Ce qui est fait à la place | Coût mesuré |
 |---|---|---|---|
-| C#, Go, Pascal, OxCaml, Java | le compilateur ne vectorise pas ces boucles (HotSpot a un vectoriseur, qui ne prend ni le décodage ni le produit scalaire ; OxCaml en a un expérimental, qui ne prend pas ces boucles : 1,00 fois le temps, mesuré à part) | routines de décodage engendrées, boucles scalaires | T1 : 1,80 (Go), 1,82 (Pascal), 1,90 (C#), 2,22 (OxCaml), 2,95 (Java) ; VK : 7,1 (Java), 8,2 (C#), 8,3 (Go), 9,1 (Pascal), 9,2 (OxCaml) ; C sans vectoriseur : 1,80 et 6,4 |
+| C#, Go, Pascal, OxCaml, Java | le compilateur ne vectorise pas ces boucles (HotSpot a un vectoriseur, qui ne prend ni le décodage ni le produit scalaire ; OxCaml en a un expérimental, qui ne prend pas ces boucles : 1,00 fois le temps, mesuré à part ; pour Pascal, c'est vrai du générateur natif de Free Pascal, pas de son générateur LLVM : T1 à 0,81 et VK à 0,19 fois le temps, mesuré à part) | routines de décodage engendrées, boucles scalaires | T1 : 1,80 (Go), 1,82 (Pascal), 1,90 (C#), 2,22 (OxCaml), 2,95 (Java) ; VK : 7,1 (Java), 8,2 (C#), 8,3 (Go), 9,1 (Pascal), 9,2 (OxCaml) ; C sans vectoriseur : 1,80 et 6,4 |
 | Haskell | boucles d'expressions non vectorisées, ou par registres de deux composantes ; pas de types valeur modifiables | décodage engendré, que LLVM vectorise ; structures en mémoire brute, relues à chaque opération | T1 : 1,82 dans la campagne, où LLVM compilait pour un processeur de base ; 0,87 fois ce temps une fois la construction corrigée, mesuré à part ; VK : 3,66 ; C12, C16, C33 : 1,22 à 1,41 |
 | Mojo | le compilateur ne déroule ni ne vectorise les boucles | blocs déroulés à la compilation, que son vectoriseur de code en ligne droite reprend | T1 : 1,09 ; T6 : 1,21 |
 | Java | ni types valeur ni pointeurs | mémoire hors tas lue par `sun.misc.Unsafe`, que le JDK annonce retirer | avec l'API qui le remplace : note de 168 le 29 novembre, puis de 210 avec `Unsafe` ; le tri à 2,5 fois le temps de C au lieu de 1,2 |
@@ -403,7 +486,7 @@ rapportés à C, quatre fils ; le détail est dans la liste de contrôle de chaq
 | C3 | ni compression des voies retenues, ni écriture non temporelle | sélection tassée par une table ; répartition du niveau portable | spécialisé : 1,08 fois le temps de C |
 | OxCaml | vecteurs de 256 bits au plus, sans masque ni compression ; aucune bibliothèque livrée ne nomme leurs instructions | niveau spécialisé en AVX2, primitives du compilateur déclarées une à une ; agrégation de T1 scalaire | spécialisé : 1,47 fois le temps de C ; T1 : 2,00 ; VK : 1,61 |
 | Haskell | des vecteurs sans comparaison, masque, décalage, permutation par une variable ni compression | niveau spécialisé réduit à la recherche de sous-chaîne, au préchargement et au produit scalaire | spécialisé : 1,16 fois le portable (1,07 sans VK), contre 1,35 pour C ; VK : 1,60 dans la campagne, 1,10 une fois le produit scalaire récrit avec la fusion et les permutations à indices constants, que le portage ignorait |
-| Fortran, Pascal | ni types vectoriels ni intrinsèques ; essai fait : gfortran n'atteint pas les primitives de GCC, et l'assembleur en ligne de FPC 3.2.2 ignore AVX-512 (celui de sa branche de développement le connaît ; non mesurée) | pas de niveau spécialisé | ce niveau rend 1,35 fois le portable à C |
+| Fortran, Pascal | ni types vectoriels ni intrinsèques ; essai fait : gfortran n'atteint pas les primitives de GCC, et l'assembleur en ligne de FPC 3.2.2 ignore AVX-512 (celui de sa version de développement le connaît, d'après ses sources ; non essayé) | pas de niveau spécialisé | ce niveau rend 1,35 fois le portable à C |
 | Fortran | ni entiers non signés, ni fils dans le langage | arithmétique signée qui déborde (`-fwrapv`) ; OpenMP | aucun |
 | Mojo | ni fils publics, ni variables globales, ni pointeur nul | module privé de l'exécutif ; état passé aux tâches ; adresses entières | aucun |
 
@@ -449,12 +532,13 @@ Ce que l'architecture met hors de cause : le ramasse-miettes de Julia, Haskell, 
   Son produit scalaire, récrit avec la fusion et une réduction par permutations dans le registre, passe de 1,60 à
   1,10 fois le temps de C sur VK (mesuré à part). Les tableaux gardent le binaire de la campagne. Avec ces
   primitives, d'autres noyaux s'écriraient peut-être ; ce n'est pas essayé.
-* **Il est écrit pour dix-huit langages, avec les moyens de chacun** : intrinsèques (C, C++, Rust, C#, Nim, et
-  Chapel, qui déclare celles de clang), types vectoriels du langage ou de sa bibliothèque (Zig, Odin, C3, Go, Java,
-  Mojo, Swift), primitives et fonctions intégrées du compilateur (Ada, OxCaml, Haskell), représentation
-  intermédiaire de LLVM écrite en ligne (D, Julia). Jamais un noyau écrit dans un autre langage. Fortran et Pascal
-  n'ont pas ce niveau, et l'essai a montré qu'ils ne peuvent pas l'écrire avec les compilateurs du banc : gfortran
-  n'atteint pas les primitives de GCC, et Pascal n'a que l'assembleur en ligne, qui ignore AVX-512 dans FPC 3.2.2.
+* **Il est écrit pour dix-huit langages, avec les moyens de chacun** : intrinsèques (C, C++, Rust, C#, Nim, et Chapel,
+  qui déclare celles de clang), types vectoriels du langage ou de sa bibliothèque (Zig, Odin, C3, Go, Java, Mojo,
+  Swift), primitives et fonctions intégrées du compilateur (Ada, OxCaml, Haskell), représentation intermédiaire de LLVM
+  écrite en ligne (D, Julia). Jamais un noyau écrit dans un autre langage. Fortran et Pascal n'ont pas ce niveau, et
+  l'essai a montré qu'ils ne pouvaient pas l'écrire avec les compilateurs de la campagne : gfortran n'atteint pas les
+  primitives de GCC, et Pascal n'a que l'assembleur en ligne, qui ignore AVX-512 dans FPC 3.2.2. Avec la version de
+  développement de Free Pascal, qui compile maintenant le portage, ce n'est pas essayé.
 * **Chapel est maintenant dans la campagne** : 0,97 fois le temps du niveau spécialisé de C à quatre fils, 0,99 à
   un fil ; la mesure à part de la dernière fois donnait 0,98 et 1,00.
 * **Quatre fils valent de 3,7 à 4 fils** : à quatre cœurs, le cadre de parallélisme ne coûte rien à personne.
@@ -495,7 +579,8 @@ repris dans le premier tableau, à côté du rang de la note.
 * **Le bas du tableau se resserre** : Go, OxCaml, Java et Haskell sont à 1,48 à 1,54 fois le temps du premier. Deux
   corrections mesurées à part y déplaceraient deux langages : Haskell, dernier des quatre ici, passerait devant OxCaml
   et Java avec son produit scalaire corrigé (301 au lieu de 292) ; Go passerait devant Fortran avec ses insertions
-  intégrées en ligne (326 au lieu de 303). Pascal, sans niveau spécialisé, ferme le classement.
+  intégrées en ligne (326 au lieu de 303). Pascal, sans niveau spécialisé, ferme le classement. Il le fermerait encore
+  avec sa nouvelle chaîne de compilation : 279 au lieu de 205, derrière Haskell (292).
 * **Ce classement ne remplace pas la note.** Les niveaux spécialisés n'ont pas la même étendue partout : il mesure
   aussi ce que l'auteur a su écrire dans chaque langage.
 
@@ -725,7 +810,7 @@ compression de voies ou une écriture non temporelle pas toujours.
 * **Passes** : trois ; dans chacune, l'ordre des groupes (une requête à un nombre de fils), puis celui des langages
   dans le groupe, sont tirés au hasard. Le temps d'une cellule est la médiane de ses trois processus.
 * **Constructions** : chaque implémentation est construite par son `build.sh` depuis les fichiers suivis par git ;
-  l'empreinte de chaque binaire est relevée.
+  l'empreinte de chaque binaire est relevée (pour C#, Java et Julia, c'était celle d'un lanceur : voir plus bas).
 * **Note** : moyenne géométrique des douze débits (lignes de la table de faits par seconde ; pour VK, couples d'une
   requête et d'un vecteur), niveau portable, quatre fils, poids égaux.
 * **Incertitude** : 20 000 variantes ; chacune retire au sort, avec remise, les trois passes de chaque requête, les
@@ -746,6 +831,13 @@ compression de voies ou une écriture non temporelle pas toujours.
   écoulée, et mesure trois secondes quelle que soit la requête. Remesuré ainsi à part, Java est à 1,53 fois le
   temps de C sur C36, au lieu de 2,11 ; mais une seconde ne suffit pas toujours, et son niveau spécialisé y accélère
   encore de 1,33 fois pendant la mesure.
+* **Deux défauts de l'outil, trouvés le 5 décembre** en relisant une mesure à part ([`docs/V7.md`](docs/V7.md), 36 et
+  37), et corrigés. L'empreinte relevée pour C#, Java et Julia était celle du script qui les lance, pas celle du code :
+  elle n'a pas changé d'une campagne à l'autre quand leurs sources changeaient. Pour ces trois langages, ce qui a été
+  mesuré dans la campagne publiée n'est établi que par le commit et ses sources ; l'outil prend maintenant l'empreinte
+  de ce que le lanceur lance. Et un témoin d'un langage compilé à la volée était échauffé comme un langage compilé
+  d'avance : une mesure à part de C# a dû être refaite. Aucun des deux ne touche le classement, où Java, C# et Julia
+  sont mesurés sous leur nom, par leur protocole.
 
 ## Limites
 
@@ -753,33 +845,37 @@ compression de voies ou une écriture non temporelle pas toujours.
   chaque requête tirerait autre chose de certains langages.
 * **Vingt couples d'un langage et d'un compilateur, à une date.** Ce qui est classé, c'est un langage dans un
   compilateur. La même source de C, par gcc au lieu de clang, s'écarte de 8 % ; Zig est mesuré par sa version de
-  développement, et sa version stable est 8 % derrière (« Les témoins »). Deux compilateurs sont sortis depuis
-  que les chaînes du banc ont été arrêtées, et ne sont pas mesurés : Free Pascal 3.2.4, du 8 novembre 2026 (le banc
-  mesure la 3.2.2, de 2021), et OxCaml 5.4.0+ox9, qui apporte un type vectoriel de 512 bits derrière une option bêta
-  (le banc mesure la 5.4.0-ox7, qui s'arrête à 256 bits).
-* **Les limites de Pascal écrites ici sont celles de Free Pascal 3.2.2**, pas du langage : pas d'AVX-512, pas de
-  processeur cible au-delà de `COREAVX2`, pas de vectorisation. La branche de développement du compilateur (3.3.1),
-  lue dans ses sources le 5 décembre et non exécutée, a un niveau AVX-512, des processeurs cibles jusqu'à Zen 5 et
-  un générateur de code LLVM ; ses intrinsèques vectorielles, écrites jusqu'à SSE4.2, n'y sont pas encore
-  activées. Zig est mesuré par sa version de développement, Pascal ne l'est pas : l'essai n'a pas pu avoir lieu
-  dans cette session ([`docs/V7.md`](docs/V7.md), 34). La règle de l'auteur est fixée : cette version deviendra
-  la chaîne du banc, par exception comme pour Zig, si elle s'avère meilleure.
-* **Un auteur, une référence en C, aucune relecture par des experts.** Les dix-neuf portages partent de la
-  référence ; ses choix peuvent favoriser les langages proches de C. Deux cas en ont été trouvés. La règle des types
-  de C suffisait à vectoriser le décodage aux positions retenues : quatre portages ont dû le dire autrement (D, Zig,
-  Odin, Nim), trois l'écrivent en SIMD explicite à leur niveau spécialisé (Julia, Swift, Ada), et au niveau portable
-  Swift, C3, Julia, Chapel, Mojo et Ada n'ont pas de quoi le dire. Sur VK, c'est un portage qui a corrigé la
-  référence. Chaque portage a été réglé jusqu'à ce que ses écarts soient expliqués ou consignés, pas jusqu'à un
-  effort égal, et aucun n'a été relu par un expert de son langage : une relecture extérieure, le 2 décembre, a
-  trouvé en un jour que le niveau spécialisé de Haskell ignorait des primitives que son compilateur offre, et qu'une
-  option de Go passait pour inexistante. Une seconde, le 5 décembre, a trouvé que trois appels par ligne n'étaient
-  pas intégrés en Go, et que la construction de Haskell ne visait pas le processeur de la machine, alors qu'un essai
-  et un témoin disaient l'avoir vérifié. Des écarts restent sans cause établie : T1 en Chapel (1,28), en Julia
-  (1,22), en Swift et en Nim (1,13) ; T6 en Ada (1,33) et en Julia (1,19).
-* **Le niveau portable note aussi le vectoriseur.** Sur VK, six langages y paient de 3,7 à 9,2 fois le temps de C ;
-  le niveau spécialisé ramène cinq d'entre eux entre 1,1 et 1,6, et Pascal n'en a pas. Un développeur de moteur
-  écrirait ce noyau en SIMD explicite ; la note reste au niveau portable, et un second classement, au meilleur
-  niveau de chaque langage, est donné à côté.
+  développement, et sa version stable est 8 % derrière (« Les témoins ») ; Pascal, par la version de développement de
+  son compilateur et LLVM, regagne 27 % (« Free Pascal de développement »). Ce que donnerait un autre compilateur à
+  d'autres langages, celui de GraalVM à Java par exemple, n'est pas mesuré. Deux compilateurs sont sortis depuis que les
+  chaînes de la campagne ont été arrêtées, et ne sont pas mesurés : Free Pascal 3.2.4, du 8 novembre 2026 (la campagne a
+  mesuré la 3.2.2, de 2021), et OxCaml 5.4.0+ox9, qui apporte un type vectoriel de 512 bits derrière une option bêta (le
+  banc mesure la 5.4.0-ox7, qui s'arrête à 256 bits).
+* **La place de Pascal est celle de Free Pascal 3.2.2**, pas du langage : pas d'AVX-512, pas de processeur cible au-delà
+  de `COREAVX2`, pas de vectorisation. Sa version de développement (3.3.1), essayée le 5 décembre, rend 9 % par son
+  générateur natif et 27 % par son générateur LLVM, produit scalaire récrit (« Free Pascal de développement ») ; le
+  portage se compile désormais par elle, par exception comme Zig, et la prochaine campagne le mesurera ainsi. Ce n'est
+  pas une version publiée : elle est arrêtée à un commit ; son générateur LLVM annonce LLVM 7 à 17 et tourne ici avec
+  clang 18 ; il ne se lie ici que par l'éditeur de liens de LLVM ; les intrinsèques vectorielles que la version prépare
+  ne sont pas activées. Pascal n'a donc toujours pas de niveau spécialisé, et son portage n'est pas réglé pour LLVM
+  au-delà de VK.
+* **Un auteur, une référence en C, aucune relecture par des experts.** Les dix-neuf portages partent de la référence ;
+  ses choix peuvent favoriser les langages proches de C. Deux cas en ont été trouvés. La règle des types de C suffisait
+  à vectoriser le décodage aux positions retenues : quatre portages ont dû le dire autrement (D, Zig, Odin, Nim), trois
+  l'écrivent en SIMD explicite à leur niveau spécialisé (Julia, Swift, Ada), et au niveau portable Swift, C3, Julia,
+  Chapel, Mojo et Ada n'ont pas de quoi le dire. Sur VK, c'est un portage qui a corrigé la référence. Chaque portage a
+  été réglé jusqu'à ce que ses écarts soient expliqués ou consignés, pas jusqu'à un effort égal, et aucun n'a été relu
+  par un expert de son langage : une relecture extérieure, le 2 décembre, a trouvé en un jour que le niveau spécialisé
+  de Haskell ignorait des primitives que son compilateur offre, et qu'une option de Go passait pour inexistante. Une
+  seconde, le 5 décembre, a trouvé que trois appels par ligne n'étaient pas intégrés en Go, et que la construction de
+  Haskell ne visait pas le processeur de la machine, alors qu'un essai et un témoin disaient l'avoir vérifié. Et le
+  choix d'un compilateur pesait plus que tout cela : celui de Pascal lui coûtait un quart de son temps. Des écarts
+  restent sans cause établie : T1 en Chapel (1,28), en Julia (1,22), en Swift et en Nim (1,13) ; T6 en Ada (1,33) et en
+  Julia (1,19).
+* **Le niveau portable note aussi le vectoriseur.** Sur VK, six langages y paient de 3,7 à 9,2 fois le temps de C ; le
+  niveau spécialisé ramène cinq d'entre eux entre 1,1 et 1,6 ; Pascal n'en a pas, et c'est son nouveau compilateur qui
+  le ramène à 1,7, au niveau portable, mesuré à part. Un développeur de moteur écrirait ce noyau en SIMD explicite ; la
+  note reste au niveau portable, et un second classement, au meilleur niveau de chaque langage, est donné à côté.
 * **Aucun portage n'est compilé avec un profil.** C# et Java en ont un à l'exécution, par construction ; Go en accepte
   un à la compilation, que le banc n'emploie pas : avec lui, le portage de la campagne gagnait 6 % ; le portage corrigé,
   rien (« Seconde relecture »).
@@ -790,10 +886,11 @@ compression de voies ou une écriture non temporelle pas toujours.
   démarrage à l'autre : voir « Ce qui est sûr ». Le 5 décembre, elle a redémarré sur un processeur d'une autre
   génération (famille 6, modèle 173) : les mesures à part de ce jour ne se rapprochent de la campagne que par leurs
   rapports, jamais par leurs temps. Rien n'est dit du passage à des dizaines de cœurs ni de NUMA.
-* **Un protocole qui avait deux défauts** dans la campagne publiée : voir « Comment c'est mesuré ».
+* **Un protocole qui avait deux défauts** dans la campagne publiée, et un outil qui en avait deux autres, trouvés le
+  5 décembre : voir « Comment c'est mesuré ».
 * **Le niveau spécialisé n'est pas de la même étendue partout** : complet pour treize langages, partiel pour C3, Go,
-  Java, OxCaml et Haskell, absent pour Fortran et Pascal, qui ne peuvent pas l'écrire avec les compilateurs du banc.
-  Il se compare donc mal d'un langage à l'autre, et il n'entre pas dans la note.
+  Java, OxCaml et Haskell, absent pour Fortran et Pascal, qui ne pouvaient pas l'écrire avec les compilateurs de la
+  campagne. Il se compare donc mal d'un langage à l'autre, et il n'entre pas dans la note.
 * **Une seule requête en virgule flottante**, d'une seule dimension, sur des composantes entières : VK mesure le
   débit du calcul flottant, pas ses arrondis ni ses cas particuliers.
 * **Ce que les douze requêtes ne font pas travailler**, et qui pèse dans un moteur d'aujourd'hui : les valeurs
@@ -873,10 +970,10 @@ Mesurer les témoins dans une campagne à part, puis en tirer le tableau ; réun
 | [`olap/SPEC.md`](olap/SPEC.md) | spécification commune : contrat d'une implémentation, format des colonnes, primitives, plans physiques, niveaux, liste de contrôle |
 | `olap/<langage>/` | les vingt implémentations, chacune avec son `build.sh`. [`olap/c`](olap/c) est la référence ; les dix-neuf portages tiennent une liste de contrôle (`CHECKLIST.md`) : ce qui est fait comme la référence, ce que le langage empêche, ce que le portage a appris |
 | `olap/queries/`, `olap/expected/` | les douze requêtes en SQL ; leurs résultats de référence, aux deux échelles |
-| `olap/witness/` | les témoins : des portages construits autrement (C en double, C sans vectoriseur, C par gcc, Zig stable, Go sans vérifications de bornes, Go avec profil, OxCaml avec son vectoriseur, Go et Haskell tels qu'ils étaient avant leur correction du 5 décembre, un témoin de Haskell rétracté) ; hors classement |
+| `olap/witness/` | les témoins : des portages construits autrement (C en double, C sans vectoriseur, C par gcc, Zig stable, Go sans vérifications de bornes, Go avec profil, OxCaml avec son vectoriseur, Go, Haskell, Pascal et C# tels qu'ils étaient avant le 5 décembre, Pascal par le générateur natif de Free Pascal 3.3.1, un témoin de Haskell rétracté) ; hors classement |
 | `olap/tools/` | données (`make_data.py`, `msc.py`), moteurs de référence (`engines.py`), validation (`check.py`), campagne (`campaign.py`), analyse (`analyze.py`), campagnes réunies (`pool.py`), témoins (`witness.py`), taille du code (`count.py`), essais de compilation pour ARM (`arm.py`) |
 | `results/olap_f/` | la campagne publiée : mesures brutes, étalonnage, empreintes des binaires, rapport, analyse, taille du code, relevé ARM |
-| `results/witness/`, `results/witness2/`, `results/pool.md` | les deux campagnes à part des témoins, du 2 et du 5 décembre ([`docs/V7.md`](docs/V7.md), 31 à 34) ; les quatre campagnes complètes réunies |
+| `results/witness/` à `results/witness4/`, `results/pool.md` | les quatre campagnes à part des témoins, du 2 et du 5 décembre ([`docs/V7.md`](docs/V7.md), 31 à 37) ; les quatre campagnes complètes réunies |
 | `results/olap_e/`, `results/chapel_s/` | la campagne d'avant (v7.2, onze requêtes : [`docs/V7.md`](docs/V7.md), 26) et la mesure à part du niveau spécialisé de Chapel (28) |
 | `results/olap_d/`, `results/olap_c/` | plus anciennes : v7.1, douze niveaux spécialisés ([`docs/V7.md`](docs/V7.md), 24) ; v7, dix requêtes (21) |
 | `results/olap_a/`, `results/olap_b/` | mesures des étapes A (référence C et moteurs) et B (première vague) |

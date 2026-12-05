@@ -3,8 +3,9 @@
 Un témoin est une implémentation du banc construite autrement : un autre nom, d'autres options, un autre compilateur.
 Sa source est celle d'un portage (`olap/<langage>`), jamais une copie. Il dit ce qu'une chose pèse dans une mesure ;
 il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`--impls`). Plans et résultats :
-[`docs/V7.md`](../../docs/V7.md), 31 à 36 ; mesures : [`results/witness`](../../results/witness) (2 décembre 2026),
-[`results/witness2`](../../results/witness2) et [`results/witness3`](../../results/witness3) (5 décembre).
+[`docs/V7.md`](../../docs/V7.md), 31 à 37 ; mesures : [`results/witness`](../../results/witness) (2 décembre 2026),
+[`results/witness2`](../../results/witness2), [`results/witness3`](../../results/witness3) et
+[`results/witness4`](../../results/witness4) (5 décembre).
 
 | Témoin | Source | Ce qui change | Ce qu'il mesure |
 |---|---|---|---|
@@ -29,4 +30,4 @@ corrigé sur le témoin.
 Un témoin s'appelle `<origine>_<variante>` : `campaign.py` l'étalonne et le mesure par le protocole de son origine
 (pour `csharp_before`, l'échauffement d'un langage compilé à la volée), et `witness.py` écarte un témoin qui n'a pas
 été mesuré ainsi. `csharp_before` l'a été à tort comme un langage compilé d'avance dans `results/witness3`
-([`docs/V7.md`](../../docs/V7.md), 36) : sa ligne y est écartée.
+([`docs/V7.md`](../../docs/V7.md), 36) : sa ligne y est écartée, et sa mesure valable est dans `results/witness4`.

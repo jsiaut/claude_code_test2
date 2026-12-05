@@ -14,7 +14,7 @@
 | Calcul d'expressions | décodage par routines spécialisées par largeur | routines engendrées par un programme (`GenUnpack.cs` écrit `UnpackGen.cs`) ; table de pointeurs de fonctions. Une première forme, générique sur un type valeur qui porte la largeur, était spécialisée mais non déroulée par le compilateur à la volée (mesuré : T1 portable de 835 à 481 ms à un fil) |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par `Avx512F.AlignRight32` |
-| Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires et `MathF.FusedMultiplyAdd` : le compilateur à la volée ne vectorise pas (VK portable à 8 × C) ; intégré en ligne par l'attribut `AggressiveInlining` depuis le 5 décembre (il restait un appel par couple de vecteurs : VK à 0,93 à 0,96 fois son temps avec l'attribut, essai hors campagne) ; au niveau spécialisé, `Vector512<float>` et `Avx512F.FusedMultiplyAdd`, avec une réduction par moitiés écrite (`Vector512.Sum` coûte la moitié du temps de VK) |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires et `MathF.FusedMultiplyAdd` : le compilateur à la volée ne vectorise pas (VK portable à 8 × C) ; intégré en ligne par l'attribut `AggressiveInlining` depuis le 5 décembre (il restait un appel par couple de vecteurs : VK à 0,95 fois son temps avec l'attribut, de 968 à 928 ms, mesuré à part le 5 décembre ; rien sur la note) ; au niveau spécialisé, `Vector512<float>` et `Avx512F.FusedMultiplyAdd`, avec une réduction par moitiés écrite (`Vector512.Sum` coûte la moitié du temps de VK) |
 | Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | le langage n'a pas de quoi dire que deux pointeurs ne se recouvrent pas : « une requête devant une tranche » devient une primitive du niveau. Au niveau spécialisé, la requête est chargée une fois dans huit registres : VK passe de 0,64 à 0,54 s (1,13 × C). Au niveau portable le code est scalaire, et il n'y a pas de registres où garder 128 composantes : inchangé |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; le compilateur à la volée ne vectorise pas : ces boucles restent scalaires au niveau portable |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
@@ -40,4 +40,6 @@ sont scalaires.
 chaque requête, dans leur dernière version optimisée : aucun appel ne reste vers `Parts.Push`, `Map.Upsert`, `Map.Find`,
 `SMap.Add`, `List.Push`, `Bloom.Test`, `Hash64` ni `PartOf` ; restent les chemins froids (`Grow`, `Chunk`, marqué
 `NoInlining`), les primitives par vecteur et le tri récursif. Seul le produit scalaire du niveau portable n'avait pas
-l'attribut que porte celui du niveau spécialisé ; il l'a maintenant ([`docs/V7.md`](../../docs/V7.md), 35).
+l'attribut que porte celui du niveau spécialisé ; il l'a maintenant. Mesuré à part
+([`results/witness4`](../../results/witness4)) : VK à 0,95 fois son temps, 1,00 sur les douze requêtes
+([`docs/V7.md`](../../docs/V7.md), 35 à 37).

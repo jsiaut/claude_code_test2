@@ -41,8 +41,8 @@
   vectoriseur de boucles : coupé (`-XX:-UseSuperWord`), T1 perd 14 % au niveau portable, VK et les dix autres
   requêtes ne bougent pas (essai du 2 décembre, à quatre fils).
 * Niveau spécialisé : l'API vectorielle donne le décodage, la sélection, l'agrégation de T1, la recherche de
-  sous-chaîne, et les expressions et hachages par vecteur ; elle n'a ni écriture non temporelle ni préchargement : la répartition et les sondes restent celles
-  du niveau portable.
+  sous-chaîne, et les expressions et hachages par vecteur ; elle n'a ni écriture non temporelle ni préchargement : la
+  répartition et les sondes restent celles du niveau portable.
 
 **Ce que la reprise a appris** (29 novembre 2026, avant la campagne de la v7).
 
@@ -73,4 +73,4 @@ vecteur. Une exception : `SMap.add` (216 octets de code intermédiaire) reste un
 chaîne quand C2 l'a déjà compilée à part (« already compiled into a big method ») : six exécutions sur six pour C16 et
 C36, cinq sur six pour C12, aucune sur six pour C33. Forcée en ligne par `-XX:CompileCommand=inline,Olap$SMap::add`,
 essai hors campagne à quatre fils : C12 1,02, C16 1,04, C33 1,03, C36 0,96 fois le temps, 1,01 en moyenne géométrique.
-Rien à gagner : l'option n'est pas ajoutée ([`docs/V7.md`](../../docs/V7.md), 35).
+Rien à gagner : l'option n'est pas ajoutée ([`docs/V7.md`](../../docs/V7.md), 35 et 37).

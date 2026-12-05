@@ -78,7 +78,7 @@
   fonctions marquées `[@inline always]` (insertions, sondes, écritures en partition, listes, produit scalaire,
   hachages) ; restent les chemins froids, les primitives par vecteur, le tri, et `top_add`, appelée une fois par groupe,
   que la référence ne marque pas non plus. Forcée en ligne, essai hors campagne : 0,98 fois le temps sur les quatre
-  agrégations par chaîne, dans le bruit ; rien n'est changé ([`docs/V7.md`](../../docs/V7.md), 35).
+  agrégations par chaîne, dans le bruit ; rien n'est changé ([`docs/V7.md`](../../docs/V7.md), 35 et 37).
 
 **Ce que le niveau spécialisé a appris** (30 novembre 2026, v7.2).
 
