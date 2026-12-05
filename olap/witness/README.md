@@ -25,3 +25,8 @@ il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande 
 Chaque `build.sh` écrit `olap_p` dans son répertoire ; `go_before` et `haskell_before`, qui sont des portages tels
 qu'ils étaient, écrivent aussi `olap_s`. Le rapport d'un témoin « d'avant » se lit dans l'autre sens : le portage
 corrigé sur le témoin.
+
+Un témoin s'appelle `<origine>_<variante>` : `campaign.py` l'étalonne et le mesure par le protocole de son origine
+(pour `csharp_before`, l'échauffement d'un langage compilé à la volée), et `witness.py` écarte un témoin qui n'a pas
+été mesuré ainsi. `csharp_before` l'a été à tort comme un langage compilé d'avance dans `results/witness3`
+([`docs/V7.md`](../../docs/V7.md), 36) : sa ligne y est écartée.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Témoins (docs/V7.md, 31, 33 et 35) : ce qu'une campagne à part dit d'un témoin, rapporté à l'implémentation dont il
-vient.
+"""Témoins (docs/V7.md, 31, 33, 35 et 36) : ce qu'une campagne à part dit d'un témoin, rapporté à l'implémentation dont
+il vient.
 
 Usage : witness.py <répertoire de la campagne> > <répertoire>/witness.md
 
@@ -8,7 +8,9 @@ Lit raw.jsonl et calib.json (campaign.py). Un rapport se lit passe par passe : l
 origine, mesurés dans le même groupe de la même passe ; puis la médiane des passes. Pour un témoin « d'avant » (un
 portage tel qu'il était avant une correction), le rapport est pris dans l'autre sens : le portage corrigé sur ce
 qu'il était. La moyenne géométrique des requêtes est donnée avec son étendue d'une passe à l'autre. Les temps
-eux-mêmes suivent, en millisecondes : chaque implémentation d'origine avec ses témoins. Rien n'est mesuré ici."""
+eux-mêmes suivent, en millisecondes : chaque implémentation d'origine avec ses témoins. Un témoin qui n'a pas été
+mesuré par le protocole d'échauffement de son origine est écarté de tous les tableaux, et c'est dit. Rien n'est mesuré
+ici."""
 import json, math, os, statistics, sys
 
 QUERIES = ["t1", "t6", "t9", "t18", "ts", "c4", "c12", "c16", "c20", "c33", "c36", "vk"]
@@ -52,6 +54,14 @@ def main():
     queries = [q for q in QUERIES if any(k[2] == q for k in cells)]
     passes = sorted({p for v in cells.values() for p in v})
 
+    def warmed(i):
+        """Vrai si l'implémentation a été étalonnée par le protocole des compilations en cours d'exécution."""
+        return any("warm_seconds" in v for k, v in calib.items() if k.split("/")[0] == i)
+
+    measured = {k[0] for k in cells}
+    odd = [w for w, _, src in WITNESSES if w in measured and src in measured and warmed(w) != warmed(src)]
+    witnesses = [x for x in WITNESSES if x[0] not in odd]
+
     def line(a, la, b, lb):
         """Rapports du temps de (a, la) à celui de (b, lb) : par requête (médiane des passes), moyenne géométrique des
         requêtes, et étendue de cette moyenne d'une passe à l'autre ; None si une cellule manque."""
@@ -91,25 +101,29 @@ def main():
     table(f"Témoins : niveau portable, {top} fils",
           "Temps du témoin rapporté à celui de l'implémentation dont il vient, dans le même groupe de la même passe ; médiane "
           "des passes. Au-dessous de 1,00, le témoin est plus rapide." + before,
-          [pair(w, src, "p") for w, _, src in WITNESSES])
+          [pair(w, src, "p") for w, _, src in witnesses])
+    if odd:
+        print("Écarté : " + ", ".join(NAMES[w] for w in odd) + ". Ce témoin n'a pas été mesuré par le protocole d'échauffement "
+              "de son origine (une exécution d'échauffement, au lieu d'une seconde et de trois exécutions au moins) : son "
+              "rapport ne dirait pas ce qu'il doit dire (docs/V7.md, 36).\n")
     table(f"Témoins : niveau spécialisé, {top} fils",
           "Même lecture, pour les témoins construits aux deux niveaux.",
-          [pair(w, src, "s") for w, _, src in WITNESSES])
+          [pair(w, src, "s") for w, _, src in witnesses])
     others = sorted({k[0] for k in cells if k[0] != "c" and k[0] not in {w for w, _, _ in WITNESSES}})
     table(f"Rapport à C dans cette campagne : {top} fils",
           "Temps de chaque implémentation rapporté à celui de C au même niveau, dans le même groupe de la même passe ; "
           "médiane des passes.",
           [(f"{NAMES.get(i, i)}, {LEVELS[lv]}", f"C, {LEVELS[lv]}", line(i, lv, "c", lv)) for lv in "ps" for i in others]
-          + [(NAMES[w], "C, portable", line(w, "p", "c", "p")) for w, _, src in WITNESSES if src != "c"])
+          + [(NAMES[w], "C, portable", line(w, "p", "c", "p")) for w, _, src in witnesses if src != "c"])
 
     # les temps eux-mêmes : chaque implémentation d'origine avec ses témoins ; un témoin « d'avant » et ceux qui lui
     # sont rapportés sont au-dessus d'elle
     names = {w for w, _, _ in WITNESSES}
     times = []
-    for src in dict.fromkeys(s for _, _, s in WITNESSES if s not in names):
-        mine = [w for w, _, s in WITNESSES if s == src]
+    for src in dict.fromkeys(s for _, _, s in witnesses if s not in names):
+        mine = [w for w, _, s in witnesses if s == src]
         before = [w for w in mine if w in BEFORE]
-        before += [w for w, _, s in WITNESSES if s in before]
+        before += [w for w, _, s in witnesses if s in before]
         for lv in "ps":
             group = [i for i in before + [src] + [w for w in mine if w not in before]
                      if all((i, lv, q) in cells for q in queries)]
@@ -126,7 +140,9 @@ def main():
             print(f"| {label} | " + " | ".join(fr(1e3 * x, 1 if x < 0.1 else 0) for x in t) + " |")
         print("")
 
-    jit =[(i, lv) for i in JIT for lv in "ps" if any((i, lv, q) in cells for q in queries)]
+    origin = {w: src for w, _, src in WITNESSES}
+    jit = [(i, lv) for i in list(JIT) + [w for w, _, src in witnesses if origin.get(src, src) in JIT] for lv in "ps"
+           if any((i, lv, q) in cells for q in queries)]
     if jit:
         print("## Échauffement des implémentations compilées à la volée\n")
         print("Par implémentation et par niveau, sur ses requêtes : exécutions d'échauffement et temps qu'elles ont pris à "

@@ -13,13 +13,13 @@ engines.py ; leurs résultats sont vérifiés à part (engines.py expected). FAI
 (olap/witness/<nom>, construits de la source d'une implémentation avec d'autres options ou un autre compilateur) ne
 sont mesurés que sur demande (--impls).
 
-Étalonnage : le résultat de chaque cellule est vérifié, et son temps établi fixe le nombre de répétitions (environ
-3 s par processus, de 5 à 1 000). Implémentation compilée d'avance : une exécution d'échauffement, puis celle qui
-donne le temps. Implémentation compilée en cours d'exécution, ou moteur : le processus exécute la requête jusqu'à ce
-qu'une seconde soit écoulée, trois fois au moins, puis trois fois encore ; l'échauffement de la cellule est le nombre
-d'exécutions qu'il a fallu, son temps établi la médiane des suivantes. Un processus sans exécution (zéro répétition :
-il charge les colonnes, crée ses fils et s'arrête) donne la mémoire de départ de la cellule ; la mémoire de travail
-est la mémoire de pointe moins celle-là.
+Étalonnage : le résultat de chaque cellule est vérifié, et son temps établi fixe le nombre de répétitions (environ 3 s
+par processus, de 5 à 1 000). Implémentation compilée d'avance : une exécution d'échauffement, puis celle qui donne le
+temps. Implémentation compilée en cours d'exécution (Java, C#, Julia, et leurs témoins), ou moteur : le processus
+exécute la requête jusqu'à ce qu'une seconde soit écoulée, trois fois au moins, puis trois fois encore ; l'échauffement
+de la cellule est le nombre d'exécutions qu'il a fallu, son temps établi la médiane des suivantes. Un processus sans
+exécution (zéro répétition : il charge les colonnes, crée ses fils et s'arrête) donne la mémoire de départ de la
+cellule ; la mémoire de travail est la mémoire de pointe moins celle-là.
 Passe : toutes les cellules, groupe par groupe ; un groupe est une requête à un nombre de fils ; l'ordre des groupes,
 puis celui des cellules du groupe, sont tirés au hasard (graine : le numéro de la passe). Chaque cellule est un
 processus : échauffement, répétitions ; son temps est la médiane des répétitions, son résultat doit être celui de
@@ -29,9 +29,10 @@ de ses exécutions (exec) : le froid et le démarrage se lisent à côté de la 
 « run » complète la campagne jusqu'au nombre de passes demandé : relancé, il reprend où il s'était arrêté.
 
 Sorties dans le répertoire de la campagne : raw.jsonl (une ligne par processus : temps, empreinte du résultat,
-mémoire de pointe, machine), calib.json (étalonnage), builds.jsonl (empreinte des binaires), model.txt (modèle du
-processeur : une campagne n'en a qu'un). Répertoire des données : variable OLAP_DATA (/opt/olap/data par défaut)."""
-import hashlib, json, math, os, random, statistics, subprocess, sys, tempfile, time
+mémoire de pointe, machine), calib.json (étalonnage), builds.jsonl (empreinte de ce qui est mesuré : le binaire, ou le
+lanceur et ce qu'il lance), model.txt (modèle du processeur : une campagne n'en a qu'un). Répertoire des données :
+variable OLAP_DATA (/opt/olap/data par défaut)."""
+import glob, hashlib, json, math, os, random, re, statistics, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OLAP = os.path.dirname(HERE)
@@ -83,6 +84,35 @@ def impl_dir(name):
     """Répertoire d'une implémentation : olap/<nom> ; pour un témoin, olap/witness/<nom>."""
     d = os.path.join(OLAP, name)
     return d if os.path.exists(os.path.join(d, "build.sh")) else os.path.join(WITNESS, name)
+
+
+def jit(impl):
+    """Compilée en cours d'exécution : Java, C#, Julia, et leurs témoins (olap/witness/<origine>_<variante>), mesurés
+    par le protocole de leur origine."""
+    return impl.split("_")[0] in JIT
+
+
+def fingerprint(d, level):
+    """Empreinte de ce qui est mesuré à un niveau. Un binaire : ses octets. Un lanceur (un script : C#, Java, Julia) :
+    ses octets, puis le nom et les octets de ce qu'il lance dans le répertoire de l'implémentation — le fichier ou le
+    répertoire qu'il nomme ; pour une source exécutée sur place, toutes celles de même extension à côté d'elle."""
+    path = os.path.join(d, "olap_" + level)
+    data = open(path, "rb").read()
+    h = hashlib.sha256(data)
+    if data.startswith(b"#!"):
+        targets = sorted(set(re.findall(re.escape(d) + r"/[\w./-]+", data.decode())))
+        if not targets:
+            raise SystemExit(f"{path} : un lanceur qui ne nomme rien dans son répertoire")
+        for target in targets:
+            if os.path.isdir(target):
+                files = sorted(os.path.join(r, f) for r, _, fs in os.walk(target) for f in fs)
+            elif os.path.dirname(target) == d:
+                files = sorted(glob.glob(os.path.join(d, "*" + os.path.splitext(target)[1])))
+            else:
+                files = [target]
+            for f in files:
+                h.update(os.path.relpath(f, d).encode() + b"\0" + open(f, "rb").read())
+    return h.hexdigest()
 
 
 def launch(cmd):
@@ -140,7 +170,7 @@ def build(out, impls):
         subprocess.run(["sh", "build.sh"], cwd=d, check=True)
         levels[name] = [lv for lv in LEVELS if os.path.exists(os.path.join(d, "olap_" + lv))]
         rec = {"impl": name, "commit": commit, "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-               "sha256": {lv: hashlib.sha256(open(os.path.join(d, "olap_" + lv), "rb").read()).hexdigest() for lv in levels[name]}}
+               "sha256": {lv: fingerprint(d, lv) for lv in levels[name]}}
         with open(os.path.join(out, "builds.jsonl"), "a") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     return levels
@@ -149,7 +179,7 @@ def build(out, impls):
 def calibrate(impl, level, nt, q, want):
     """Étalonnage d'une cellule : l'enregistrement du processus, son temps établi, ses exécutions d'échauffement et
     leur durée (None pour une implémentation compilée d'avance, qui n'en a qu'une)."""
-    if impl not in ENGINES and impl not in JIT:
+    if impl not in ENGINES and not jit(impl):
         rec = run_cell(impl, level, nt, q, 1, 1, want)
         return rec, rec["median"], 1, None
     n = WARM_MIN + WARM_AFTER
