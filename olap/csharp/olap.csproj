@@ -13,8 +13,9 @@
     <TieredPGO>true</TieredPGO>
     <ServerGarbageCollector>false</ServerGarbageCollector>
     <NoWarn>$(NoWarn);CS0649;CS0169;CS0414</NoWarn>
-    <!-- sans l'identifiant du commit dans l'assemblage : son empreinte ne dépend que de ses sources -->
-    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!-- le SDK n'interroge pas git : ni identifiant du commit dans l'assemblage, ni adresse du dépôt dans ses
+         symboles ; l'empreinte de l'assemblage ne dépend que de ses sources -->
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
   </PropertyGroup>
   <ItemGroup>
     <!-- le générateur des routines de décodage n'entre pas dans le programme -->
