@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Témoins (docs/V7.md, 31, 33, 35 et 36) : ce qu'une campagne à part dit d'un témoin, rapporté à l'implémentation dont
-il vient.
+"""Témoins (docs/V7.md, 31, 33, 35, 36 et 38) : ce qu'une campagne à part dit d'un témoin, rapporté à l'implémentation
+dont il vient.
 
 Usage : witness.py <répertoire de la campagne> > <répertoire>/witness.md
 
@@ -24,9 +24,11 @@ WITNESSES = [("c_copy1", "C, copie 1", "c"), ("c_copy2", "C, copie 2", "c"), ("c
              ("oxcaml_vectorize", "OxCaml avec son vectoriseur", "oxcaml"),
              ("pascal_before", "Pascal d'avant", "pascal"),
              ("pascal_native", "Pascal d'avant, par FPC 3.3.1 natif", "pascal_before"),  # rapporté à un autre témoin
-             ("csharp_before", "C# d'avant", "csharp")]
+             ("csharp_before", "C# d'avant", "csharp"),
+             ("pascal_v77", "Pascal du 5 décembre", "pascal"), ("pascal_llvm18", "Pascal par LLVM 18", "pascal"),
+             ("java_jdk25", "Java par OpenJDK 25", "java"), ("java_graal", "Java par GraalVM", "java")]
 # le portage d'avant une correction : rapport pris dans l'autre sens
-BEFORE = ("go_before", "haskell_before", "pascal_before", "csharp_before")
+BEFORE = ("go_before", "haskell_before", "pascal_before", "csharp_before", "pascal_v77")
 NAMES = {"c": "C", "zig": "Zig", "go": "Go", "haskell": "Haskell", "java": "Java", "csharp": "C#", "julia": "Julia",
          "oxcaml": "OxCaml", "pascal": "Pascal"}
 NAMES.update({w: label for w, label, _ in WITNESSES})

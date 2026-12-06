@@ -4,4 +4,4 @@ set -e
 cd "$(dirname "$0")"
 W=$PWD
 cd ../../go
-GOAMD64=v4 /opt/go127/bin/go build -gcflags=all=-B -o "$W/olap_p" .
+GOAMD64=v4 /opt/go127/bin/go build -buildvcs=false -gcflags=all=-B -o "$W/olap_p" .

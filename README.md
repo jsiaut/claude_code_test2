@@ -673,7 +673,7 @@ l'échauffement écarte ; il n'entre pas dans la note.
 | nim | 1860 | 220 | 0 | 15804 | cast : 88 ; addr : 112 ; fonctions importées : 44 ; gcsafe forcé : 20 | 95 | 36 |
 | odin | 2553 | 273 | 0 | 16388 | conversions de pointeurs : 59 ; fonctions du système déclarées : 11 | 65 | 1 |
 | oxcaml | 2162 | 303 | 2791 | 18893 | accès par adresse : 243 ; primitives du compilateur : 54 ; fonctions C appelées directement : 6 ; Obj.magic : 1 | 247 | 35 |
-| pascal | 2796 | 0 | 2440 | 15024 | pointeurs (^ et @) : 658 ; fonctions du système : 3 | 0 | 0 |
+| pascal | 2833 | 0 | 3042 | 15210 | pointeurs (^ et @) : 661 ; fonctions du système : 3 | 0 | 0 |
 | rust | 2369 | 272 | 0 | 17799 | unsafe : 191 ; accès sans borne : 23 ; fonctions du système : 1 | 91 | 91 |
 | swift | 2176 | 300 | 2488 | 17805 | pointeurs non vérifiés : 243 ; mémoire réinterprétée : 57 ; état partagé hors contrôle : 21 ; intrinsèques de clang, module Builtin : 60 | 156 | 58 |
 | zig | 2114 | 2 | 0 | 16127 | conversions de pointeurs : 55 ; appels du système : 9 ; assembleur : 3 | 45 | 3 |
@@ -855,10 +855,10 @@ compression de voies ou une écriture non temporelle pas toujours.
   de `COREAVX2`, pas de vectorisation. Sa version de développement (3.3.1), essayée le 5 décembre, rend 9 % par son
   générateur natif et 27 % par son générateur LLVM, produit scalaire récrit (« Free Pascal de développement ») ; le
   portage se compile désormais par elle, par exception comme Zig, et la prochaine campagne le mesurera ainsi. Ce n'est
-  pas une version publiée : elle est arrêtée à un commit ; son générateur LLVM annonce LLVM 7 à 17 et tourne ici avec
-  clang 18 ; il ne se lie ici que par l'éditeur de liens de LLVM ; les intrinsèques vectorielles que la version prépare
-  ne sont pas activées. Pascal n'a donc toujours pas de niveau spécialisé, et son portage n'est pas réglé pour LLVM
-  au-delà de VK.
+  pas une version publiée : elle est arrêtée à un commit ; son générateur LLVM annonce LLVM 7 à 17 et tourne ici avec un
+  clang plus récent (le 18 le 5 décembre, le 23 du banc depuis le 6) ; il ne se lie ici que par l'éditeur de liens de
+  LLVM ; les intrinsèques vectorielles que la version prépare ne sont pas activées. Pascal n'a donc toujours pas de
+  niveau spécialisé, et son portage n'est pas réglé pour LLVM au-delà de VK.
 * **Un auteur, une référence en C, aucune relecture par des experts.** Les dix-neuf portages partent de la référence ;
   ses choix peuvent favoriser les langages proches de C. Deux cas en ont été trouvés. La règle des types de C suffisait
   à vectoriser le décodage aux positions retenues : quatre portages ont dû le dire autrement (D, Zig, Odin, Nim), trois

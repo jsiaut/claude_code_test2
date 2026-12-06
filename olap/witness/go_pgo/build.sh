@@ -22,4 +22,4 @@ for run in t1:20 t6:60 t9:6 t18:4 ts:6 c4:30 c12:30 c16:10 c20:15 c33:4 c36:200 
 done
 $GO tool pprof -proto "$T"/*.pprof > default.pgo
 cd ../../go
-GOAMD64=v4 $GO build -pgo="$W/default.pgo" -o "$W/olap_p" .
+GOAMD64=v4 $GO build -buildvcs=false -pgo="$W/default.pgo" -o "$W/olap_p" .

@@ -294,12 +294,15 @@ begin
   UNPACK_FN[w](inp, outp, n, base);
 end;
 
-{ Les mêmes valeurs aux positions pos (rangs à partir du mot inp), dans l'ordre : outp[i] est celle de pos[i]. }
+{ Les mêmes valeurs aux positions pos (rangs à partir du mot inp), dans l'ordre : outp[i] est celle de pos[i]. Elles
+  sont d'abord écrites dans un tableau local, puis recopiées : le compilateur sait qu'un tableau local ne recouvre ni
+  l'entrée ni les positions, ce que le langage ne peut pas lui dire de outp. }
 procedure SelBits(inp: PU64; w, base: UInt32; pos: P32; n: UInt32; outp: P32);
 var
-  sh: UInt32;
+  sh, m: UInt32;
   i: Int32;
   mask, bit, idx, v: QWord;
+  buf: array[0..VEC - 1] of Int32;
 begin
   if w = 0 then
   begin
@@ -308,13 +311,23 @@ begin
     Exit;
   end;
   mask := (QWord(1) shl w) - 1;
-  for i := 0 to Int32(n) - 1 do
+  while n > 0 do
   begin
-    bit := QWord(pos[i]) * w;
-    idx := bit shr 6;
-    sh := bit and 63;
-    v := (inp[idx] shr sh) or ((inp[idx + 1] shl 1) shl (63 - sh));
-    outp[i] := Int32(UInt32(v and mask) + base);
+    m := n;
+    if m > VEC then
+      m := VEC;
+    for i := 0 to Int32(m) - 1 do
+    begin
+      bit := QWord(pos[i]) * w;
+      idx := bit shr 6;
+      sh := bit and 63;
+      v := (inp[idx] shr sh) or ((inp[idx + 1] shl 1) shl (63 - sh));
+      buf[i] := Int32(UInt32(v and mask) + base);
+    end;
+    Move(buf, outp^, m * SizeOf(Int32));
+    pos := pos + m;
+    outp := outp + m;
+    n := n - m;
   end;
 end;
 
@@ -734,16 +747,19 @@ type
   end;
   PAgg1 = ^TAgg1;
 
-{ Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement. }
+{ Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement. Les compteurs
+  sont de 32 bits, comme les positions : ramener un compteur de 64 bits à 32 bits le fait lire par moitiés. }
 function SelBetween(v: P32; n: UInt32; lo, hi: Int32; base: UInt32; pos: P32): UInt32;
 var
-  i, k: PtrInt;
+  i, k: UInt32;
 begin
   k := 0;
-  for i := 0 to PtrInt(n) - 1 do
+  i := 0;
+  while i < n do
   begin
-    pos[k] := Int32(base) + Int32(i);
-    k := k + (Ord(v[i] >= lo) and Ord(v[i] <= hi));
+    pos[k] := Int32(base + i);
+    k := k + UInt32(Ord(v[i] >= lo) and Ord(v[i] <= hi));
+    Inc(i);
   end;
   Result := k;
 end;
@@ -751,14 +767,16 @@ end;
 { Parmi n entrées (position, charge) : garde celles dont la valeur v[i] est entre lo et hi. }
 function KeepBetween(v, pos_in, pay_in: P32; n: UInt32; lo, hi: Int32; pos_out, pay_out: P32): UInt32;
 var
-  i, k: PtrInt;
+  i, k: UInt32;
 begin
   k := 0;
-  for i := 0 to PtrInt(n) - 1 do
+  i := 0;
+  while i < n do
   begin
     pos_out[k] := pos_in[i];
     pay_out[k] := pay_in[i];
-    k := k + (Ord(v[i] >= lo) and Ord(v[i] <= hi));
+    k := k + UInt32(Ord(v[i] >= lo) and Ord(v[i] <= hi));
+    Inc(i);
   end;
   Result := k;
 end;
@@ -1394,19 +1412,21 @@ end;
 { Positions (dans le bloc) et clés des lignes d'un vecteur dont la clé est dans la table, derrière son filtre. }
 function Semi(const f: TBloom; const m: TMap; key: P32; n, st: UInt32; pos, outp: P32): UInt32;
 var
-  i, k: PtrInt;
+  i, k: UInt32;
   h: QWord;
 begin
   k := 0;
-  for i := 0 to PtrInt(n) - 1 do
+  i := 0;
+  while i < n do
   begin
     h := Hash64(QWord(Int64(key[i])));
     if BloomTest(f, h) and (MapFindH(m, key[i], h) <> nil) then
     begin
-      pos[k] := Int32(st) + Int32(i);
+      pos[k] := Int32(st + i);
       outp[k] := key[i];
       Inc(k);
     end;
+    Inc(i);
   end;
   Result := k;
 end;
@@ -2496,6 +2516,7 @@ var
   pos, h: QWord;
   count, st, n, k, k2: UInt32;
   i, j: PtrInt;
+  r: Int32;  { rang dans le vecteur, de 32 bits comme le vecteur de sélection qui le reçoit }
   uid: P64;
   ec, ed: PEntry;
   t: PSTuple;
@@ -2546,10 +2567,10 @@ begin
           k2 := 0;
           for i := 0 to PtrInt(k) - 1 do
           begin
-            j := s^.pos[i] - Int32(st);
-            s^.sel[k2] := j;
-            k2 := k2 + (Ord(s^.c[i] >= cs_lo) and Ord(s^.c[i] <= cs_hi) and Ord(s^.d[i] = 0) and Ord(s^.e[i] = 0)
-              and Ord(s^.a[j] > 0));
+            r := s^.pos[i] - Int32(st);
+            s^.sel[k2] := r;
+            k2 := k2 + UInt32(Ord(s^.c[i] >= cs_lo) and Ord(s^.c[i] <= cs_hi) and Ord(s^.d[i] = 0) and Ord(s^.e[i] = 0)
+              and Ord(s^.a[r] > 0));
           end;
           k := k2;
         end;
@@ -2558,8 +2579,8 @@ begin
         k := SelBetween(@s^.a[0], n, 1, High(Int32), 0, @s^.sel[0])
       else
       begin
-        for i := 0 to PtrInt(n) - 1 do
-          s^.sel[i] := i;
+        for r := 0 to Int32(n) - 1 do
+          s^.sel[r] := r;
         k := n;
       end;
       for j := 0 to PtrInt(k) - 1 do
@@ -2750,8 +2771,9 @@ var
 
 { Les seize voies du produit scalaire de a et b, en simple précision, écrites à l : la composante k va à la voie
   k mod 16. Le produit est en deux temps, comme en D, Odin, Swift ou Chapel : écrites en mémoire, les seize voies
-  donnent au vectoriseur de LLVM de quoi les assembler ; rendues par une somme, il ne les assemble que deux par deux. }
-procedure DotLanes(l, a, b: PF32);
+  donnent au vectoriseur de LLVM de quoi les assembler ; rendues par une somme, il ne les assemble que deux par deux.
+  La multiplication et l'addition sont fusionnées par FMASingle, l'opération de la bibliothèque du langage. }
+procedure DotLanes(l, a, b: PF32); inline;
 var
   s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15: Single;
   k: Int32;
@@ -2761,22 +2783,22 @@ begin
   k := 0;
   while k < VK_DIM do
   begin
-    s0 := s0 + a[k] * b[k];
-    s1 := s1 + a[k + 1] * b[k + 1];
-    s2 := s2 + a[k + 2] * b[k + 2];
-    s3 := s3 + a[k + 3] * b[k + 3];
-    s4 := s4 + a[k + 4] * b[k + 4];
-    s5 := s5 + a[k + 5] * b[k + 5];
-    s6 := s6 + a[k + 6] * b[k + 6];
-    s7 := s7 + a[k + 7] * b[k + 7];
-    s8 := s8 + a[k + 8] * b[k + 8];
-    s9 := s9 + a[k + 9] * b[k + 9];
-    s10 := s10 + a[k + 10] * b[k + 10];
-    s11 := s11 + a[k + 11] * b[k + 11];
-    s12 := s12 + a[k + 12] * b[k + 12];
-    s13 := s13 + a[k + 13] * b[k + 13];
-    s14 := s14 + a[k + 14] * b[k + 14];
-    s15 := s15 + a[k + 15] * b[k + 15];
+    s0 := FMASingle(a[k], b[k], s0);
+    s1 := FMASingle(a[k + 1], b[k + 1], s1);
+    s2 := FMASingle(a[k + 2], b[k + 2], s2);
+    s3 := FMASingle(a[k + 3], b[k + 3], s3);
+    s4 := FMASingle(a[k + 4], b[k + 4], s4);
+    s5 := FMASingle(a[k + 5], b[k + 5], s5);
+    s6 := FMASingle(a[k + 6], b[k + 6], s6);
+    s7 := FMASingle(a[k + 7], b[k + 7], s7);
+    s8 := FMASingle(a[k + 8], b[k + 8], s8);
+    s9 := FMASingle(a[k + 9], b[k + 9], s9);
+    s10 := FMASingle(a[k + 10], b[k + 10], s10);
+    s11 := FMASingle(a[k + 11], b[k + 11], s11);
+    s12 := FMASingle(a[k + 12], b[k + 12], s12);
+    s13 := FMASingle(a[k + 13], b[k + 13], s13);
+    s14 := FMASingle(a[k + 14], b[k + 14], s14);
+    s15 := FMASingle(a[k + 15], b[k + 15], s15);
     k := k + 16;
   end;
   l[0] := s0; l[1] := s1; l[2] := s2; l[3] := s3; l[4] := s4; l[5] := s5; l[6] := s6; l[7] := s7;
@@ -2784,7 +2806,7 @@ begin
 end;
 
 { Réduction par moitiés des seize voies : les voies j et j + 8, puis j et j + 4, j et j + 2, 0 et 1. }
-function LanesSum(l: PF32): Single;
+function LanesSum(l: PF32): Single; inline;
 begin
   Result := (((l[0] + l[8]) + (l[4] + l[12])) + ((l[2] + l[10]) + (l[6] + l[14])))
     + (((l[1] + l[9]) + (l[5] + l[13])) + ((l[3] + l[11]) + (l[7] + l[15])));
@@ -2836,6 +2858,7 @@ var
   m, row: Int64;
   n, t, te, q, i, id: Int32;
   xn, d: Single;
+  xq: array[0..VK_DIM - 1] of Single;
 begin
   mine := vk_best + Int64(tid) * vk_nq * VK_K;
   NearClear(mine, vk_nq * VK_K);
@@ -2862,7 +2885,10 @@ begin
         te := n;
       for q := 0 to vk_nq - 1 do
       begin
-        x := vk_qv + q * VK_DIM;
+        { La requête est copiée dans un tableau local : le compilateur sait qu'il ne recouvre rien, et garde ses
+          composantes dans des registres d'un produit à l'autre (le langage n'a pas d'attribut de non-recouvrement). }
+        Move((vk_qv + q * VK_DIM)^, xq, SizeOf(xq));
+        x := @xq[0];
         xn := vk_qn[q];
         bq := mine + q * VK_K;
         for i := t to te - 1 do  { premier temps : les seize voies de chaque produit de la tranche }

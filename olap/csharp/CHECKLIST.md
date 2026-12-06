@@ -1,7 +1,9 @@
 # C# : liste de contrôle ([`SPEC.md`](../SPEC.md), 8)
 
 * **Chaîne** : .NET 10 (SDK 10.0.403), configuration Release ; compilation à niveaux et PGO dynamique (réglages par
-  défaut), ramasse-miettes de station.
+  défaut), ramasse-miettes de station. Depuis le 6 décembre, l'assemblage n'embarque plus l'identifiant du commit
+  (`IncludeSourceRevisionInInformationalVersion` à faux) : son empreinte ne dépend que de ses sources, et les corps de
+  méthodes sont les mêmes à l'octet près ([`docs/V7.md`](../../docs/V7.md), 38).
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable et spécialisé (constante `SPECIAL` : intrinsèques AVX-512 de `System.Runtime.Intrinsics`,
   les mêmes que la référence, écritures non temporelles et préchargement compris ; les expressions et les hachages

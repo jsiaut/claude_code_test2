@@ -136,6 +136,26 @@ step_nim() {
   untar nim-2.2.12-linux_x64.tar.xz /opt/nim
 }
 
+# Deux autres machines virtuelles Java, pour des témoins (olap/witness/java_jdk25, java_graal). OpenJDK 25.0.2 :
+# construction d'Oracle sous GPL, empreinte publiée. Oracle GraalVM 25.6.5.1 (JDK 25.0.5.1) : sous sa licence
+# gratuite (GFTC), qui permet l'usage et n'interdit pas de publier des mesures ; l'archive n'a pas d'empreinte
+# publiée à son adresse, celle-ci est celle relevée le 6 décembre 2026.
+step_jdk25() {
+  if has "25.0.2" /opt/jdk25/bin/java -version; then return; fi
+  say "OpenJDK 25.0.2"
+  fetch https://download.java.net/java/GA/jdk25.0.2/b1e0dfa218384cb9959bdcb897162d4e/10/GPL/openjdk-25.0.2_linux-x64_bin.tar.gz \
+    openjdk-25.0.2_linux-x64_bin.tar.gz 555ce0821e4fe175ea50d54518cd6fbece9663c1998de529bc6ce429534457df
+  untar openjdk-25.0.2_linux-x64_bin.tar.gz /opt/jdk25
+}
+
+step_graalvm() {
+  if has "GraalVM 25.6.5.1" /opt/graalvm/bin/java -version; then return; fi
+  say "Oracle GraalVM 25.6.5.1"
+  fetch https://gds.oracle.com/download/graal/25i6/archive/graalvm-jdk-25i6-25.0.5.1_linux-x64_bin.tar.gz \
+    graalvm-jdk-25i6-25.0.5.1_linux-x64_bin.tar.gz c258365739c022ee2189bc83dac72c3627f34cb0b02668e4bd3969380ed54b69
+  untar graalvm-jdk-25i6-25.0.5.1_linux-x64_bin.tar.gz /opt/graalvm
+}
+
 # OpenJDK 27.0.1.0.3 : construction d'Oracle sous GPL (jdk.java.net, archives)
 step_jdk() {
   if has "27.0.1.0.3" /opt/jdk27/bin/java -version; then return; fi
@@ -223,19 +243,23 @@ step_fpc() {
 # GNU refusant les tables d'exceptions qu'il produit. Seuls le compilateur et sa bibliothèque d'exécution sont
 # installés : les utilitaires ne se lient pas ainsi, et le banc n'en a pas besoin.
 step_fpcdev() {
-  if has "3.3.1" /opt/fpc-llvm/lib/fpc/3.3.1/ppcx64 -iV && has "3.3.1" /opt/fpc-dev/lib/fpc/3.3.1/ppcx64 -iV \
+  if has "3.3.1" /opt/fpc-llvm23/lib/fpc/3.3.1/ppcx64 -iV && has "3.3.1" /opt/fpc-llvm/lib/fpc/3.3.1/ppcx64 -iV \
+     && has "3.3.1" /opt/fpc-dev/lib/fpc/3.3.1/ppcx64 -iV && [ -f /opt/fpc-llvm23/etc/fpc.cfg ] \
      && [ -f /opt/fpc-llvm/etc/fpc.cfg ] && [ -f /opt/fpc-dev/etc/fpc.cfg ]; then return; fi
   step_fpc
-  say "Free Pascal 3.3.1 de développement, natif puis LLVM"
+  step_llvm23
+  say "Free Pascal 3.3.1 de développement : natif, puis LLVM avec clang 18, puis LLVM avec clang 23"
   c=0cbc16b5a63f71dcae305a19f2fd709632ce2801
   fetch https://gitlab.com/freepascal.org/fpc/source/-/archive/$c/source-$c.tar.gz fpc-source-$c.tar.gz \
     4a25d071006046f6f3f65713afd288fed75addd7a8c9573209541bd13daab7a6
   untar fpc-source-$c.tar.gz "$SRC/fpc-dev"
   old=/opt/fpc/lib/fpc/3.2.2/ppcx64
   new="-Clv17.0 -XlS-18 -XLL -FD/opt/fpc-llvm/bin"
-  rm -rf /opt/fpc-dev /opt/fpc-llvm
-  mkdir -p /opt/fpc-llvm/bin
+  new23="-Clv17.0 -XlS-23 -XLL -FD/opt/fpc-llvm23/bin"
+  rm -rf /opt/fpc-dev /opt/fpc-llvm /opt/fpc-llvm23
+  mkdir -p /opt/fpc-llvm/bin /opt/fpc-llvm23/bin
   ln -s /usr/bin/ld.lld-18 /opt/fpc-llvm/bin/ld.lld
+  ln -s /opt/llvm-23/bin/ld.lld /opt/fpc-llvm23/bin/ld.lld
   (
     cd "$SRC/fpc-dev"
     make all FPC=$old > build-native.log 2>&1
@@ -248,9 +272,15 @@ step_fpcdev() {
     make rtl_clean rtl_all LLVM=1 FPC="$PWD/compiler/ppcx64" OPT="$new" >> build-llvm.log 2>&1
     make compiler_install rtl_install LLVM=1 FPC="$PWD/compiler/ppcx64" FPCMAKE="$SRC/fpcmake-3.3.1" OPT="$new" \
       INSTALL_PREFIX=/opt/fpc-llvm > install-llvm.log 2>&1
+    # la même chose avec le clang et le lld du banc (LLVM 23) : la chaîne du portage Pascal
+    make distclean FPC=$old > /dev/null 2>&1
+    make compiler_cycle LLVM=1 FPC=$old OPTNEW="$new23" > build-llvm23.log 2>&1
+    make rtl_clean rtl_all LLVM=1 FPC="$PWD/compiler/ppcx64" OPT="$new23" >> build-llvm23.log 2>&1
+    make compiler_install rtl_install LLVM=1 FPC="$PWD/compiler/ppcx64" FPCMAKE="$SRC/fpcmake-3.3.1" OPT="$new23" \
+      INSTALL_PREFIX=/opt/fpc-llvm23 > install-llvm23.log 2>&1
   )
   libgcc=$(dirname "$(gcc -print-libgcc-file-name)")
-  for p in dev llvm; do
+  for p in dev llvm llvm23; do
     mkdir -p /opt/fpc-$p/etc
     printf -- '-Fu/opt/fpc-%s/lib/fpc/3.3.1/units/x86_64-linux/rtl\n-Fl%s\n' "$p" "$libgcc" > /opt/fpc-$p/etc/fpc.cfg
   done
@@ -391,7 +421,8 @@ step_olap() {
   done
 }
 
-STEPS="apt gcc16 llvm23 zigdev go julia nim jdk dotnet swift odin c3 rust fpc fpcdev mojo ghc oxcaml ldc chapel olap"
+STEPS="apt gcc16 llvm23 zigdev go julia nim jdk jdk25 graalvm dotnet swift odin c3 rust fpc fpcdev mojo ghc oxcaml"
+STEPS="$STEPS ldc chapel olap"
 
 main() {
   if [ "${1:-}" = "--list" ]; then echo "$STEPS"; exit 0; fi

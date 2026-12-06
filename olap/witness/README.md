@@ -22,12 +22,20 @@ il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande 
 | `pascal_before` | `olap/pascal` au commit `9a8f6ea` | la source d'avant le 5 décembre, compilée par Free Pascal 3.2.2 : le portage de la campagne publiée | ce que rendent ensemble la version de développement, son générateur de code LLVM et le produit scalaire en deux temps |
 | `pascal_native` | `olap/pascal` au commit `9a8f6ea` | la même source d'avant, compilée par le générateur natif de Free Pascal 3.3.1 ; rapporté à `pascal_before` | ce que rend la version de développement à elle seule |
 | `csharp_before` | `olap/csharp` au commit `9a8f6ea` | le niveau portable d'avant l'attribut d'intégration en ligne du produit scalaire | ce que rend cet attribut |
+| `pascal_v77` | `olap/pascal` au commit `8109203` | la source du 5 décembre, compilée comme alors par le générateur LLVM de Free Pascal 3.3.1 avec clang 18 : le binaire de `results/witness3`, à l'octet près | ce que rendent ensemble le réglage du portage pour LLVM et le passage à clang 23 |
+| `pascal_llvm18` | `olap/pascal` | la source d'aujourd'hui, compilée par le générateur LLVM avec clang 18 et lld 18 au lieu de clang 23 et lld 23 | ce que rend LLVM 23, celui du banc, à source égale |
+| `java_jdk25` | `olap/java` | compilé et exécuté par l'OpenJDK 25.0.2 au lieu de la 27.0.1 ; deux niveaux | ce que change la version de la machine virtuelle, à compilateur égal (C2) |
+| `java_graal` | `olap/java` | compilé et exécuté par Oracle GraalVM 25.6.5.1 (JDK 25.0.5.1), dont le compilateur de dernier niveau est Graal ; deux niveaux | ce que donne un autre compilateur à la volée |
 
 Chaque `build.sh` écrit `olap_p` dans son répertoire ; `go_before` et `haskell_before`, qui sont des portages tels
-qu'ils étaient, écrivent aussi `olap_s`. Le rapport d'un témoin « d'avant » se lit dans l'autre sens : le portage
-corrigé sur le témoin.
+qu'ils étaient, et les deux témoins de Java écrivent aussi `olap_s`. Le rapport d'un témoin « d'avant » se lit dans
+l'autre sens : le portage corrigé sur le témoin.
 
 Un témoin s'appelle `<origine>_<variante>` : `campaign.py` l'étalonne et le mesure par le protocole de son origine
 (pour `csharp_before`, l'échauffement d'un langage compilé à la volée), et `witness.py` écarte un témoin qui n'a pas
 été mesuré ainsi. `csharp_before` l'a été à tort comme un langage compilé d'avance dans `results/witness3`
 ([`docs/V7.md`](../../docs/V7.md), 36) : sa ligne y est écartée, et sa mesure valable est dans `results/witness4`.
+
+Les lanceurs des deux témoins de Java laissent l'environnement tel qu'il est ; celui du portage en retire
+`JAVA_TOOL_OPTIONS`, des propriétés de réseau propres à la machine des sessions. Mesuré, cela ne change rien
+([`docs/V7.md`](../../docs/V7.md), 38).

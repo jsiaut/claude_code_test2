@@ -3,7 +3,9 @@
 * **Chaîne** : go 1.27.3, `GOAMD64=v4`. Niveau spécialisé : `GOEXPERIMENT=simd` (paquet `simd/archsimd`,
   expérimental). Ce paquet a aussi des types de 128 bits pour arm64 et pour wasm ; le portage emploie ceux de 256
   et de 512 bits, qu'il n'a que pour amd64. Un paquet `simd` portable, à largeur de vecteur indifférente, existe à
-  côté, expérimental lui aussi : non essayé.
+  côté, expérimental lui aussi : non essayé. Depuis le 6 décembre, `-buildvcs=false` : le binaire n'embarque plus
+  l'identifiant du commit, et son empreinte ne dépend que de ses sources ; le code machine est le même
+  ([`docs/V7.md`](../../docs/V7.md), 38).
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable et spécialisé, ce dernier incomplet (voir les manques).
 * **Échappatoires** : `unsafe` (pointeurs et tranches sur la mémoire hors tas des colonnes, des arènes, des tables
