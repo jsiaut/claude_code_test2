@@ -74,3 +74,17 @@ chaîne quand C2 l'a déjà compilée à part (« already compiled into a big me
 C36, cinq sur six pour C12, aucune sur six pour C33. Forcée en ligne par `-XX:CompileCommand=inline,Olap$SMap::add`,
 essai hors campagne à quatre fils : C12 1,02, C16 1,04, C33 1,03, C36 0,96 fois le temps, 1,01 en moyenne géométrique.
 Rien à gagner : l'option n'est pas ajoutée ([`docs/V7.md`](../../docs/V7.md), 35 et 37).
+
+**Deux autres machines virtuelles, mesurées à part** (6 décembre 2026, v7.8 ;
+[`results/witness5`](../../results/witness5), [`docs/V7.md`](../../docs/V7.md), 38 et 39). Le portage, sans retouche,
+par l'OpenJDK 25.0.2 : 0,98 fois le temps de la 27.0.1 du banc au niveau portable (T1 0,79, TS 0,88, T6 0,89), 1,01 au
+niveau spécialisé ; les versions 26 et 27 sont plus lentes sur ces trois requêtes avec les mêmes classes et le même
+compilateur C2, sans que la cause soit cherchée. Par Oracle GraalVM 25.6.5.1, dont le compilateur de dernier niveau est
+Graal : 1,01 au niveau portable (il gagne sur huit requêtes, jusqu'à 28 % sur T1 ; VK 1,31 ; C36 3,27, où il compile
+encore pendant la mesure) ; 1,95 au niveau spécialisé, T1 et T6 y étant plus de trente fois plus lentes : l'optimisation
+que Graal fait de l'API vectorielle n'y prend pas (un essai de contrôle les trouve aussi lentes cette optimisation
+coupée, quand VK en dépend ; par le C2 du même JDK, elles reviennent à leur temps). La chaîne du portage n'est pas
+changée : le choix revient à l'auteur. Les lanceurs de ces deux témoins laissent l'environnement tel qu'il est ; celui
+du portage en retire `JAVA_TOOL_OPTIONS` (des propriétés de réseau de la machine des sessions), sans effet mesuré ; les
+options de diagnostic que la machine impose par `_JAVA_OPTIONS` ne sont pas écartées : elles coupent deux intrinsèques
+de base64, que le banc n'emploie pas.

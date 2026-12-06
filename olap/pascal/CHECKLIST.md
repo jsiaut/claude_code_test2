@@ -6,14 +6,16 @@
   par l'auteur ([`docs/V7.md`](../../docs/V7.md), 35 à 39). **La campagne publiée a mesuré ce portage par Free Pascal
   3.2.2 (2021) et son générateur natif.** Trois étapes depuis, chacune mesurée à part : le 5 décembre, la 3.3.1 et son
   générateur LLVM avec clang 18 (0,73 fois le temps de la 3.2.2, [`results/witness3`](../../results/witness3)) ; le
-  6 décembre, le réglage de la source pour LLVM et le passage à clang 23 (plus bas). Les chaînes d'avant se mesurent
-  encore par des témoins : `pascal_before` (3.2.2), `pascal_native` (générateur natif de la 3.3.1), `pascal_v77` (le
-  portage du 5 décembre), `pascal_llvm18` (la source d'aujourd'hui par clang 18). Ce qu'il a fallu trouver pour le
-  générateur LLVM : il annonce LLVM 7 à 17 et s'emploie avec un clang plus récent en lui déclarant la version 17.0 ;
-  l'éditeur de liens GNU refuse ses tables d'exceptions, il faut lld (`-XLL`) ; le compilateur ne dit pas le processeur
-  à clang, ce que fait `-ao-march=native` ; ses utilitaires ne se lient pas ainsi, et seuls le compilateur et sa
-  bibliothèque d'exécution sont installés (`env/install.sh`, étape `fpcdev`). Free Pascal embarque dans chaque binaire
-  la date de construction du compilateur : l'empreinte d'un binaire dépend du jour où la chaîne a été installée.
+  6 décembre, le réglage de la source pour LLVM et le passage à clang 23 (0,87 fois le temps du 5 décembre, soit
+  0,99 fois le temps de C ; à source égale, clang 18 est 4 % derrière clang 23 ;
+  [`results/witness5`](../../results/witness5)). Les chaînes d'avant se mesurent encore par des témoins :
+  `pascal_before` (3.2.2), `pascal_native` (générateur natif de la 3.3.1), `pascal_v77` (le portage du 5 décembre),
+  `pascal_llvm18` (la source d'aujourd'hui par clang 18). Ce qu'il a fallu trouver pour le générateur LLVM : il annonce
+  LLVM 7 à 17 et s'emploie avec un clang plus récent en lui déclarant la version 17.0 ; l'éditeur de liens GNU refuse
+  ses tables d'exceptions, il faut lld (`-XLL`) ; le compilateur ne dit pas le processeur à clang, ce que fait
+  `-ao-march=native` ; ses utilitaires ne se lient pas ainsi, et seuls le compilateur et sa bibliothèque d'exécution
+  sont installés (`env/install.sh`, étape `fpcdev`). Free Pascal embarque dans chaque binaire la date de construction du
+  compilateur : l'empreinte d'un binaire dépend du jour où la chaîne a été installée.
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable seulement (voir les manques).
 * **Échappatoires** : pointeurs typés et arithmétique de pointeurs partout (`{$POINTERMATH ON}` : colonnes chargées,
@@ -25,7 +27,7 @@
 | Calcul d'expressions | décodage par routines spécialisées par largeur | routines engendrées par un programme (`gen_unpack.pas` écrit `unpack_gen.inc`) : cette version du langage n'a pas de généricité sur les constantes. Chaque routine lit d'abord les mots du groupe dans des variables locales, puis en tire les 64 valeurs, à positions constantes ; quand la largeur ne divise pas 64, deux mots voisins sont toujours combinés, comme dans la référence. Le compilateur ne dit rien à LLVM du recouvrement des pointeurs : sans les variables locales, chaque affectation relisait ses mots après l'écriture d'avant, et rien n'était vectorisé |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence, les valeurs passant par un tableau local, recopié ensuite dans la sortie : le compilateur sait qu'un tableau local ne recouvre ni l'entrée ni les positions, et LLVM vectorise la boucle par lectures indexées |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence |
-| Calcul d'expressions | produit scalaire à seize voies, en simple précision | seize voies, en deux temps : les seize voies de chaque produit d'une tranche sont écrites en mémoire, puis réduites par moitiés au moment de la comparaison, comme en D, Odin, Swift ou Chapel ; LLVM les assemble alors en registres de 256 bits, quand il n'assemblait les accumulateurs d'une somme que deux par deux. La section de VK est sous `{$OPTIMIZATION FASTMATH}` : sans cette directive, le compilateur garde les exceptions de la virgule flottante et émet des opérations que LLVM ne vectorise pas ; avec elle, elles sont celles d'un compilateur C, et rien n'est réordonné. La multiplication et l'addition sont fusionnées par `FMASingle`, l'opération de la bibliothèque du langage ; les deux routines du produit sont intégrées en ligne. Essais du 6 décembre, quatre fils, VK : 196 ms en deux temps avec fusion, 163 avec en plus l'intégration en ligne et la requête dans un tableau local, 258 d'un seul tenant (C : 159). Le 5 décembre, sans fusion : 193 ms ; jusque-là, par FPC 3.2.2 : huit accumulateurs scalaires, VK à 9 fois le temps de C |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | seize voies, en deux temps : les seize voies de chaque produit d'une tranche sont écrites en mémoire, puis réduites par moitiés au moment de la comparaison, comme en D, Odin, Swift ou Chapel ; LLVM les assemble alors en registres de 256 bits, quand il n'assemblait les accumulateurs d'une somme que deux par deux. La section de VK est sous `{$OPTIMIZATION FASTMATH}` : sans cette directive, le compilateur garde les exceptions de la virgule flottante et émet des opérations que LLVM ne vectorise pas ; avec elle, elles sont celles d'un compilateur C, et rien n'est réordonné. La multiplication et l'addition sont fusionnées par `FMASingle`, l'opération de la bibliothèque du langage ; les deux routines du produit sont intégrées en ligne. Essais du 6 décembre, quatre fils, VK : 196 ms en deux temps avec fusion, 163 avec en plus l'intégration en ligne et la requête dans un tableau local, 258 d'un seul tenant (C : 159) ; mesuré à part le même jour, sur une machine bruyante : 1,14 fois le temps de C, de 1,11 à 1,35 selon la passe. Le 5 décembre, sans fusion : 193 ms, sur une autre machine ; jusque-là, par FPC 3.2.2 : huit accumulateurs scalaires, VK à 9 fois le temps de C |
 | Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | la requête est copiée dans un tableau local avant chaque tranche : le langage n'a pas d'attribut de non-recouvrement, et c'est la forme que la spécification prévoit à défaut (4.9) |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; LLVM vectorise les trois expressions de T1. Les boucles de sélection sans branchement, la demi-jointure et deux boucles de la répartition par chaîne ont des compteurs de 32 bits : le compilateur ramène une variable de 64 bits à 32 bits en lisant la moitié de son emplacement, et LLVM coupait alors le compteur en deux moitiés recollées à chaque tour (21 instructions par ligne sur T6, au lieu du code de C) |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence (`BsfQWord` pour le rang du premier bit) |
@@ -56,7 +58,8 @@
   5 décembre. Le portage a été réglé pour lui le 6 décembre, après un profil par échantillonnage de T1 et de T6
   ([`docs/V7.md`](../../docs/V7.md), 38) : décodage par variables locales, sélection à compteurs de 32 bits, décodage
   aux positions retenues par un tableau local, produit scalaire fusionné ; et clang 23, celui du banc, à la place de
-  clang 18, qui assemblait mal le décodage vectorisé.
+  clang 18, qui assemblait mal le décodage vectorisé. Mesuré à part : T1 de 110 à 84,0 ms, T6 de 39,8 à 24,4, VK de
+  263 à 194 ; ce qui reste au-dessus de C au-delà de 1 % : VK (1,14 fois son temps), C36, C20 et T18 (de 1,04 à 1,06).
 * Pas de généricité sur les constantes dans cette version : routines de décodage engendrées.
 * Vérifié le 5 décembre, après le défaut trouvé en Go : le compilateur intègre bien les vingt fonctions que le
   portage marque `inline` (insertion dans une table, écriture dans une partition, sondes). Construit avec ses notes

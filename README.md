@@ -18,9 +18,9 @@ de C de 2 % sur la note et de 15 % sur une requête. Les six autres langages son
 premier. Le vectoriseur en fait une part, que des témoins chiffrent : C privé du sien perd 24 %, soit de 41 à 62 % du
 retard de C#, Go, Pascal, Java et OxCaml. Il fait l'essentiel de leur écart sur deux requêtes, le calcul d'expressions
 et le produit scalaire, et presque rien sur les dix autres, où ils restent de 16 à 41 % derrière C. Le ramasse-miettes,
-lui, n'entre pas en jeu : toute la mémoire des données est hors du tas. Et l'un des six devait les deux tiers de son
-retard à son compilateur : mesuré à part par la version de développement de Free Pascal et son générateur de code LLVM,
-Pascal passe de 1,58 à 1,16 fois le temps de C.
+lui, n'entre pas en jeu : toute la mémoire des données est hors du tas. Et l'un des six n'y était pour rien : compilé
+par la version de développement de Free Pascal et par LLVM, puis profilé et réglé pour eux, Pascal est mesuré à part au
+temps de C. Sa 18e place était celle d'un compilateur de 2021.
 
 **Depuis la publication du 1er décembre** ([`docs/V7.md`](docs/V7.md), 30). Une relecture extérieure, vérifiée
 point par point (31 et 32), a trouvé cinq affirmations fausses ou trop larges, deux défauts du protocole et trois
@@ -52,6 +52,15 @@ sur VK. Sa 18e place était celle de Free Pascal 3.2.2 et de son générateur na
 compile maintenant par cette version, par exception comme Zig, et la prochaine campagne le mesurera ainsi. Deux défauts
 de l'outil de mesure, trouvés en chemin, sont corrigés : voir « Comment c'est mesuré ». **Le classement publié, lui,
 n'est toujours pas retouché.**
+
+**Pascal au temps de C, 6 décembre** ([`docs/V7.md`](docs/V7.md), 38 et 39). Trois suites, à la demande de l'auteur. Le
+portage Pascal, jamais profilé jusque-là, l'a été : il perdait son temps en quatre endroits que les temps seuls ne
+montraient pas. Réglé, et compilé par le clang du banc, il prend 0,87 fois son temps de la veille, soit 0,99 fois le
+temps de C ; sa note transposée le mettrait à la 5e place. Les binaires de Go et de C# n'embarquent plus l'identifiant
+du commit. Java par GraalVM ne gagne rien (1,01 au niveau portable, 1,95 au niveau spécialisé), et l'OpenJDK 25 est à
+0,98 fois le temps du 27 que le banc emploie. **Le classement publié n'est toujours pas retouché**, mais il ne dit plus
+la place de Pascal. Des cinq portages restés derrière, deux n'ont jamais été profilés (Java, C#) et trois ne l'ont été
+que sur une à trois requêtes, pendant leur écriture : leur ordre peut encore tenir, pour une part, au réglage.
 
 ## Le classement
 
@@ -92,9 +101,9 @@ n'est toujours pas retouché.**
   passes et le choix des poids. Il ne dit rien de la qualité d'un portage ni du choix d'une chaîne de compilation, qui
   déplacent davantage : un choix d'interface a fait passer Java de 1,65 à 1,37 fois le temps de C
   ([`docs/V7.md`](docs/V7.md), 24) ; trois appels intégrés en ligne rendent 7 % à Go, qui passerait devant C# ; un autre
-  compilateur rend 27 % à Pascal, qui passerait de la 18e à la 15e place (mesures à part, sur une autre machine :
-  « Seconde relecture » et « Free Pascal de développement », plus bas). « 15 à 15 » dit que les passes ne déplacent pas
-  Haskell, pas que sa place est sûre.
+  compilateur, puis un profil, mettent Pascal au temps de C : il passerait de la 18e à la 5e place (mesures à part :
+  « Seconde relecture », « Free Pascal de développement » et « Pascal au temps de C », plus bas). « 15 à 15 » dit que
+  les passes ne déplacent pas Haskell, pas que sa place est sûre.
 * **Devance le suivant** : la part des variantes où le langage a une meilleure note que celui de la ligne suivante.
 * **Étage** : deux étages ne sont séparés que si chaque langage du premier devance chaque langage du second dans
   95 % des variantes au moins. Seul l'ordre des étages est établi.
@@ -104,10 +113,10 @@ n'est toujours pas retouché.**
   publiée : depuis la 0.16.0, les versions stables de Zig coupent le vectoriseur de boucles de LLVM, pour
   contourner une régression que la 0.18 lève. Ce que la version stable donne est mesuré à part : voir « Les
   témoins ».
-* **Pascal** est mesuré ici par Free Pascal 3.2.2 (2021) et son générateur de code natif. Depuis le 5 décembre, le
-  portage se compile par la version de développement (3.3.1) et son générateur de code LLVM, par exception comme Zig :
-  mesuré à part, il y prend 0,73 fois son temps. La prochaine campagne le mesurera ainsi : voir « Free Pascal de
-  développement ».
+* **Pascal** est mesuré ici par Free Pascal 3.2.2 (2021) et son générateur de code natif. Depuis, le portage se compile
+  par la version de développement (3.3.1), son générateur de code LLVM et le clang du banc, par exception comme Zig, et
+  il a été réglé pour eux : mesuré à part, il prend 0,64 fois son temps d'ici, soit le temps de C. La prochaine campagne
+  le mesurera ainsi : voir « Free Pascal de développement » et « Pascal au temps de C ».
 * *En italique* : les deux moteurs de référence, hors classement.
 
 ### Ce qui est sûr, et ce qui ne l'est pas
@@ -118,7 +127,7 @@ n'est toujours pas retouché.**
 * **Pascal et Java ne sont pas départagés**, et pas seulement par les variantes (Pascal devant dans 93 %). Le temps
   publié de Java sur C36 n'est pas un temps établi (voir « Comment c'est mesuré ») : au temps établi, sa note passe de
   197 à 203, celle de Pascal étant de 205. Leur écart, 1 %, est sous le plancher de bruit de la mesure. Avec sa nouvelle
-  chaîne de compilation, Pascal quitterait cet étage (« Free Pascal de développement »).
+  chaîne de compilation et son portage réglé, Pascal quitterait cet étage pour le premier (« Pascal au temps de C »).
 * **Dans le premier étage, pas de coupure.** 9 % séparent Odin de Julia. Julia ferme l'étage : onze des treize
   autres la devancent dans 95 % des variantes au moins ; Ada dans 78 %, Zig dans 93 %. Entre les quatre premiers,
   rien n'est établi : Odin devance C3 dans 46 % des variantes, et C dans 44 %.
@@ -219,7 +228,7 @@ plus rapide que C.
   vectorise pas ces boucles. C lui-même, privé de ses vectoriseurs, y est à 1,80 (« Les témoins »). « Ne vectorise pas
   ces boucles » ne veut pas dire « ne vectorise rien » : HotSpot a un vectoriseur, et le couper coûte encore 14 % à Java
   sur T1 ; il ne prend ni le produit scalaire de VK, ni le décodage. Pascal n'est de ces six que par le générateur natif
-  de Free Pascal : compilé par LLVM, mesuré à part, il passe sur T1 de 1,72 à 1,40 fois le temps de C.
+  de Free Pascal : compilé par LLVM puis réglé, mesuré à part, il est sur T1 à 0,98 fois le temps de C.
 * **T6, le filtre sélectif, tient au décodage.** De 0,94 (C3) à 1,33 (Ada) dans le premier étage ; 0,97 pour
   Haskell, dont les routines engendrées, en ligne droite, sont vectorisées par LLVM ; 1,25 pour Go, 1,34 pour C#,
   1,41 pour Pascal, 1,62 pour Java, 1,73 pour OxCaml.
@@ -290,7 +299,8 @@ plus rapide que C.
   avec un LLVM réglé pour un processeur de base, et ne prouvait rien ; refait le 5 décembre avec LLVM réglé pour la
   machine, il donne la même réponse : l'écriture en deux temps y prend de 1,6 à 2,3 fois le temps de l'écriture
   actuelle, seize accumulateurs 1,5 fois (« Seconde relecture »). Pascal, depuis qu'il se compile par LLVM, prend la
-  forme en deux temps lui aussi : VK y passe de 9,1 à 1,7 fois le temps de C, mesuré à part.
+  forme en deux temps lui aussi, avec l'opération fusionnée de sa bibliothèque et la requête copiée dans un tableau
+  local : VK y passe de 9,1 à 1,14 fois le temps de C, mesuré à part.
 * **Les résultats ne dépendent pas de l'ordre des additions** : les composantes de SIFT1M sont de petits entiers, et
   toute somme partielle est exacte en simple précision. VK mesure le débit du calcul flottant, pas ses arrondis.
 
@@ -324,7 +334,8 @@ Chaque rapport se lit donc dans cette mesure, passe par passe, et aucun temps n'
   n'explique rien, et ces langages y sont à 1,16 (C#), 1,22 (Go), 1,30 (Pascal), 1,33 (Java) et 1,41 (OxCaml) fois le
   temps de C. Sur la note entière, il fait 62 % du retard de C#, 55 % de celui de Go, 48 % pour Pascal, 45 % pour Java,
   41 % pour OxCaml. Pour Pascal, la contre-épreuve existe depuis le 5 décembre : compilé par LLVM, il regagne 27 %, pour
-  moitié sur T1 et VK, pour moitié sur les dix autres requêtes (« Free Pascal de développement »).
+  moitié sur T1 et VK, pour moitié sur les dix autres requêtes (« Free Pascal de développement ») ; profilé et réglé le
+  lendemain, il est au temps de C (« Pascal au temps de C »).
 * **Le compilateur.** La même source de C, par gcc 16 au lieu de clang 23 : 8 % de plus en moyenne géométrique,
   1,26 fois sur T1, 1,76 sur VK, mais 0,90 sur C33 et 0,93 sur C20. Dans le classement, 8 % séparent C de Julia,
   la dernière du premier étage. La même source de Zig, par la version stable 0.17.0 au lieu de la 0.18 de
@@ -438,8 +449,8 @@ binaire à l'octet près. Au-dessous de 1,00, le changement gagne. Pascal :
   lève sans rien réordonner. Le produit scalaire y est écrit en deux temps, comme en D, Odin, Swift et Chapel.
   L'installation est dans `env/install.sh`, rejouée de zéro.
 * **Ce qui reste loin de C.** Le décodage et les expressions : T6 à 1,57 fois le temps de C, T1 à 1,40 ; et VK à 1,69.
-  Les portages du premier étage compilés par LLVM sont à 1,3 au plus sur T1 et T6. Le portage Pascal n'est pas réglé
-  pour LLVM au-delà de VK.
+  Les portages du premier étage compilés par LLVM sont à 1,3 au plus sur T1 et T6. Le portage Pascal n'était pas réglé
+  pour LLVM au-delà de VK ; il l'a été le lendemain : voir ci-dessous.
 
 C#, dans une seconde mesure à part : la première comparait deux protocoles d'échauffement, et sa ligne est écartée
 (« Comment c'est mesuré »).
@@ -465,6 +476,75 @@ C#, dans une seconde mesure à part : la première comparait deux protocoles d'�
   maintenant par la version de développement et LLVM, par exception comme Zig ; les deux chaînes d'avant restent
   mesurables par des témoins. La prochaine campagne dira la place de Pascal.
 
+### Pascal au temps de C, et Java par deux autres machines virtuelles
+
+Trois suites de la mesure précédente, le 6 décembre : le portage Pascal profilé et réglé pour LLVM, les empreintes de Go
+et de C#, Java par GraalVM ([`results/witness5`](results/witness5), avec les temps en millisecondes ;
+[`docs/V7.md`](docs/V7.md), 38 et 39). Même mesure à part : quatre fils, douze requêtes, trois passes. La machine
+annonce cette fois le processeur de la campagne publiée (modèle 207), et elle était bruyante : 12 % d'écart médian entre
+passes d'une même cellule, au lieu de 4 à 5 % la veille ; les moyennes, elles, tiennent d'une passe à l'autre. « Pascal
+du 5 décembre » est le portage de la mesure précédente. Au-dessous de 1,00, la première colonne gagne. Niveau portable :
+
+| Implémentation | Rapportée à | T1 | T6 | T9 | T18 | TS | C4 | C12 | C16 | C20 | C33 | C36 | VK | Moyenne géométrique | Étendue des passes |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| C, copie 1 | C | 0,99 | 1,02 | 1,01 | 0,97 | 1,07 | 0,95 | 0,95 | 1,05 | 1,03 | 0,96 | 1,01 | 1,08 | 1,01 | 0,98 à 1,03 |
+| C, copie 2 | C | 1,02 | 1,04 | 0,99 | 0,96 | 0,99 | 0,95 | 0,95 | 1,01 | 1,02 | 1,03 | 1,17 | 1,01 | 1,01 | 0,99 à 1,05 |
+| Pascal | Pascal du 5 décembre | 0,73 | 0,59 | 0,90 | 0,94 | 0,99 | 1,04 | 0,86 | 0,91 | 1,01 | 0,94 | 0,96 | 0,74 | 0,87 | 0,86 à 0,90 |
+| Pascal par LLVM 18 | Pascal | 1,19 | 1,26 | 1,02 | 1,02 | 1,04 | 0,97 | 0,99 | 1,14 | 0,98 | 1,05 | 0,97 | 0,89 | 1,04 | 1,03 à 1,05 |
+| Java par OpenJDK 25 | Java | 0,79 | 0,89 | 1,04 | 1,01 | 0,88 | 0,97 | 1,12 | 1,01 | 1,00 | 1,05 | 1,03 | 1,05 | 0,98 | 0,94 à 1,00 |
+| Java par GraalVM | Java | 0,72 | 0,75 | 0,94 | 0,90 | 0,76 | 0,87 | 0,95 | 0,89 | 0,99 | 1,04 | 3,27 | 1,31 | 1,01 | 0,98 à 1,03 |
+
+* **Pascal est au temps de C.** Réglé, et compilé par le clang du banc au lieu du clang 18 de la veille, le portage
+  prend 0,87 fois son temps du 5 décembre : T1 de 110 à 84,0 ms, T6 de 39,8 à 24,4, VK de 263 à 194. Rapporté à C dans
+  cette mesure : 0,99, pour 1,14 au portage du 5 décembre ; il était à 1,58 dans la campagne publiée. Seule VK reste
+  nettement au-dessus (1,14 ; de 1,11 à 1,35 selon la passe). Si ces gains valent pour la campagne publiée, sa note
+  passerait de 205 à 319 : la 5e place, entre C++ et D, dans le premier étage.
+* **Quatre causes, trouvées par un profil.** L'outil du noyau manquait ; le débogueur, attaché cent cinquante fois au
+  binaire, a dit où passait le temps. Free Pascal ne dit rien à LLVM du recouvrement des pointeurs : chaque affectation
+  du décodage relisait ses mots d'entrée après l'écriture d'avant, et rien n'était vectorisé ; ces mots lus d'abord dans
+  des variables locales, LLVM vectorise les routines. Le décodage aux positions retenues, pour la même raison, passe par
+  un tableau local. Un compteur de 64 bits ramené à 32 bits était lu par moitiés, et la boucle de sélection faisait 21
+  instructions par ligne au lieu des 11 de C. Enfin LLVM 18 assemblait mal le décodage vectorisé : à source égale, il
+  est 4 % derrière LLVM 23 (« Pascal par LLVM 18 »). Sur VK, l'opération fusionnée de la bibliothèque du langage et la
+  requête copiée dans un tableau local font le reste. Tout cela est du réglage que la spécification laisse libre.
+* **Ce que cela dit du classement.** La 18e place de Pascal ne tenait à rien du langage : elle était celle d'un
+  compilateur de 2021 (0,73 par la version de développement et LLVM), puis d'un portage qui n'avait été ni profilé, ni
+  réglé pour LLVM (0,87). Ses écarts étaient « expliqués » par une phrase, « le compilateur ne vectorise pas », qui
+  était vraie et n'en expliquait pas la moitié. Onze des dix-neuf portages avaient été profilés pendant leur écriture,
+  sur une à quatre requêtes ; Pascal, Java et C# ne l'étaient pas. Des cinq portages restés derrière, Haskell, OxCaml et
+  Go l'ont donc été, et deux relectures y ont encore trouvé des manques : en Go, des appels non intégrés ; en Haskell,
+  une construction qui ne visait pas le processeur de la machine. L'ordre de Haskell, C#, Go, Java et OxCaml peut donc
+  encore tenir, pour une part, au réglage ; rien ne dit en revanche qu'ils y gagneraient ce que Pascal a gagné à changer
+  de générateur de code.
+* **Java : GraalVM ne gagne rien, l'OpenJDK 25 gagne 2 %.** L'OpenJDK 25 est à 0,98 fois le temps du 27 que le banc
+  emploie : 0,79 sur T1, 0,88 sur TS, 0,89 sur T6 ; le ralentissement date du JDK 26 (essai hors campagne). GraalVM,
+  bâti sur le JDK 25 et dont le compilateur Graal remplace C2, gagne sur huit requêtes, jusqu'à 28 % sur T1, où
+  l'essentiel du gain est donc celui de la version ; il reperd tout sur deux : VK (1,31) et C36 (3,27, où il compile
+  encore pendant la mesure). Au total : 1,01.
+
+Niveau spécialisé, pour les deux témoins de Java :
+
+| Implémentation | Rapportée à | T1 | T6 | T9 | T18 | TS | C4 | C12 | C16 | C20 | C33 | C36 | VK | Moyenne géométrique | Étendue des passes |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Java par OpenJDK 25, spécialisé | Java, spécialisé | 0,86 | 1,11 | 1,06 | 0,98 | 0,89 | 0,97 | 1,06 | 0,99 | 0,99 | 1,03 | 1,19 | 0,98 | 1,01 | 0,99 à 1,00 |
+| Java par GraalVM, spécialisé | Java, spécialisé | 33,78 | 31,85 | 1,00 | 0,86 | 0,76 | 0,94 | 0,92 | 0,96 | 1,02 | 1,00 | 5,24 | 0,96 | 1,95 | 1,74 à 1,96 |
+
+* **Au niveau spécialisé, Graal ne suit pas.** T1 et T6, écrites avec l'API vectorielle, y sont plus de trente fois plus
+  lentes : 3,99 s au lieu de 123 ms, 592 ms au lieu de 18,6. L'optimisation que Graal fait de cette API n'y prend pas :
+  un essai de contrôle les trouve aussi lentes, et même plus, que cette optimisation coupée, quand VK en dépend (0,18 s
+  avec, de 1,1 à 1,4 s sans) et quand le C2 du même JDK les rend en 0,1 s et 0,03 s. En moyenne : 1,95. L'OpenJDK 25 y
+  est au temps du 27 (1,01).
+* **Les empreintes.** Depuis ce jour, les binaires de Go et l'assemblage de C# n'embarquent plus l'identifiant du
+  commit : leur code n'a pas changé, et leur empreinte ne change plus d'un commit à l'autre (vérifié). Pour C#, il a
+  fallu couper l'interrogation de git par le SDK, qui inscrivait aussi l'adresse du dépôt dans les symboles.
+* **Le plancher de cette mesure.** Les deux copies de C sont à 1,01 fois son temps, et l'une à 1,17 sur C36. Les 13 % de
+  Pascal et les 4 % de LLVM 23 sont au-dessus du seuil (1 %) ; les 2 % de l'OpenJDK 25 le passent de peu, et une passe
+  sur trois le met à 1,00.
+* **Ce que cela change.** Rien au classement publié. Le portage Pascal est réglé et se compile par LLVM 23 ; les chaînes
+  d'avant restent mesurables par des témoins. La machine virtuelle de Java n'est pas changée : le choix revient à
+  l'auteur ; la règle dite d'avance donne l'OpenJDK 25, de peu, et écarte GraalVM. La correction des options Java de
+  l'environnement, annoncée pour la prochaine campagne, reste à faire ([`docs/V7.md`](docs/V7.md), 38).
+
 ### Les manques qui ont coûté
 
 Un manque est une capacité absente qui a empêché de suivre l'architecture commune ou d'écrire un niveau. Temps
@@ -473,7 +553,7 @@ rapportés à C, quatre fils ; le détail est dans la liste de contrôle de chaq
 
 | Langage | Manque | Ce qui est fait à la place | Coût mesuré |
 |---|---|---|---|
-| C#, Go, Pascal, OxCaml, Java | le compilateur ne vectorise pas ces boucles (HotSpot a un vectoriseur, qui ne prend ni le décodage ni le produit scalaire ; OxCaml en a un expérimental, qui ne prend pas ces boucles : 1,00 fois le temps, mesuré à part ; pour Pascal, c'est vrai du générateur natif de Free Pascal, pas de son générateur LLVM : T1 à 0,81 et VK à 0,19 fois le temps, mesuré à part) | routines de décodage engendrées, boucles scalaires | T1 : 1,80 (Go), 1,82 (Pascal), 1,90 (C#), 2,22 (OxCaml), 2,95 (Java) ; VK : 7,1 (Java), 8,2 (C#), 8,3 (Go), 9,1 (Pascal), 9,2 (OxCaml) ; C sans vectoriseur : 1,80 et 6,4 |
+| C#, Go, Pascal, OxCaml, Java | le compilateur ne vectorise pas ces boucles (HotSpot a un vectoriseur, qui ne prend ni le décodage ni le produit scalaire ; OxCaml en a un expérimental, qui ne prend pas ces boucles : 1,00 fois le temps, mesuré à part ; pour Pascal, c'est vrai du générateur natif de Free Pascal, pas de son générateur LLVM : portage réglé, T1 à 0,98 et VK à 1,14 fois le temps de C, mesuré à part) | routines de décodage engendrées, boucles scalaires | T1 : 1,80 (Go), 1,82 (Pascal), 1,90 (C#), 2,22 (OxCaml), 2,95 (Java) ; VK : 7,1 (Java), 8,2 (C#), 8,3 (Go), 9,1 (Pascal), 9,2 (OxCaml) ; C sans vectoriseur : 1,80 et 6,4 |
 | Haskell | boucles d'expressions non vectorisées, ou par registres de deux composantes ; pas de types valeur modifiables | décodage engendré, que LLVM vectorise ; structures en mémoire brute, relues à chaque opération | T1 : 1,82 dans la campagne, où LLVM compilait pour un processeur de base ; 0,87 fois ce temps une fois la construction corrigée, mesuré à part ; VK : 3,66 ; C12, C16, C33 : 1,22 à 1,41 |
 | Mojo | le compilateur ne déroule ni ne vectorise les boucles | blocs déroulés à la compilation, que son vectoriseur de code en ligne droite reprend | T1 : 1,09 ; T6 : 1,21 |
 | Java | ni types valeur ni pointeurs | mémoire hors tas lue par `sun.misc.Unsafe`, que le JDK annonce retirer | avec l'API qui le remplace : note de 168 le 29 novembre, puis de 210 avec `Unsafe` ; le tri à 2,5 fois le temps de C au lieu de 1,2 |
@@ -481,6 +561,7 @@ rapportés à C, quatre fils ; le détail est dans la liste de contrôle de chaq
 | Go | pas de directive d'intégration en ligne : le compilateur n'intègre une fonction que sous un coût fixe | jusqu'au 5 décembre, rien : l'insertion dans une table et l'écriture en partition restaient des appels, une fois par ligne ; depuis, elles sont écrites en deux temps aux sites d'appel | campagne publiée, portage d'avant : C4 1,47, T18 1,41 ; portage corrigé, mesuré à part : 0,78 et 0,83 fois le temps d'avant, 0,93 sur les douze requêtes |
 | D, Zig, Odin, Nim | pas de règle des types qui dise, comme en C, que deux pointeurs ne se recouvrent pas | attribut de non-recouvrement sur le décodage aux positions retenues et sur la requête de VK | T6 avant puis après, entre la première et la deuxième campagne : 1,24 et 1,10 (D), 1,12 et 1,04 (Zig), 1,05 et 0,98 (Odin) |
 | Swift, C3, Julia, Chapel, Mojo, Ada | ni cette règle, ni équivalent de `restrict` qui tienne | forme de décodage choisie par compilateur ; sur VK, la requête copiée dans des valeurs locales (C3 : fonctions gardées hors ligne) ; au niveau spécialisé, Julia, Swift et Ada écrivent le décodage en SIMD explicite | portable, T1 : de 1,04 à 1,28 ; T6 : de 0,94 à 1,33 |
+| Pascal | ni règle des types ni attribut de non-recouvrement que son compilateur transmette à LLVM ; une variable de 64 bits ramenée à 32 bits est lue par moitiés | décodage par variables et tableaux locaux ; compteurs de 32 bits dans les boucles de sélection ; sur VK, requête copiée dans un tableau local et produit en deux temps | mesuré à part, portage réglé : T1 0,98, T6 0,94, VK 1,14 fois le temps de C ; avant le réglage : 1,34, 1,59 et 1,55 |
 | D, Odin, Swift, Chapel, C3, Mojo | le vectoriseur n'assemble pas seize accumulateurs écrits d'un seul tenant | produit scalaire en deux temps : les voies en mémoire, puis leur réduction | VK, un fil, avant puis après : de 0,87 à 2,1 s, puis de 0,59 à 0,63 s |
 | Go, Java | ni écriture non temporelle ni préchargement | au niveau spécialisé, répartition et sondes du niveau portable | spécialisé : 1,43 et 1,48 fois le temps de C |
 | C3 | ni compression des voies retenues, ni écriture non temporelle | sélection tassée par une table ; répartition du niveau portable | spécialisé : 1,08 fois le temps de C |
@@ -579,8 +660,8 @@ repris dans le premier tableau, à côté du rang de la note.
 * **Le bas du tableau se resserre** : Go, OxCaml, Java et Haskell sont à 1,48 à 1,54 fois le temps du premier. Deux
   corrections mesurées à part y déplaceraient deux langages : Haskell, dernier des quatre ici, passerait devant OxCaml
   et Java avec son produit scalaire corrigé (301 au lieu de 292) ; Go passerait devant Fortran avec ses insertions
-  intégrées en ligne (326 au lieu de 303). Pascal, sans niveau spécialisé, ferme le classement. Il le fermerait encore
-  avec sa nouvelle chaîne de compilation : 279 au lieu de 205, derrière Haskell (292).
+  intégrées en ligne (326 au lieu de 303). Pascal, sans niveau spécialisé, ferme le classement. Avec sa nouvelle chaîne
+  de compilation et son portage réglé, il ne le fermerait plus : 319 au lieu de 205, la 15e place, devant Fortran.
 * **Ce classement ne remplace pas la note.** Les niveaux spécialisés n'ont pas la même étendue partout : il mesure
   aussi ce que l'auteur a su écrire dans chaque langage.
 
@@ -838,6 +919,10 @@ compression de voies ou une écriture non temporelle pas toujours.
   de ce que le lanceur lance. Et un témoin d'un langage compilé à la volée était échauffé comme un langage compilé
   d'avance : une mesure à part de C# a dû être refaite. Aucun des deux ne touche le classement, où Java, C# et Julia
   sont mesurés sous leur nom, par leur protocole.
+* **Ce que disent les empreintes**, depuis le 6 décembre. Les binaires de Go et l'assemblage de C# n'embarquent plus
+  l'identifiant du commit : leur empreinte ne dépend que de leurs sources, et leur code n'a pas changé. Celle d'un
+  binaire Pascal dépend du jour où sa chaîne a été installée : Free Pascal y inscrit la date de construction du
+  compilateur ([`docs/V7.md`](docs/V7.md), 38 et 39).
 
 ## Limites
 
@@ -846,19 +931,17 @@ compression de voies ou une écriture non temporelle pas toujours.
 * **Vingt couples d'un langage et d'un compilateur, à une date.** Ce qui est classé, c'est un langage dans un
   compilateur. La même source de C, par gcc au lieu de clang, s'écarte de 8 % ; Zig est mesuré par sa version de
   développement, et sa version stable est 8 % derrière (« Les témoins ») ; Pascal, par la version de développement de
-  son compilateur et LLVM, regagne 27 % (« Free Pascal de développement »). Ce que donnerait un autre compilateur à
-  d'autres langages, celui de GraalVM à Java par exemple, n'est pas mesuré. Deux compilateurs sont sortis depuis que les
-  chaînes de la campagne ont été arrêtées, et ne sont pas mesurés : Free Pascal 3.2.4, du 8 novembre 2026 (la campagne a
-  mesuré la 3.2.2, de 2021), et OxCaml 5.4.0+ox9, qui apporte un type vectoriel de 512 bits derrière une option bêta (le
-  banc mesure la 5.4.0-ox7, qui s'arrête à 256 bits).
-* **La place de Pascal est celle de Free Pascal 3.2.2**, pas du langage : pas d'AVX-512, pas de processeur cible au-delà
-  de `COREAVX2`, pas de vectorisation. Sa version de développement (3.3.1), essayée le 5 décembre, rend 9 % par son
-  générateur natif et 27 % par son générateur LLVM, produit scalaire récrit (« Free Pascal de développement ») ; le
-  portage se compile désormais par elle, par exception comme Zig, et la prochaine campagne le mesurera ainsi. Ce n'est
-  pas une version publiée : elle est arrêtée à un commit ; son générateur LLVM annonce LLVM 7 à 17 et tourne ici avec un
-  clang plus récent (le 18 le 5 décembre, le 23 du banc depuis le 6) ; il ne se lie ici que par l'éditeur de liens de
-  LLVM ; les intrinsèques vectorielles que la version prépare ne sont pas activées. Pascal n'a donc toujours pas de
-  niveau spécialisé, et son portage n'est pas réglé pour LLVM au-delà de VK.
+  son compilateur et LLVM, regagne 27 % (« Free Pascal de développement »). Java, par l'OpenJDK 25 au lieu du 27,
+  regagne 2 %, et rien par GraalVM (« Pascal au temps de C »). Deux compilateurs sont sortis depuis que les chaînes de
+  la campagne ont été arrêtées, et ne sont pas mesurés : Free Pascal 3.2.4, du 8 novembre 2026 (la campagne a mesuré la
+  3.2.2, de 2021), et OxCaml 5.4.0+ox9, qui apporte un type vectoriel de 512 bits derrière une option bêta (le banc
+  mesure la 5.4.0-ox7, qui s'arrête à 256 bits).
+* **La place de Pascal n'est pas celle du langage.** Elle était celle de Free Pascal 3.2.2 (pas d'AVX-512, pas de
+  vectorisation). Par la version de développement (3.3.1), son générateur LLVM et le clang du banc, et une fois profilé
+  et réglé pour eux, le portage est mesuré à part au temps de C (« Pascal au temps de C ») ; la prochaine campagne le
+  mesurera ainsi. Cette chaîne n'est pas une version publiée : elle est arrêtée à un commit ; son générateur LLVM
+  annonce LLVM 7 à 17 et tourne ici avec LLVM 23 ; il ne se lie que par l'éditeur de liens de LLVM. Pascal n'a toujours
+  pas de niveau spécialisé.
 * **Un auteur, une référence en C, aucune relecture par des experts.** Les dix-neuf portages partent de la référence ;
   ses choix peuvent favoriser les langages proches de C. Deux cas en ont été trouvés. La règle des types de C suffisait
   à vectoriser le décodage aux positions retenues : quatre portages ont dû le dire autrement (D, Zig, Odin, Nim), trois
@@ -869,19 +952,27 @@ compression de voies ou une écriture non temporelle pas toujours.
   de Haskell ignorait des primitives que son compilateur offre, et qu'une option de Go passait pour inexistante. Une
   seconde, le 5 décembre, a trouvé que trois appels par ligne n'étaient pas intégrés en Go, et que la construction de
   Haskell ne visait pas le processeur de la machine, alors qu'un essai et un témoin disaient l'avoir vérifié. Et le
-  choix d'un compilateur pesait plus que tout cela : celui de Pascal lui coûtait un quart de son temps. Des écarts
-  restent sans cause établie : T1 en Chapel (1,28), en Julia (1,22), en Swift et en Nim (1,13) ; T6 en Ada (1,33) et en
-  Julia (1,19).
+  choix d'un compilateur pesait plus que tout cela : celui de Pascal lui coûtait un quart de son temps. Son portage
+  n'avait jamais été profilé : un profil de deux requêtes y a trouvé quatre causes qui, avec le produit scalaire repris,
+  lui coûtaient encore 13 %. Onze des dix-neuf portages l'avaient été pendant leur écriture, sur une à quatre requêtes ;
+  Java et C# ne l'ont jamais été, et l'ordre des cinq portages restés derrière peut encore tenir, pour une part, au
+  réglage. Des écarts restent sans cause établie : T1 en Chapel (1,28), en Julia (1,22), en Swift et en Nim (1,13) ; T6
+  en Ada (1,33) et en Julia (1,19).
 * **Le niveau portable note aussi le vectoriseur.** Sur VK, six langages y paient de 3,7 à 9,2 fois le temps de C ; le
-  niveau spécialisé ramène cinq d'entre eux entre 1,1 et 1,6 ; Pascal n'en a pas, et c'est son nouveau compilateur qui
-  le ramène à 1,7, au niveau portable, mesuré à part. Un développeur de moteur écrirait ce noyau en SIMD explicite ; la
-  note reste au niveau portable, et un second classement, au meilleur niveau de chaque langage, est donné à côté.
+  niveau spécialisé ramène cinq d'entre eux entre 1,1 et 1,6 ; Pascal n'en a pas, et ce sont son nouveau compilateur et
+  l'opération fusionnée de sa bibliothèque qui le ramènent à 1,14, au niveau portable, mesuré à part. Un développeur de
+  moteur écrirait ce noyau en SIMD explicite ; la note reste au niveau portable, et un second classement, au meilleur
+  niveau de chaque langage, est donné à côté.
 * **Aucun portage n'est compilé avec un profil.** C# et Java en ont un à l'exécution, par construction ; Go en accepte
   un à la compilation, que le banc n'emploie pas : avec lui, le portage de la campagne gagnait 6 % ; le portage corrigé,
   rien (« Seconde relecture »).
 * **Java est mesuré avec `sun.misc.Unsafe`**, l'outil des moteurs écrits en Java, que le JDK annonce retirer. Avec
   l'API qui le remplace, sa note était de 168 le 29 novembre, sur dix requêtes ; elle est ici de 210 sur les onze
   requêtes d'avant, et de 197 avec VK.
+* **Java est mesuré par l'OpenJDK 27**, la dernière version publiée. L'OpenJDK 25 est 2 % devant lui sur ce banc, et
+  21 % sur T1 : les versions 26 et 27 y sont plus lentes, sans que la cause soit cherchée (« Pascal au temps de C »).
+  Les processus de Java reçoivent aussi de la machine des options de diagnostic (`_JAVA_OPTIONS`) que le lanceur
+  n'écarte pas ; elles ne touchent pas le code du banc.
 * **Une machine partagée**, quatre cœurs, un seul constructeur, trois passes d'une traite, et un hôte qui change d'un
   démarrage à l'autre : voir « Ce qui est sûr ». Le 5 décembre, elle a redémarré sur un processeur d'une autre
   génération (famille 6, modèle 173) : les mesures à part de ce jour ne se rapprochent de la campagne que par leurs
@@ -915,8 +1006,8 @@ près, vérifie les empreintes des résultats et la cohérence du dépôt.
 sh tools/check.sh
 ```
 
-Les vingt chaînes de compilation, les deux moteurs, FAISS et les données (Ubuntu 24.04, en root ; environ deux
-heures et 50 Gio) :
+Les chaînes de compilation des vingt langages et de leurs témoins, les deux moteurs, FAISS et les données (Ubuntu 24.04,
+en root ; environ deux heures et demie et 50 Gio) :
 
 ```bash
 sh env/install.sh
@@ -970,10 +1061,10 @@ Mesurer les témoins dans une campagne à part, puis en tirer le tableau ; réun
 | [`olap/SPEC.md`](olap/SPEC.md) | spécification commune : contrat d'une implémentation, format des colonnes, primitives, plans physiques, niveaux, liste de contrôle |
 | `olap/<langage>/` | les vingt implémentations, chacune avec son `build.sh`. [`olap/c`](olap/c) est la référence ; les dix-neuf portages tiennent une liste de contrôle (`CHECKLIST.md`) : ce qui est fait comme la référence, ce que le langage empêche, ce que le portage a appris |
 | `olap/queries/`, `olap/expected/` | les douze requêtes en SQL ; leurs résultats de référence, aux deux échelles |
-| `olap/witness/` | les témoins : des portages construits autrement (C en double, C sans vectoriseur, C par gcc, Zig stable, Go sans vérifications de bornes, Go avec profil, OxCaml avec son vectoriseur, Go, Haskell, Pascal et C# tels qu'ils étaient avant le 5 décembre, Pascal par le générateur natif de Free Pascal 3.3.1, un témoin de Haskell rétracté) ; hors classement |
+| `olap/witness/` | les témoins : des portages construits autrement (C en double, C sans vectoriseur, C par gcc, Zig stable, Go sans vérifications de bornes, Go avec profil, OxCaml avec son vectoriseur, Go, Haskell, Pascal et C# tels qu'ils étaient avant le 5 décembre, Pascal par le générateur natif de Free Pascal 3.3.1, Pascal du 5 décembre et Pascal par LLVM 18, Java par l'OpenJDK 25 et par GraalVM, un témoin de Haskell rétracté) ; hors classement |
 | `olap/tools/` | données (`make_data.py`, `msc.py`), moteurs de référence (`engines.py`), validation (`check.py`), campagne (`campaign.py`), analyse (`analyze.py`), campagnes réunies (`pool.py`), témoins (`witness.py`), taille du code (`count.py`), essais de compilation pour ARM (`arm.py`) |
 | `results/olap_f/` | la campagne publiée : mesures brutes, étalonnage, empreintes des binaires, rapport, analyse, taille du code, relevé ARM |
-| `results/witness/` à `results/witness4/`, `results/pool.md` | les quatre campagnes à part des témoins, du 2 et du 5 décembre ([`docs/V7.md`](docs/V7.md), 31 à 37) ; les quatre campagnes complètes réunies |
+| `results/witness/` à `results/witness5/`, `results/pool.md` | les cinq campagnes à part des témoins, du 2 au 6 décembre ([`docs/V7.md`](docs/V7.md), 31 à 39) ; les quatre campagnes complètes réunies |
 | `results/olap_e/`, `results/chapel_s/` | la campagne d'avant (v7.2, onze requêtes : [`docs/V7.md`](docs/V7.md), 26) et la mesure à part du niveau spécialisé de Chapel (28) |
 | `results/olap_d/`, `results/olap_c/` | plus anciennes : v7.1, douze niveaux spécialisés ([`docs/V7.md`](docs/V7.md), 24) ; v7, dix requêtes (21) |
 | `results/olap_a/`, `results/olap_b/` | mesures des étapes A (référence C et moteurs) et B (première vague) |

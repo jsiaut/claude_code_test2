@@ -3,9 +3,9 @@
 Un témoin est une implémentation du banc construite autrement : un autre nom, d'autres options, un autre compilateur.
 Sa source est celle d'un portage (`olap/<langage>`), jamais une copie. Il dit ce qu'une chose pèse dans une mesure ;
 il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`--impls`). Plans et résultats :
-[`docs/V7.md`](../../docs/V7.md), 31 à 37 ; mesures : [`results/witness`](../../results/witness) (2 décembre 2026),
+[`docs/V7.md`](../../docs/V7.md), 31 à 39 ; mesures : [`results/witness`](../../results/witness) (2 décembre 2026),
 [`results/witness2`](../../results/witness2), [`results/witness3`](../../results/witness3) et
-[`results/witness4`](../../results/witness4) (5 décembre).
+[`results/witness4`](../../results/witness4) (5 décembre), [`results/witness5`](../../results/witness5) (6 décembre).
 
 | Témoin | Source | Ce qui change | Ce qu'il mesure |
 |---|---|---|---|
@@ -22,7 +22,7 @@ il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande 
 | `pascal_before` | `olap/pascal` au commit `9a8f6ea` | la source d'avant le 5 décembre, compilée par Free Pascal 3.2.2 : le portage de la campagne publiée | ce que rendent ensemble la version de développement, son générateur de code LLVM et le produit scalaire en deux temps |
 | `pascal_native` | `olap/pascal` au commit `9a8f6ea` | la même source d'avant, compilée par le générateur natif de Free Pascal 3.3.1 ; rapporté à `pascal_before` | ce que rend la version de développement à elle seule |
 | `csharp_before` | `olap/csharp` au commit `9a8f6ea` | le niveau portable d'avant l'attribut d'intégration en ligne du produit scalaire | ce que rend cet attribut |
-| `pascal_v77` | `olap/pascal` au commit `8109203` | la source du 5 décembre, compilée comme alors par le générateur LLVM de Free Pascal 3.3.1 avec clang 18 : le binaire de `results/witness3`, à l'octet près | ce que rendent ensemble le réglage du portage pour LLVM et le passage à clang 23 |
+| `pascal_v77` | `olap/pascal` au commit `8109203` | la source du 5 décembre, compilée comme alors par le générateur LLVM de Free Pascal 3.3.1 avec clang 18 : le binaire de `results/witness3`, à l'octet de la date de construction du compilateur près | ce que rendent ensemble le réglage du portage pour LLVM et le passage à clang 23 |
 | `pascal_llvm18` | `olap/pascal` | la source d'aujourd'hui, compilée par le générateur LLVM avec clang 18 et lld 18 au lieu de clang 23 et lld 23 | ce que rend LLVM 23, celui du banc, à source égale |
 | `java_jdk25` | `olap/java` | compilé et exécuté par l'OpenJDK 25.0.2 au lieu de la 27.0.1 ; deux niveaux | ce que change la version de la machine virtuelle, à compilateur égal (C2) |
 | `java_graal` | `olap/java` | compilé et exécuté par Oracle GraalVM 25.6.5.1 (JDK 25.0.5.1), dont le compilateur de dernier niveau est Graal ; deux niveaux | ce que donne un autre compilateur à la volée |
