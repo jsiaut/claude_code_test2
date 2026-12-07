@@ -14,7 +14,7 @@ il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande 
 | `c_novec` | `olap/c` | `-fno-vectorize -fno-slp-vectorize` | ce que les vectoriseurs de clang apportent au niveau portable |
 | `c_gcc` | `olap/c` | gcc 16 au lieu de clang 23 | ce que pèse le compilateur, à langage égal |
 | `zig_stable` | `olap/zig` | Zig 0.17.0 au lieu de la 0.18 de développement | ce que coûte le vectoriseur de boucles coupé dans les versions stables |
-| `go_nobounds` | `olap/go` | `-gcflags=all=-B` | ce que coûtent les vérifications de bornes qui restent (319 dans le portage) : rien de mesurable |
+| `go_nobounds` | `olap/go` | `-gcflags=all=-B` | ce que coûtent les vérifications de bornes qui restent (319 dans le portage d'alors) : rien de mesurable |
 | `go_pgo` | `olap/go` | compilation guidée par un profil des douze requêtes | ce qu'un profil rend : 0,94 fois le temps du portage d'avant le 2 décembre, 1,01 sur le portage récrit le 5 |
 | `haskell_native` | `olap/haskell` | `-mavx512f -mfma` en plus de `-mbmi2` | rien de ce qu'il visait : GHC ne donne ces options qu'à `llc`, et `opt`, où sont les vectoriseurs, ne les reçoit pas ; gardé pour sa mesure du 2 décembre |
 | `go_before` | `olap/go` au commit `abd1522` | la source d'avant l'écriture en deux temps des insertions et des écritures en partition | ce que rend l'intégration en ligne de ces chemins |
@@ -29,12 +29,13 @@ il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande 
 | `java_graal` | `olap/java` | compilé et exécuté par Oracle GraalVM 25.6.5.1 (JDK 25.0.5.1), dont le compilateur de dernier niveau est Graal ; deux niveaux | ce que donne un autre compilateur à la volée |
 | `java_v78` | `olap/java` au commit `d7552e7` | le portage du 6 décembre, d'avant le profil : agrégation de T1 et boucles de sélection à vérifications de bornes, décodage valeur par valeur ; deux niveaux | ce que rendent ensemble les accès sans vérification, le décodage par paires et par tables, et le décodage aux positions retenues en une lecture |
 | `csharp_v78` | `olap/csharp` au commit `d7552e7` | le portage du 6 décembre, d'avant le profil : compteurs de 32 bits, trois boucles d'expressions, décodage valeur par valeur, produit scalaire à rangs entiers ; deux niveaux | ce que rend le réglage du portage pour son compilateur à la volée |
-| `go_v78` | `olap/go` au commit `d7552e7` | le portage du 6 décembre, resté celui du dépôt ; deux niveaux | ce que rendaient les tables des largeurs 1, 2 et 4, le mot repris tel quel à la largeur 32 et le décodage aux positions retenues en une lecture : dans `results/witness7`, la ligne « Go » est le portage qui les avait (commit `882bd0b`), retiré depuis |
+| `go_v78` | `olap/go` au commit `d7552e7` | le portage du 6 décembre : agrégation de T1 par tranches, trois boucles d'expressions ; deux niveaux | dans `results/witness7`, ce que rendaient les tables des largeurs 1, 2 et 4, le mot repris tel quel à la largeur 32 et le décodage aux positions retenues en une lecture : la ligne « Go » y est le portage qui les avait (commit `882bd0b`), retiré depuis ; ensuite, ce que rendent l'agrégation de T1 lue par adresse et ses expressions en une boucle (v7.11) |
 | `oxcaml_v78` | `olap/oxcaml` au commit `d7552e7` | le niveau portable du portage du 6 décembre, d'avant le décodage par paires : une valeur par écriture, deux mots combinés aux positions retenues | ce que rendent le décodage par paires et par tables et le décodage aux positions retenues en une lecture |
+| `oxcaml_v710` | `olap/oxcaml` au commit `883e9d0` | le portage d'avant le profil du 7 décembre, avec son décodage par paires : sélection par deux comparaisons, trois boucles d'expressions, tri, hachage et recherche de sous-chaîne par adresses étiquetées ; deux niveaux | ce que rendent la sélection par le signe, les expressions de T1 en une boucle, et le tri, le hachage et la recherche par adresses non boxées (v7.11) |
 
-Chaque `build.sh` écrit `olap_p` dans son répertoire ; `go_before`, `haskell_before`, `java_v78`, `csharp_v78` et
-`go_v78`, qui sont des portages tels qu'ils étaient, et les deux autres témoins de Java écrivent aussi `olap_s`. Le
-rapport d'un témoin « d'avant » se lit dans l'autre sens : le portage corrigé sur le témoin.
+Chaque `build.sh` écrit `olap_p` dans son répertoire ; `go_before`, `haskell_before`, `java_v78`, `csharp_v78`,
+`go_v78` et `oxcaml_v710`, qui sont des portages tels qu'ils étaient, et les deux autres témoins de Java écrivent
+aussi `olap_s`. Le rapport d'un témoin « d'avant » se lit dans l'autre sens : le portage corrigé sur le témoin.
 
 Un témoin s'appelle `<origine>_<variante>` : `campaign.py` l'étalonne et le mesure par le protocole de son origine
 (pour `csharp_before`, l'échauffement d'un langage compilé à la volée), et `witness.py` écarte un témoin qui n'a pas

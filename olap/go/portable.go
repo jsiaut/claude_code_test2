@@ -4,7 +4,10 @@
 // famille de processeurs. Le compilateur de Go ne vectorise pas : ces boucles restent scalaires.
 package main
 
-import "math"
+import (
+	"math"
+	"unsafe"
+)
 
 const (
 	level      = "p"
@@ -90,24 +93,30 @@ func keepBetween(v, posIn, payIn []int32, lo, hi int32, posOut, payOut []int32) 
 // date ne dépasse pas cut (vecteur de sélection dans sel).
 func t1Aggregate(agg *[6]Agg1, grp, qty, ext, disc []int32, dp, ch []int64, ship []int32, cut int32, sel []int32) {
 	n := len(grp)
+	if n == 0 {
+		return
+	}
 	qty, ext, disc, dp, ch = qty[:n], ext[:n], disc[:n], dp[:n], ch[:n]
-	add := func(i int) {
-		g := &agg[grp[i]]
-		g.qty += int64(qty[i])
-		g.base += int64(ext[i])
-		g.discPrice += dp[i]
-		g.charge += ch[i]
-		g.disc += int64(disc[i])
+	// Le rang vient des données (vecteur de sélection) : les colonnes sont lues par adresse, sans vérification.
+	pg, pq, pe, pd := unsafe.Pointer(&grp[0]), unsafe.Pointer(&qty[0]), unsafe.Pointer(&ext[0]), unsafe.Pointer(&disc[0])
+	px, pc := unsafe.Pointer(&dp[0]), unsafe.Pointer(&ch[0])
+	add := func(i uintptr) {
+		g := (*Agg1)(unsafe.Add(unsafe.Pointer(agg), uintptr(uint32(*(*int32)(unsafe.Add(pg, i*4))))*unsafe.Sizeof(Agg1{})))
+		g.qty += int64(*(*int32)(unsafe.Add(pq, i*4)))
+		g.base += int64(*(*int32)(unsafe.Add(pe, i*4)))
+		g.discPrice += *(*int64)(unsafe.Add(px, i*8))
+		g.charge += *(*int64)(unsafe.Add(pc, i*8))
+		g.disc += int64(*(*int32)(unsafe.Add(pd, i*4)))
 		g.count++
 	}
 	if ship == nil {
 		for i := range grp {
-			add(i)
+			add(uintptr(i))
 		}
 	} else {
 		k := selBetween(ship, math.MinInt32, cut, 0, sel)
 		for _, i := range sel[:k] {
-			add(int(i))
+			add(uintptr(uint32(i)))
 		}
 	}
 }
@@ -117,12 +126,9 @@ func t1Expr(ext, disc, tax, rf, ls []int32, x, y []int64, g []int32) {
 	n := len(x)
 	ext, disc, tax, rf, ls, y, g = ext[:n], disc[:n], tax[:n], rf[:n], ls[:n], y[:n], g[:n]
 	for i := range x {
-		x[i] = int64(ext[i]) * int64(100-disc[i])
-	}
-	for i := range y {
-		y[i] = x[i] * int64(100+tax[i])
-	}
-	for i := range g {
+		dp := int64(ext[i]) * int64(100-disc[i])
+		x[i] = dp
+		y[i] = dp * int64(100+tax[i])
 		g[i] = rf[i]*2 + ls[i]
 	}
 }

@@ -86,23 +86,23 @@ let[@inline always] hash64 k =
 let[@inline always] hash_int k = hash64 (I64.of_int k)
 (* Octets : deux voies de mots de 64 bits ; le dernier mot, incomplet, est masqué (8 octets lisibles après la fin). *)
 let[@inline always] hash_bytes bytes len =
-  let mutable p = bytes in
+  let mutable p = N.of_int bytes in
   let mutable n = len in
   let mutable h1 = I64.logxor (k1 ()) (I64.of_int len) in
   let mutable h2 = k2 () in
   while n >= 16 do
-    h1 <- I64.mul (I64.logxor (rotl h1 5) (get64 p)) (k1 ());
-    h2 <- I64.mul (I64.logxor (rotl h2 5) (get64 (p + 8))) (k2 ());
-    p <- p + 16;
+    h1 <- I64.mul (I64.logxor (rotl h1 5) (ld64 p)) (k1 ());
+    h2 <- I64.mul (I64.logxor (rotl h2 5) (ld64 (N.add p #8n))) (k2 ());
+    p <- N.add p #16n;
     n <- n - 16
   done;
   if n >= 8 then begin
-    h1 <- I64.mul (I64.logxor (rotl h1 5) (get64 p)) (k1 ());
-    p <- p + 8;
+    h1 <- I64.mul (I64.logxor (rotl h1 5) (ld64 p)) (k1 ());
+    p <- N.add p #8n;
     n <- n - 8
   end;
   if n <> 0 then
-    h2 <- I64.mul (I64.logxor (rotl h2 5) (I64.logand (get64 p) (I64.sub (I64.shift_left #1L (8 * n)) #1L))) (k2 ());
+    h2 <- I64.mul (I64.logxor (rotl h2 5) (I64.logand (ld64 p) (I64.sub (I64.shift_left #1L (8 * n)) #1L))) (k2 ());
   let h = I64.mul (I64.logxor h1 (rotl h2 32)) (k1 ()) in
   let h = I64.logxor h (I64.shift_right_logical h 32) in
   if I64.equal h #0L then #1L else h  (* 0 marque une case vide *)
@@ -339,6 +339,18 @@ let[@inline always] zero_bytes x =  (* bit de poids fort de chaque octet nul de 
   let low = I64.lognot (highs ()) in
   I64.logand (I64.lognot (I64.logor (I64.add (I64.logand x low) low) x)) (highs ())
 
+(* Le mot des candidates à l'adresse p : un bit par position où le premier octet de l'aiguille est là, et son dernier
+   mm octets plus loin. *)
+let[@inline always] search_word (p : nativeint_u) (mm : nativeint_u) first last =
+  zero_bytes (I64.logor (I64.logxor (ld64 p) first) (I64.logxor (ld64 (N.add p mm)) last))
+(* La boucle serrée : de huit positions en huit, de l'adresse p à l'adresse lim comprise, tant que le mot ne porte
+   aucune candidate ; rend l'adresse où elle s'arrête. À part, et par adresses non boxées : elle tient dans les
+   registres, et un pas y est deux lectures sans calcul d'adresse. *)
+let[@inline never] search_scan (p : nativeint_u) (lim : nativeint_u) (mm : nativeint_u) first last =
+  let mutable p = p in
+  while N.compare p lim <= 0 && I64.equal (search_word p mm first last) #0L do p <- N.add p #8n done;
+  p
+
 let search_block buf nbytes (len : int32_u array) needle (rows : int32_u array) =
   let m = String.length needle in
   let n0 = Char.code needle.[0] and n1 = Char.code needle.[m - 1] in
@@ -354,10 +366,12 @@ let search_block buf nbytes (len : int32_u array) needle (rows : int32_u array) 
        positions où est la première candidate ; la suite est la même aux deux niveaux *)
     if special then i <- search_skip buf i m nbytes n0 n1;
     (* boucle serrée sur les mots sans candidate *)
-    while i + 8 <= stop
-          && (cand <- zero_bytes (I64.logor (I64.logxor (get64 (buf + i)) first) (I64.logxor (get64 (buf + i + m - 1)) last));
-              I64.equal cand #0L)
-    do i <- i + 8 done;
+    if i + 8 <= stop then begin
+      let mm = N.of_int (m - 1) in
+      let p = search_scan (N.of_int (buf + i)) (N.of_int (buf + stop - 8)) mm first last in
+      i <- N.to_int p - buf;
+      if i + 8 <= stop then cand <- search_word p mm first last
+    end;
     if I64.equal cand #0L then  (* fin du bloc : moins de 8 positions, octet par octet *)
       for j = i to stop - 1 do
         if get8 (buf + j) = n0 && get8 (buf + j + m - 1) = n1 then cand <- I64.logor cand (I64.shift_left #0x80L (8 * (j - i)))
@@ -1200,53 +1214,59 @@ let ts_scatter_task tid =  (* tuples répartis par plages de prix *)
   parts_close p
 
 let[@inline always] ts_less ka oa kb ob = I64.compare ka kb < 0 || (I64.equal ka kb && I64.compare oa ob < 0)
-let[@inline always] ts_before a b = ts_less (get64 a) (get64 (a + 8)) (get64 b) (get64 (b + 8))
+(* Les tuples sont désignés par leur adresse, un entier non boxé : un pas est une addition, une lecture un seul accès. *)
+let[@inline always] ts_key p = ld64 p
+let[@inline always] ts_ord p = ld64 (N.add p #8n)
+let[@inline always] ts_before a b = ts_less (ts_key a) (ts_ord a) (ts_key b) (ts_ord b)
 let[@inline always] ts_swap a b =
-  let k = get64 a and o = get64 (a + 8) in
-  set64 a (get64 b);
-  set64 (a + 8) (get64 (b + 8));
-  set64 b k;
-  set64 (b + 8) o
+  let k = ts_key a and o = ts_ord a in
+  st64 a (ts_key b);
+  st64 (N.add a #8n) (ts_ord b);
+  st64 b k;
+  st64 (N.add b #8n) o
 
 (* Tri d'une partition (SPEC 4.8) : n tuples à l'adresse a. La plus petite part est triée par un appel, la plus grande
    par l'appel terminal, qui est un saut. *)
-let rec ts_sort a n =
+let rec ts_sort_at (a : nativeint_u) n =
   if n > 24 then begin
-    let m = a + 16 * (n / 2) and l = a + 16 * (n - 1) in
+    let m = N.add a (N.of_int (16 * (n / 2))) and l = N.add a (N.of_int (16 * (n - 1))) in
     if ts_before m a then ts_swap a m;
     if ts_before l a then ts_swap a l;
     if ts_before l m then ts_swap m l;
-    let pk = get64 m and po = get64 (m + 8) in
+    let pk = ts_key m and po = ts_ord m in
     let mutable i = a in
     let mutable j = l in
     let mutable fin = false in
     while not fin do
-      i <- i + 16;
-      while ts_less (get64 i) (get64 (i + 8)) pk po do i <- i + 16 done;
-      j <- j - 16;
-      while ts_less pk po (get64 j) (get64 (j + 8)) do j <- j - 16 done;
-      if i >= j then fin <- true else ts_swap i j
+      i <- N.add i #16n;
+      while ts_less (ts_key i) (ts_ord i) pk po do i <- N.add i #16n done;
+      j <- N.sub j #16n;
+      while ts_less pk po (ts_key j) (ts_ord j) do j <- N.sub j #16n done;
+      if N.compare i j >= 0 then fin <- true else ts_swap i j
     done;
-    let left = (j - a) / 16 + 1 in  (* les left premiers tuples sont avant le pivot ou égaux, les autres après ou égaux *)
-    if left < n - left then begin ts_sort a left; ts_sort (a + 16 * left) (n - left) end
-    else begin ts_sort (a + 16 * left) (n - left); ts_sort a left end
+    (* les left premiers tuples sont avant le pivot ou égaux, les autres après ou égaux *)
+    let left = N.to_int (N.sub j a) / 16 + 1 in
+    let right = N.add a (N.of_int (16 * left)) in
+    if left < n - left then begin ts_sort_at a left; ts_sort_at right (n - left) end
+    else begin ts_sort_at right (n - left); ts_sort_at a left end
   end
   else begin
-    let last = a + 16 * n in
-    let mutable p = a + 16 in
-    while p < last do
-      let xk = get64 p and xo = get64 (p + 8) in
+    let last = N.add a (N.of_int (16 * n)) in
+    let mutable p = N.add a #16n in
+    while N.compare p last < 0 do
+      let xk = ts_key p and xo = ts_ord p in
       let mutable q = p in
-      while q > a && ts_less xk xo (get64 (q - 16)) (get64 (q - 8)) do
-        set64 q (get64 (q - 16));
-        set64 (q + 8) (get64 (q - 8));
-        q <- q - 16
+      while N.compare q a > 0 && ts_less xk xo (ld64 (N.sub q #16n)) (ld64 (N.sub q #8n)) do
+        st64 q (ld64 (N.sub q #16n));
+        st64 (N.add q #8n) (ld64 (N.sub q #8n));
+        q <- N.sub q #16n
       done;
-      set64 q xk;
-      set64 (q + 8) xo;
-      p <- p + 16
+      st64 q xk;
+      st64 (N.add q #8n) xo;
+      p <- N.add p #16n
     done
   end
+let ts_sort a n = ts_sort_at (N.of_int a) n
 
 let ts_sort_task tid =  (* une partition : recopiée, triée, puis parcourue avec le rang de chaque ligne *)
   let nt = !nt in

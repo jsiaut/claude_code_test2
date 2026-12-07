@@ -8,14 +8,15 @@
   ([`docs/V7.md`](../../docs/V7.md), 38).
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable et spécialisé, ce dernier incomplet (voir les manques).
-* **Échappatoires** : `unsafe` (pointeurs et tranches sur la mémoire hors tas des colonnes, des arènes, des tables
-  et des tampons) ; mémoire hors tas par `syscall.Mmap` et `syscall.Madvise`. Les vérifications de bornes restent
-  là où le code passe par des tranches : le compilateur en garde 319 dans les trois fichiers du niveau portable
-  (258 dans `olap.go`, 29 dans `portable.go`, 32 dans `unpack_gen.go` ; 51 de plus dans le tri de la bibliothèque),
-  comptées par `-gcflags=-d=ssa/check_bce/debug=1`. Une option les retire toutes (`-gcflags=all=-B` : 0). Mesurée
-  à part deux fois (témoin `go_nobounds`), elle ne rend rien : 0,99 fois le temps le 2 décembre, 1,00 le 5 sur le
-  portage récrit, en moyenne géométrique des douze requêtes. Elle est écartée, et le portage garde ses
-  vérifications ([`docs/V7.md`](../../docs/V7.md), 32 et 34).
+* **Échappatoires** : `unsafe` (pointeurs et tranches sur la mémoire hors tas des colonnes, des arènes, des tables et
+  des tampons ; depuis le 7 décembre, les vecteurs lus par adresse dans la boucle d'agrégation de T1) ; mémoire hors tas
+  par `syscall.Mmap` et `syscall.Madvise`. Partout ailleurs, les vérifications de bornes restent là où le code passe par
+  des tranches : le compilateur en garde 317 dans les trois fichiers du niveau portable (258 dans `olap.go`, 27 dans
+  `portable.go`, 32 dans `unpack_gen.go` ; 51 de plus dans le tri de la bibliothèque), comptées par
+  `-gcflags=-d=ssa/check_bce/debug=1`. Une option les retire toutes (`-gcflags=all=-B` : 0). Mesurée à part deux fois
+  (témoin `go_nobounds`), elle ne rend rien : 0,99 fois le temps le 2 décembre, 1,00 le 5 sur le portage récrit, en
+  moyenne géométrique des douze requêtes. Elle est écartée, et le portage garde ses vérifications
+  ([`docs/V7.md`](../../docs/V7.md), 32 et 34).
 
 | Famille | Point | Ici |
 |---|---|---|
@@ -24,13 +25,13 @@
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par `archsimd` (`ConcatPermute`) |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires : le compilateur ne vectorise pas et ne fusionne pas la multiplication et l'addition en simple précision (VK portable à 7 × C) ; au niveau spécialisé, `archsimd`, par tranche : la réduction reste dans les registres, le code scalaire du compilateur (SSE) ne devant pas s'exécuter tant que les moitiés hautes des registres sont en usage |
 | Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | la primitive par tranche du niveau spécialisé (`dots`) charge déjà la requête une fois dans huit registres. Au niveau portable le code est scalaire, le compilateur ne vectorisant pas : pas de registres où garder 128 composantes |
-| Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; le compilateur ne vectorise pas : ces boucles restent scalaires au niveau portable |
+| Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; le compilateur ne vectorise pas : ces boucles restent scalaires au niveau portable ; depuis le 7 décembre, les trois expressions de T1 sont calculées en une seule boucle |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence (tranches sur la mémoire chargée) |
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | comme la référence : `mmap` anonyme aligné sur 2 Mio, puis `madvise` ; rien de tout cela n'est dans le tas du ramasse-miettes |
 | Localité | vecteurs lus sans copie, par tranches qui tiennent dans le cache de premier niveau | comme la référence ; les produits d'une tranche sont calculés d'abord, puis comparés : une primitive par tranche |
-| Agrégation | tableau indexé par les codes de deux petites clés | comme la référence |
+| Agrégation | tableau indexé par les codes de deux petites clés | comme la référence ; depuis le 7 décembre, au niveau portable, la boucle lit ses vecteurs par adresse (`unsafe`) : le rang d'une ligne vient du vecteur de sélection, et par tranches il restait deux vérifications de bornes par ligne (30 instructions par ligne, 19 par adresse) |
 | Agrégation | répartition puis table par partition, qui tient dans le cache | comme la référence ; tuples typés par généricité (`take[T]`, `tuples[T]`) ; l'écriture d'un tuple et l'insertion dans une table sont en deux temps au site d'appel (voir les manques) |
 | Agrégation | cases de 16 et de 32 octets, clé et valeur ensemble | comme la référence |
 | Jointure | filtre de Bloom devant la sonde | comme la référence |

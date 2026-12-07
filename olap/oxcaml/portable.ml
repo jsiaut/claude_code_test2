@@ -101,35 +101,48 @@ let[@inline always] dot (a : vecs) i (b : vecs) j =
   F32.add (F32.add (F32.add s0 s4) (F32.add s2 s6)) (F32.add (F32.add s1 s5) (F32.add s3 s7))
 
 (* ------------------------------------------------------------------------------------------------ sélection *)
-(* Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement. *)
+(* L'intervalle [lo, hi] d'une sélection, ramené aux entiers de 32 bits : son début, et son nombre de valeurs. *)
+let[@inline always] range_lo lo = if lo < -0x80000000 then -0x80000000 else lo
+let[@inline always] range_lim lo hi =
+  I64.of_int ((if hi > 0x7FFFFFFF then 0x7FFFFFFF else hi) - range_lo lo + 1)
+(* 1 si x est entre lo et lo + lim - 1, 0 sinon ; sans branchement : la distance à lo, non signée sur 32 bits, moins
+   lim, et le signe de cette différence sur 64 bits. *)
+let[@inline always] in_range x lo lim =
+  I64.to_int (I64.shift_right_logical (I64.sub (I64.logand (I64.sub (I64.of_int32_u x) lo) #0xFFFFFFFFL) lim) 63)
+
+(* Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises. *)
 let[@inline always] sel_between (v : int32_u array) n lo hi base (pos : int32_u array) =
+  let lim = range_lim lo hi and lo = I64.of_int (range_lo lo) in
   let mutable k = 0 in
   for i = 0 to n - 1 do
-    let x = geta v i in
     seta pos k (base + i);
-    k <- k + (Bool.to_int (x >= lo) land Bool.to_int (x <= hi))
+    k <- k + in_range (aget v i) lo lim
   done;
   k
 
 (* Parmi n entrées (position, charge) : garde celles dont la valeur v[i] est entre lo et hi. *)
 let[@inline always] keep_between (v : int32_u array) (pos_in : int32_u array) (pay_in : int32_u array) n lo hi
     (pos_out : int32_u array) (pay_out : int32_u array) =
+  let lim = range_lim lo hi and lo = I64.of_int (range_lo lo) in
   let mutable k = 0 in
   for i = 0 to n - 1 do
-    let x = geta v i in
     aset pos_out k (aget pos_in i);
     aset pay_out k (aget pay_in i);
-    k <- k + (Bool.to_int (x >= lo) land Bool.to_int (x <= hi))
+    k <- k + in_range (aget v i) lo lim
   done;
   k
 
 (* ------------------------------------------------------------------------------------------------ expressions de T1 *)
-(* Sur un vecteur de n lignes : prix remisé (x), prix taxé (y), groupe (g). *)
+(* Sur un vecteur de n lignes : prix remisé (x), prix taxé (y), groupe (g). Une seule boucle, en entiers non boxés : le
+   compilateur ne vectorise pas, et trois boucles en entiers du langage font 43 instructions par ligne pour 23. *)
 let t1_exprs (ext : int32_u array) (disc : int32_u array) (tax : int32_u array) (rf : int32_u array) (ls : int32_u array)
     (x : int64_u array) (y : int64_u array) (g : int32_u array) n =
-  for i = 0 to n - 1 do aset x i (I64.mul (I64.of_int32_u (aget ext i)) (I64.of_int (100 - geta disc i))) done;
-  for i = 0 to n - 1 do aset y i (I64.mul (aget x i) (I64.of_int (100 + geta tax i))) done;
-  for i = 0 to n - 1 do seta g i ((geta rf i * 2) + geta ls i) done
+  for i = 0 to n - 1 do
+    let dp = I64.mul (I64.of_int32_u (aget ext i)) (I64.sub #100L (I64.of_int32_u (aget disc i))) in
+    aset x i dp;
+    aset y i (I64.mul dp (I64.add #100L (I64.of_int32_u (aget tax i))));
+    aset g i (I32.add (I32.add (aget rf i) (aget rf i)) (aget ls i))
+  done
 
 (* ------------------------------------------------------------------------------------------------ partitions *)
 (* Tampons d'un fil : pour chaque partition, une liste de morceaux de CHUNK octets pris dans son arène. Un morceau

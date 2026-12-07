@@ -68,7 +68,9 @@ ESCAPES = {
               ("intrinsèques de clang, module Builtin", r"\b_mm\d*_\w+|\bBuiltin\.\w+")],
     "julia": [("pointeurs bruts", r"\bPtr\{|\bunsafe_(load|store!)"), ("fonctions natives", r"\bccall\("),
               ("bornes non vérifiées", r"@inbounds"), ("IR de LLVM en ligne", r"\bllvmcall\(")],
-    "oxcaml": [("accès par adresse", r"\b(get|set)(64|32|8|i|i32)\b"), ("primitives du compilateur", r"\[@@builtin\]"),
+    # les accès par une adresse étiquetée (get64...) et les primitives appelées par une adresse non boxée (ld64...)
+    "oxcaml": [("accès par adresse", r"\b(get|set)(64|32|8|i|i32)\b|\b(ld|st)(64|32|8)\b"),
+               ("primitives du compilateur", r"\[@@builtin\]"),
                ("fonctions C appelées directement", r"\bexternal c_\w+"), ("Obj.magic", r"\bObj\.magic\b")],
     "haskell": [("accès par adresse", r"\b(peek|poke)(ByteOff|ElemOff)?\b|\b[rw](i|64|32|8|p)\b"),
                 ("fonctions C importées", r"\bforeign import\b"), ("primitives non boxées", r"\b\w+#")],

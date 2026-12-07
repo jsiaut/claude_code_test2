@@ -26,8 +26,8 @@
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, la somme préfixe reste scalaire (à 256 bits, décaler les voies demande une permutation et un masque par addition) |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires : le compilateur ne vectorise pas (VK portable à 9 × C) ; au niveau spécialisé, AVX2 et FMA : deux registres de huit voies, les huit pas écrits, adresses de la machine (0,88 s à un fil ; C : 0,52 s) |
 | Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | sans objet au niveau portable (code scalaire). Au niveau spécialisé, le langage n'a que des registres de 256 bits : la requête en occuperait seize, tout ce que le processeur en offre à ce codage, et rien ne resterait pour le calcul ; elle est lue en mémoire à chaque produit |
-| Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence, en entiers non boxés (`int64_u`) ; boucles scalaires |
-| Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
+| Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence, en entiers non boxés (`int64_u`) ; boucles scalaires. Depuis le 7 décembre, au niveau portable : les trois expressions de T1 en une seule boucle (43 instructions par ligne, puis 23) ; la sélection par le signe d'une soustraction sur 64 bits, au lieu de deux comparaisons rendues en booléens (24 instructions par ligne, puis 17) |
+| Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence ; depuis le 7 décembre, la boucle serrée est une fonction à part, sur des adresses non boxées (`nativeint_u`) |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence |
 | Localité | colonnes chargées, arènes et vecteurs de travail en pages larges | colonnes et arènes ; les vecteurs de travail sont des tableaux d'entiers non boxés du tas du langage (quelques dizaines de kilo-octets par fil) |
@@ -38,7 +38,7 @@
 | Jointure | filtre de Bloom devant la sonde | comme la référence |
 | Jointure | jointure par partition des deux côtés, clés répétées chaînées | comme la référence |
 | Ordre | répartition par plages de la clé de tri : partitions ordonnées entre elles | comme la référence ; les tuples sont écrits champ par champ à une adresse |
-| Ordre | tri par comparaison d'une partition qui tient dans le cache | tri écrit pour le tuple de TS, sur la mémoire hors tas, par adresses ; les champs sont comparés en `int64_u` (5 % de mieux qu'en `int` étiquetés) ; la plus grande part est triée par l'appel terminal |
+| Ordre | tri par comparaison d'une partition qui tient dans le cache | tri écrit pour le tuple de TS, sur la mémoire hors tas, par adresses ; depuis le 7 décembre ces adresses sont des entiers non boxés (`nativeint_u`) : en entiers du langage, chaque accès retirait d'abord la marque de l'adresse ; les champs sont comparés en `int64_u` (5 % de mieux qu'en `int` étiquetés) ; la plus grande part est triée par l'appel terminal |
 | Ordre | dix meilleurs par fil et par requête, dans un tableau trié | un tableau d'entiers où les couples se suivent : la distance, entière, est convertie dès son calcul (les entiers se comparent par une instruction, les flottants de 32 bits par un appel) |
 | Exécution parallèle | fils persistants, morceaux pris par un compteur atomique | un domaine par fil (`Domain`), `Mutex` et `Condition` ; `Atomic.fetch_and_add` |
 | Exécution parallèle | état par fil, fusion par le fil principal ; arène par fil | comme la référence ; les enregistrements modifiables d'un fil sont créés par sa tâche |
@@ -57,9 +57,10 @@
   [`results/witness2`](../../results/witness2)) : 1,00 fois le temps du portage en moyenne géométrique des douze
   requêtes, de 0,98 à 1,03 ; T1 de 131 à 128 ms, VK de 1 088 à 1 069 ms. L'option est écartée ; le niveau
   spécialisé ne se compile d'ailleurs plus avec elle. OxCaml 5.4.0+ox9, sorti depuis, n'est pas mesuré.
-* Les entiers du langage ont 63 bits et une marque : les mots de 64 bits des données passent par un type non boxé,
-  et chaque accès à un tableau ou à une adresse remet ou retire la marque. La boucle d'agrégation de T1 compte une
-  trentaine d'instructions par ligne, contre dix-sept en C.
+* Les entiers du langage ont 63 bits et une marque : les mots de 64 bits des données passent par un type non boxé, et
+  chaque accès à un tableau ou à une adresse remet ou retire la marque. La boucle d'agrégation de T1 compte 42
+  instructions par ligne, contre dix-sept en C (recompté le 7 décembre dans le binaire : cette liste disait « une
+  trentaine »).
 * Ni déroulage de boucle ni spécialisation sur une constante à la compilation : le texte des routines de décodage
   est engendré.
 * Le ramasse-miettes est présent mais sans objet : rien n'est alloué sur son tas pendant une requête, hors quelques
