@@ -67,15 +67,16 @@ static unsafe partial class Olap {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static float Dot(float* a, float* b) {
         float s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0;
-        for (int k = 0; k < VK_DIM; k += 8) {
-            s0 = MathF.FusedMultiplyAdd(a[k], b[k], s0);
-            s1 = MathF.FusedMultiplyAdd(a[k + 1], b[k + 1], s1);
-            s2 = MathF.FusedMultiplyAdd(a[k + 2], b[k + 2], s2);
-            s3 = MathF.FusedMultiplyAdd(a[k + 3], b[k + 3], s3);
-            s4 = MathF.FusedMultiplyAdd(a[k + 4], b[k + 4], s4);
-            s5 = MathF.FusedMultiplyAdd(a[k + 5], b[k + 5], s5);
-            s6 = MathF.FusedMultiplyAdd(a[k + 6], b[k + 6], s6);
-            s7 = MathF.FusedMultiplyAdd(a[k + 7], b[k + 7], s7);
+        // les deux pointeurs avancent : un rang entier serait étendu à 64 bits à chaque accès
+        for (float* end = a + VK_DIM; a < end; a += 8, b += 8) {
+            s0 = MathF.FusedMultiplyAdd(a[0], b[0], s0);
+            s1 = MathF.FusedMultiplyAdd(a[1], b[1], s1);
+            s2 = MathF.FusedMultiplyAdd(a[2], b[2], s2);
+            s3 = MathF.FusedMultiplyAdd(a[3], b[3], s3);
+            s4 = MathF.FusedMultiplyAdd(a[4], b[4], s4);
+            s5 = MathF.FusedMultiplyAdd(a[5], b[5], s5);
+            s6 = MathF.FusedMultiplyAdd(a[6], b[6], s6);
+            s7 = MathF.FusedMultiplyAdd(a[7], b[7], s7);
         }
         // réduction par moitiés : les voies j et j + 4, puis j et j + 2, puis 0 et 1
         return ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7));
@@ -89,36 +90,41 @@ static unsafe partial class Olap {
         }
     }
 
-    /// 1 si x est entre lo et lo + span, 0 sinon ; sans branchement : la retenue d'une soustraction non signée.
+    /// 1 si x est entre lo et lo + lim - 1, 0 sinon ; sans branchement : le signe d'une soustraction sur 64 bits.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    static int InRange(int x, int lo, ulong span) => (int)(1 - ((span - (uint)(x - lo)) >> 63));
+    static nint InRange(int x, int lo, long lim) => (nint)((ulong)((long)(uint)(x - lo) - lim) >> 63);
 
-    /// Sélection. Positions (bas + i) des valeurs v[i] comprises entre lo et hi, bornes comprises.
+    /// Sélection. Positions (bas + i) des valeurs v[i] comprises entre lo et hi, bornes comprises. Les compteurs ont la
+    /// taille d'un pointeur : un entier de 32 bits serait étendu à chaque accès.
     static int SelBetween(int* v, int n, int lo, int hi, uint bas, int* pos) {
-        ulong span = (uint)(hi - lo);
-        int k = 0;
-        for (int i = 0; i < n; i++) {
+        long lim = (long)(uint)(hi - lo) + 1;
+        nint k = 0;
+        for (nint i = 0; i < n; i++) {
             pos[k] = (int)(bas + (uint)i);
-            k += InRange(v[i], lo, span);
+            k += InRange(v[i], lo, lim);
         }
-        return k;
+        return (int)k;
     }
     /// Parmi n entrées (position, charge) : garde celles dont la valeur v[i] est entre lo et hi.
     static int KeepBetween(int* v, int* posIn, int* payIn, int n, int lo, int hi, int* posOut, int* payOut) {
-        ulong span = (uint)(hi - lo);
-        int k = 0;
-        for (int i = 0; i < n; i++) {
+        long lim = (long)(uint)(hi - lo) + 1;
+        nint k = 0;
+        for (nint i = 0; i < n; i++) {
             posOut[k] = posIn[i]; payOut[k] = payIn[i];
-            k += InRange(v[i], lo, span);
+            k += InRange(v[i], lo, lim);
         }
-        return k;
+        return (int)k;
     }
 
-    /// Expressions de T1 sur un vecteur : prix remisé, prix taxé, groupe.
+    /// Expressions de T1 sur un vecteur : prix remisé, prix taxé, groupe. Une seule boucle : le compilateur à la volée
+    /// ne vectorise pas, et trois boucles reliraient le prix remisé et paieraient trois fois le tour de boucle.
     static void T1Expr(int* ext, int* disc, int* tax, int* rf, int* ls, long* x, long* y, int* g, int n) {
-        for (int i = 0; i < n; i++) x[i] = (long)ext[i] * (100 - disc[i]);
-        for (int i = 0; i < n; i++) y[i] = x[i] * (100 + tax[i]);
-        for (int i = 0; i < n; i++) g[i] = rf[i] * 2 + ls[i];
+        for (nint i = 0; i < n; i++) {
+            long dp = ext[i] * (100L - disc[i]);
+            x[i] = dp;
+            y[i] = dp * (100L + tax[i]);
+            g[i] = rf[i] * 2 + ls[i];
+        }
     }
     /// Hachage d'un vecteur de clés de 32 bits, puis de 64 bits.
     static void HashKeys(int* key, int n, ulong* h) {
@@ -129,19 +135,23 @@ static unsafe partial class Olap {
     }
 
     /// Agrégation de T1 : un vecteur de n lignes dans le tableau des six groupes ; ship non nul : seules comptent les
-    /// lignes dont la date ne dépasse pas cut (vecteur de sélection dans sel).
+    /// lignes dont la date ne dépasse pas cut (vecteur de sélection dans sel). Le groupe est vu comme six entiers
+    /// de 64 bits voisins, et chaque somme écrite g[k] = g[k] + v : avec « += » sur un champ, le compilateur à la
+    /// volée calcule l'adresse du champ à part avant de l'employer.
     static void T1Aggregate(Agg1* agg, int* grp, int* qty, int* ext, int* disc, long* dp, long* ch, int* ship, int cut, int n, int* sel) {
         if (ship == null) {
-            for (int i = 0; i < n; i++) {
-                Agg1* g = agg + grp[i];
-                g->qty += qty[i]; g->bas += ext[i]; g->discPrice += dp[i]; g->charge += ch[i]; g->disc += disc[i]; g->count++;
+            for (nint i = 0; i < n; i++) {
+                long* g = (long*)(agg + grp[i]);
+                g[0] = g[0] + qty[i]; g[1] = g[1] + ext[i]; g[2] = g[2] + dp[i]; g[3] = g[3] + ch[i];
+                g[4] = g[4] + disc[i]; g[5] = g[5] + 1;
             }
         } else {
-            int k = SelBetween(ship, n, int.MinValue, cut, 0, sel);
-            for (int j = 0; j < k; j++) {
-                int i = sel[j];
-                Agg1* g = agg + grp[i];
-                g->qty += qty[i]; g->bas += ext[i]; g->discPrice += dp[i]; g->charge += ch[i]; g->disc += disc[i]; g->count++;
+            nint k = SelBetween(ship, n, int.MinValue, cut, 0, sel);
+            for (nint j = 0; j < k; j++) {
+                nint i = sel[j];
+                long* g = (long*)(agg + grp[i]);
+                g[0] = g[0] + qty[i]; g[1] = g[1] + ext[i]; g[2] = g[2] + dp[i]; g[3] = g[3] + ch[i];
+                g[4] = g[4] + disc[i]; g[5] = g[5] + 1;
             }
         }
     }

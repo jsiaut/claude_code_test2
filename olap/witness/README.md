@@ -3,7 +3,7 @@
 Un témoin est une implémentation du banc construite autrement : un autre nom, d'autres options, un autre compilateur.
 Sa source est celle d'un portage (`olap/<langage>`), jamais une copie. Il dit ce qu'une chose pèse dans une mesure ;
 il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`--impls`). Plans et résultats :
-[`docs/V7.md`](../../docs/V7.md), 31 à 39 ; mesures : [`results/witness`](../../results/witness) (2 décembre 2026),
+[`docs/V7.md`](../../docs/V7.md), 31 à 41 ; mesures : [`results/witness`](../../results/witness) (2 décembre 2026),
 [`results/witness2`](../../results/witness2), [`results/witness3`](../../results/witness3) et
 [`results/witness4`](../../results/witness4) (5 décembre), [`results/witness5`](../../results/witness5) (6 décembre).
 
@@ -26,16 +26,18 @@ il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande 
 | `pascal_llvm18` | `olap/pascal` | la source d'aujourd'hui, compilée par le générateur LLVM avec clang 18 et lld 18 au lieu de clang 23 et lld 23 | ce que rend LLVM 23, celui du banc, à source égale |
 | `java_jdk25` | `olap/java` | compilé et exécuté par l'OpenJDK 25.0.2 au lieu de la 27.0.1 ; deux niveaux | ce que change la version de la machine virtuelle, à compilateur égal (C2) |
 | `java_graal` | `olap/java` | compilé et exécuté par Oracle GraalVM 25.6.5.1 (JDK 25.0.5.1), dont le compilateur de dernier niveau est Graal ; deux niveaux | ce que donne un autre compilateur à la volée |
+| `java_v78` | `olap/java` au commit `d7552e7` | le portage du 6 décembre, d'avant le profil : agrégation de T1 et boucles de sélection à vérifications de bornes, décodage valeur par valeur ; deux niveaux | ce que rendent ensemble les accès sans vérification, le décodage par paires et par tables, et le décodage aux positions retenues en une lecture |
+| `csharp_v78` | `olap/csharp` au commit `d7552e7` | le portage du 6 décembre, d'avant le profil : compteurs de 32 bits, trois boucles d'expressions, décodage valeur par valeur, produit scalaire à rangs entiers ; deux niveaux | ce que rend le réglage du portage pour son compilateur à la volée |
 
-Chaque `build.sh` écrit `olap_p` dans son répertoire ; `go_before` et `haskell_before`, qui sont des portages tels
-qu'ils étaient, et les deux témoins de Java écrivent aussi `olap_s`. Le rapport d'un témoin « d'avant » se lit dans
-l'autre sens : le portage corrigé sur le témoin.
+Chaque `build.sh` écrit `olap_p` dans son répertoire ; `go_before`, `haskell_before`, `java_v78` et `csharp_v78`, qui
+sont des portages tels qu'ils étaient, et les deux autres témoins de Java écrivent aussi `olap_s`. Le rapport d'un
+témoin « d'avant » se lit dans l'autre sens : le portage corrigé sur le témoin.
 
 Un témoin s'appelle `<origine>_<variante>` : `campaign.py` l'étalonne et le mesure par le protocole de son origine
 (pour `csharp_before`, l'échauffement d'un langage compilé à la volée), et `witness.py` écarte un témoin qui n'a pas
 été mesuré ainsi. `csharp_before` l'a été à tort comme un langage compilé d'avance dans `results/witness3`
 ([`docs/V7.md`](../../docs/V7.md), 36) : sa ligne y est écartée, et sa mesure valable est dans `results/witness4`.
 
-Les lanceurs des deux témoins de Java laissent l'environnement tel qu'il est ; celui du portage en retire
+Les lanceurs des trois témoins de Java laissent l'environnement tel qu'il est ; celui du portage en retire
 `JAVA_TOOL_OPTIONS`, des propriétés de réseau propres à la machine des sessions. Mesuré, cela ne change rien
 ([`docs/V7.md`](../../docs/V7.md), 38).

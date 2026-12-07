@@ -118,7 +118,10 @@ tranches de 16, 32 ou 64 vecteurs de base, même temps ; de 128 ou sans tranche,
   divise 64 et, sinon, combine toujours deux mots, le groupe étant déroulé en entier : son compilateur vectorise ces
   deux formes (de 0,1 à 0,8 ns par valeur), pas celle qui teste si la valeur chevauche deux mots (jusqu'à 1,6 ns). Un
   langage dont le compilateur ne vectorise ni ne déroule ces boucles (Go, Java, C#) engendre le texte des routines par
-  un programme, livré avec son produit : les 64 affectations d'un groupe, à positions constantes.
+  un programme, livré avec son produit : les 64 affectations d'un groupe, à positions constantes. Là où le code reste
+  scalaire, une routine peut sortir deux valeurs par écriture de 64 bits (la paire est prise d'un seul décalage, ses
+  deux valeurs écartées à 32 bits l'une de l'autre) et lire dans une table les valeurs des largeurs 1, 2 et 4, un octet
+  d'entrée à la fois : Java et C# depuis le 7 décembre 2026, de 0,15 à 0,45 ns par valeur au lieu de 0,45 à 0,7.
 * `unpack(colonne, bloc, début, n)` : n valeurs de 32 bits à partir de la ligne `début` du bloc, multiple de 64, et de
   2 048 si le bloc est en plages ou en deltas. Selon l'encodage du bloc :
   * autour du minimum : `unpack_bits`, la base étant le minimum ;
@@ -127,10 +130,12 @@ tranches de 16, 32 ou 64 vecteurs de base, même temps ; de 128 ou sans tranche,
   * deltas : par vecteur de 2 048 lignes, `unpack_bits` des écarts, la base étant le plus petit écart, puis somme
     préfixe à partir de la valeur du jalon.
 * `unpack_sel(colonne, bloc, positions, n)` : les valeurs aux positions données (lignes dans le bloc), dans l'ordre.
-  Autour du minimum, boucle générale : la valeur de la ligne p occupe les bits `p × largeur` et suivants. Dictionnaire :
-  les rangs par la même boucle, puis leurs valeurs. Plages et deltas : le vecteur de 2 048 lignes qui porte la position
-  est décodé en entier dans un vecteur de travail du fil, et la valeur y est prise ; il n'est redécodé que quand la
-  position change de vecteur.
+  Autour du minimum, boucle générale : la valeur de la ligne p occupe les bits `p × largeur` et suivants. Elle se lit
+  dans les deux mots qui la portent, comme le fait la référence, ou d'une seule lecture de huit octets à l'octet où elle
+  commence : elle y tient, 32 bits au plus après un décalage de 7 bits au plus. Dictionnaire : les rangs par la même
+  boucle, puis leurs valeurs. Plages et deltas : le vecteur de 2 048 lignes qui porte la position est décodé en entier
+  dans un vecteur de travail du fil, et la valeur y est prise ; il n'est redécodé que quand la position change de
+  vecteur.
 * Colonnes sur 64 bits et vecteurs de flottants : aucune copie, la requête lit la zone des valeurs.
 
 ### 4.2 Hachage

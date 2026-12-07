@@ -313,7 +313,16 @@ static unsafe partial class Olap {
             new Span<int>(outp, n).Fill((int)bas);
             return;
         }
-        UnpackFn[w](inp, outp, n, bas);
+        // La base va dans les deux moitiés d'un mot de 64 bits et s'ajoute à deux valeurs à la fois, quand aucune
+        // retenue ne peut passer de l'une à l'autre : la plus grande valeur plus la base tient en 32 bits. Sinon (un
+        // minimum négatif, ou 32 bits de large), elle est ajoutée ensuite, valeur par valeur.
+        uint top = w == 32 ? uint.MaxValue : (1u << (int)w) - 1;
+        if (bas <= uint.MaxValue - top) {
+            UnpackFn[w](inp, outp, n, (ulong)bas << 32 | bas);
+        } else {
+            UnpackFn[w](inp, outp, n, 0);
+            for (nint i = 0; i < n; i++) outp[i] = (int)((uint)outp[i] + bas);
+        }
     }
     /// Les mêmes valeurs aux positions pos (rangs à partir du mot inp), dans l'ordre : out[i] est celle de pos[i].
     static void SelBits(ulong* inp, uint w, uint bas, int* pos, int n, int* outp) {
@@ -321,18 +330,19 @@ static unsafe partial class Olap {
             new Span<int>(outp, n).Fill((int)bas);
             return;
         }
+        // Une seule lecture de huit octets, à l'octet où commence la valeur : après un décalage de 7 bits au plus, il
+        // en reste 57, plus que la plus grande largeur. La lecture ne dépasse pas les deux mots que lit la référence.
         ulong mask = (1UL << (int)w) - 1;
-        for (int i = 0; i < n; i++) {
-            ulong bit = (ulong)pos[i] * w, idx = bit >> 6;
-            int sh = (int)(bit & 63);
-            ulong v = (inp[idx] >> sh) | (inp[idx + 1] << 1 << (63 - sh));
-            outp[i] = (int)((uint)(v & mask) + bas);
+        byte* bytes = (byte*)inp;
+        for (nint i = 0; i < n; i++) {
+            ulong bit = (ulong)(uint)pos[i] * w;
+            outp[i] = (int)((uint)((*(ulong*)(bytes + (bit >> 3)) >> (int)(bit & 7)) & mask) + bas);
         }
     }
 
     /// Dictionnaire : chaque code devient sa valeur.
     static void DictMap(int* dict, int* outp, int n) {
-        for (int i = 0; i < n; i++) outp[i] = dict[(uint)outp[i]];
+        for (nint i = 0; i < n; i++) outp[i] = dict[(uint)outp[i]];
     }
     /// Plages : les lignes [start, start + n) du bloc, remplies plage par plage à partir de celle du jalon.
     static void FillRuns(uint* marks, int* val, uint* end, uint start, uint n, int* outp) {

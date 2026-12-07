@@ -1,2214 +1,1148 @@
 // Code engendré par GenUnpack.cs ; ne pas modifier.
 static unsafe partial class Olap {
-    static void Unpack1(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 1, outp += 64) {
-            ulong w0 = inp[0];
-            outp[0] = (int)((uint)(w0 & 0x1) + b);
-            outp[1] = (int)((uint)((w0 >> 1) & 0x1) + b);
-            outp[2] = (int)((uint)((w0 >> 2) & 0x1) + b);
-            outp[3] = (int)((uint)((w0 >> 3) & 0x1) + b);
-            outp[4] = (int)((uint)((w0 >> 4) & 0x1) + b);
-            outp[5] = (int)((uint)((w0 >> 5) & 0x1) + b);
-            outp[6] = (int)((uint)((w0 >> 6) & 0x1) + b);
-            outp[7] = (int)((uint)((w0 >> 7) & 0x1) + b);
-            outp[8] = (int)((uint)((w0 >> 8) & 0x1) + b);
-            outp[9] = (int)((uint)((w0 >> 9) & 0x1) + b);
-            outp[10] = (int)((uint)((w0 >> 10) & 0x1) + b);
-            outp[11] = (int)((uint)((w0 >> 11) & 0x1) + b);
-            outp[12] = (int)((uint)((w0 >> 12) & 0x1) + b);
-            outp[13] = (int)((uint)((w0 >> 13) & 0x1) + b);
-            outp[14] = (int)((uint)((w0 >> 14) & 0x1) + b);
-            outp[15] = (int)((uint)((w0 >> 15) & 0x1) + b);
-            outp[16] = (int)((uint)((w0 >> 16) & 0x1) + b);
-            outp[17] = (int)((uint)((w0 >> 17) & 0x1) + b);
-            outp[18] = (int)((uint)((w0 >> 18) & 0x1) + b);
-            outp[19] = (int)((uint)((w0 >> 19) & 0x1) + b);
-            outp[20] = (int)((uint)((w0 >> 20) & 0x1) + b);
-            outp[21] = (int)((uint)((w0 >> 21) & 0x1) + b);
-            outp[22] = (int)((uint)((w0 >> 22) & 0x1) + b);
-            outp[23] = (int)((uint)((w0 >> 23) & 0x1) + b);
-            outp[24] = (int)((uint)((w0 >> 24) & 0x1) + b);
-            outp[25] = (int)((uint)((w0 >> 25) & 0x1) + b);
-            outp[26] = (int)((uint)((w0 >> 26) & 0x1) + b);
-            outp[27] = (int)((uint)((w0 >> 27) & 0x1) + b);
-            outp[28] = (int)((uint)((w0 >> 28) & 0x1) + b);
-            outp[29] = (int)((uint)((w0 >> 29) & 0x1) + b);
-            outp[30] = (int)((uint)((w0 >> 30) & 0x1) + b);
-            outp[31] = (int)((uint)((w0 >> 31) & 0x1) + b);
-            outp[32] = (int)((uint)((w0 >> 32) & 0x1) + b);
-            outp[33] = (int)((uint)((w0 >> 33) & 0x1) + b);
-            outp[34] = (int)((uint)((w0 >> 34) & 0x1) + b);
-            outp[35] = (int)((uint)((w0 >> 35) & 0x1) + b);
-            outp[36] = (int)((uint)((w0 >> 36) & 0x1) + b);
-            outp[37] = (int)((uint)((w0 >> 37) & 0x1) + b);
-            outp[38] = (int)((uint)((w0 >> 38) & 0x1) + b);
-            outp[39] = (int)((uint)((w0 >> 39) & 0x1) + b);
-            outp[40] = (int)((uint)((w0 >> 40) & 0x1) + b);
-            outp[41] = (int)((uint)((w0 >> 41) & 0x1) + b);
-            outp[42] = (int)((uint)((w0 >> 42) & 0x1) + b);
-            outp[43] = (int)((uint)((w0 >> 43) & 0x1) + b);
-            outp[44] = (int)((uint)((w0 >> 44) & 0x1) + b);
-            outp[45] = (int)((uint)((w0 >> 45) & 0x1) + b);
-            outp[46] = (int)((uint)((w0 >> 46) & 0x1) + b);
-            outp[47] = (int)((uint)((w0 >> 47) & 0x1) + b);
-            outp[48] = (int)((uint)((w0 >> 48) & 0x1) + b);
-            outp[49] = (int)((uint)((w0 >> 49) & 0x1) + b);
-            outp[50] = (int)((uint)((w0 >> 50) & 0x1) + b);
-            outp[51] = (int)((uint)((w0 >> 51) & 0x1) + b);
-            outp[52] = (int)((uint)((w0 >> 52) & 0x1) + b);
-            outp[53] = (int)((uint)((w0 >> 53) & 0x1) + b);
-            outp[54] = (int)((uint)((w0 >> 54) & 0x1) + b);
-            outp[55] = (int)((uint)((w0 >> 55) & 0x1) + b);
-            outp[56] = (int)((uint)((w0 >> 56) & 0x1) + b);
-            outp[57] = (int)((uint)((w0 >> 57) & 0x1) + b);
-            outp[58] = (int)((uint)((w0 >> 58) & 0x1) + b);
-            outp[59] = (int)((uint)((w0 >> 59) & 0x1) + b);
-            outp[60] = (int)((uint)((w0 >> 60) & 0x1) + b);
-            outp[61] = (int)((uint)((w0 >> 61) & 0x1) + b);
-            outp[62] = (int)((uint)((w0 >> 62) & 0x1) + b);
-            outp[63] = (int)((uint)((w0 >> 63) & 0x1) + b);
+    // Tables des petites largeurs : pour chaque octet, ses valeurs, une par entier de 32 bits.
+    static readonly ulong* Tab1 = UnpackTable(1), Tab2 = UnpackTable(2), Tab4 = UnpackTable(4);
+    static ulong* UnpackTable(int w) {
+        int per = 8 / w, words = per / 2;
+        ulong* t = (ulong*)System.Runtime.InteropServices.NativeMemory.AlignedAlloc((nuint)(256 * words * 8), 64);
+        for (uint v = 0; v < 256; v++)
+            for (int j = 0; j < words; j++)
+                t[v * words + j] = (v >> (2 * j * w) & ((1u << w) - 1)) | (ulong)(v >> ((2 * j + 1) * w) & ((1u << w) - 1)) << 32;
+        return t;
+    }
+    static void Unpack1(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; inp++) {
+            ulong x = *inp;
+            for (int s = 0; s < 64; s += 8, o += 4) {
+                ulong* t = Tab1 + ((x >> s & 0xFF) << 2);
+                o[0] = t[0] + bb; o[1] = t[1] + bb; o[2] = t[2] + bb; o[3] = t[3] + bb;
+            }
         }
     }
-    static void Unpack2(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 2, outp += 64) {
-            ulong w0 = inp[0], w1 = inp[1];
-            outp[0] = (int)((uint)(w0 & 0x3) + b);
-            outp[1] = (int)((uint)((w0 >> 2) & 0x3) + b);
-            outp[2] = (int)((uint)((w0 >> 4) & 0x3) + b);
-            outp[3] = (int)((uint)((w0 >> 6) & 0x3) + b);
-            outp[4] = (int)((uint)((w0 >> 8) & 0x3) + b);
-            outp[5] = (int)((uint)((w0 >> 10) & 0x3) + b);
-            outp[6] = (int)((uint)((w0 >> 12) & 0x3) + b);
-            outp[7] = (int)((uint)((w0 >> 14) & 0x3) + b);
-            outp[8] = (int)((uint)((w0 >> 16) & 0x3) + b);
-            outp[9] = (int)((uint)((w0 >> 18) & 0x3) + b);
-            outp[10] = (int)((uint)((w0 >> 20) & 0x3) + b);
-            outp[11] = (int)((uint)((w0 >> 22) & 0x3) + b);
-            outp[12] = (int)((uint)((w0 >> 24) & 0x3) + b);
-            outp[13] = (int)((uint)((w0 >> 26) & 0x3) + b);
-            outp[14] = (int)((uint)((w0 >> 28) & 0x3) + b);
-            outp[15] = (int)((uint)((w0 >> 30) & 0x3) + b);
-            outp[16] = (int)((uint)((w0 >> 32) & 0x3) + b);
-            outp[17] = (int)((uint)((w0 >> 34) & 0x3) + b);
-            outp[18] = (int)((uint)((w0 >> 36) & 0x3) + b);
-            outp[19] = (int)((uint)((w0 >> 38) & 0x3) + b);
-            outp[20] = (int)((uint)((w0 >> 40) & 0x3) + b);
-            outp[21] = (int)((uint)((w0 >> 42) & 0x3) + b);
-            outp[22] = (int)((uint)((w0 >> 44) & 0x3) + b);
-            outp[23] = (int)((uint)((w0 >> 46) & 0x3) + b);
-            outp[24] = (int)((uint)((w0 >> 48) & 0x3) + b);
-            outp[25] = (int)((uint)((w0 >> 50) & 0x3) + b);
-            outp[26] = (int)((uint)((w0 >> 52) & 0x3) + b);
-            outp[27] = (int)((uint)((w0 >> 54) & 0x3) + b);
-            outp[28] = (int)((uint)((w0 >> 56) & 0x3) + b);
-            outp[29] = (int)((uint)((w0 >> 58) & 0x3) + b);
-            outp[30] = (int)((uint)((w0 >> 60) & 0x3) + b);
-            outp[31] = (int)((uint)((w0 >> 62) & 0x3) + b);
-            outp[32] = (int)((uint)(w1 & 0x3) + b);
-            outp[33] = (int)((uint)((w1 >> 2) & 0x3) + b);
-            outp[34] = (int)((uint)((w1 >> 4) & 0x3) + b);
-            outp[35] = (int)((uint)((w1 >> 6) & 0x3) + b);
-            outp[36] = (int)((uint)((w1 >> 8) & 0x3) + b);
-            outp[37] = (int)((uint)((w1 >> 10) & 0x3) + b);
-            outp[38] = (int)((uint)((w1 >> 12) & 0x3) + b);
-            outp[39] = (int)((uint)((w1 >> 14) & 0x3) + b);
-            outp[40] = (int)((uint)((w1 >> 16) & 0x3) + b);
-            outp[41] = (int)((uint)((w1 >> 18) & 0x3) + b);
-            outp[42] = (int)((uint)((w1 >> 20) & 0x3) + b);
-            outp[43] = (int)((uint)((w1 >> 22) & 0x3) + b);
-            outp[44] = (int)((uint)((w1 >> 24) & 0x3) + b);
-            outp[45] = (int)((uint)((w1 >> 26) & 0x3) + b);
-            outp[46] = (int)((uint)((w1 >> 28) & 0x3) + b);
-            outp[47] = (int)((uint)((w1 >> 30) & 0x3) + b);
-            outp[48] = (int)((uint)((w1 >> 32) & 0x3) + b);
-            outp[49] = (int)((uint)((w1 >> 34) & 0x3) + b);
-            outp[50] = (int)((uint)((w1 >> 36) & 0x3) + b);
-            outp[51] = (int)((uint)((w1 >> 38) & 0x3) + b);
-            outp[52] = (int)((uint)((w1 >> 40) & 0x3) + b);
-            outp[53] = (int)((uint)((w1 >> 42) & 0x3) + b);
-            outp[54] = (int)((uint)((w1 >> 44) & 0x3) + b);
-            outp[55] = (int)((uint)((w1 >> 46) & 0x3) + b);
-            outp[56] = (int)((uint)((w1 >> 48) & 0x3) + b);
-            outp[57] = (int)((uint)((w1 >> 50) & 0x3) + b);
-            outp[58] = (int)((uint)((w1 >> 52) & 0x3) + b);
-            outp[59] = (int)((uint)((w1 >> 54) & 0x3) + b);
-            outp[60] = (int)((uint)((w1 >> 56) & 0x3) + b);
-            outp[61] = (int)((uint)((w1 >> 58) & 0x3) + b);
-            outp[62] = (int)((uint)((w1 >> 60) & 0x3) + b);
-            outp[63] = (int)((uint)((w1 >> 62) & 0x3) + b);
+    static void Unpack2(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; inp++) {
+            ulong x = *inp;
+            for (int s = 0; s < 64; s += 8, o += 2) {
+                ulong* t = Tab2 + ((x >> s & 0xFF) << 1);
+                o[0] = t[0] + bb; o[1] = t[1] + bb;
+            }
         }
     }
-    static void Unpack3(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 3, outp += 64) {
+    static void Unpack3(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 3) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2];
-            outp[0] = (int)((uint)(w0 & 0x7) + b);
-            outp[1] = (int)((uint)((w0 >> 3) & 0x7) + b);
-            outp[2] = (int)((uint)((w0 >> 6) & 0x7) + b);
-            outp[3] = (int)((uint)((w0 >> 9) & 0x7) + b);
-            outp[4] = (int)((uint)((w0 >> 12) & 0x7) + b);
-            outp[5] = (int)((uint)((w0 >> 15) & 0x7) + b);
-            outp[6] = (int)((uint)((w0 >> 18) & 0x7) + b);
-            outp[7] = (int)((uint)((w0 >> 21) & 0x7) + b);
-            outp[8] = (int)((uint)((w0 >> 24) & 0x7) + b);
-            outp[9] = (int)((uint)((w0 >> 27) & 0x7) + b);
-            outp[10] = (int)((uint)((w0 >> 30) & 0x7) + b);
-            outp[11] = (int)((uint)((w0 >> 33) & 0x7) + b);
-            outp[12] = (int)((uint)((w0 >> 36) & 0x7) + b);
-            outp[13] = (int)((uint)((w0 >> 39) & 0x7) + b);
-            outp[14] = (int)((uint)((w0 >> 42) & 0x7) + b);
-            outp[15] = (int)((uint)((w0 >> 45) & 0x7) + b);
-            outp[16] = (int)((uint)((w0 >> 48) & 0x7) + b);
-            outp[17] = (int)((uint)((w0 >> 51) & 0x7) + b);
-            outp[18] = (int)((uint)((w0 >> 54) & 0x7) + b);
-            outp[19] = (int)((uint)((w0 >> 57) & 0x7) + b);
-            outp[20] = (int)((uint)((w0 >> 60) & 0x7) + b);
-            outp[21] = (int)((uint)((w0 >> 63 | w1 << 1) & 0x7) + b);
-            outp[22] = (int)((uint)((w1 >> 2) & 0x7) + b);
-            outp[23] = (int)((uint)((w1 >> 5) & 0x7) + b);
-            outp[24] = (int)((uint)((w1 >> 8) & 0x7) + b);
-            outp[25] = (int)((uint)((w1 >> 11) & 0x7) + b);
-            outp[26] = (int)((uint)((w1 >> 14) & 0x7) + b);
-            outp[27] = (int)((uint)((w1 >> 17) & 0x7) + b);
-            outp[28] = (int)((uint)((w1 >> 20) & 0x7) + b);
-            outp[29] = (int)((uint)((w1 >> 23) & 0x7) + b);
-            outp[30] = (int)((uint)((w1 >> 26) & 0x7) + b);
-            outp[31] = (int)((uint)((w1 >> 29) & 0x7) + b);
-            outp[32] = (int)((uint)((w1 >> 32) & 0x7) + b);
-            outp[33] = (int)((uint)((w1 >> 35) & 0x7) + b);
-            outp[34] = (int)((uint)((w1 >> 38) & 0x7) + b);
-            outp[35] = (int)((uint)((w1 >> 41) & 0x7) + b);
-            outp[36] = (int)((uint)((w1 >> 44) & 0x7) + b);
-            outp[37] = (int)((uint)((w1 >> 47) & 0x7) + b);
-            outp[38] = (int)((uint)((w1 >> 50) & 0x7) + b);
-            outp[39] = (int)((uint)((w1 >> 53) & 0x7) + b);
-            outp[40] = (int)((uint)((w1 >> 56) & 0x7) + b);
-            outp[41] = (int)((uint)((w1 >> 59) & 0x7) + b);
-            outp[42] = (int)((uint)((w1 >> 62 | w2 << 2) & 0x7) + b);
-            outp[43] = (int)((uint)((w2 >> 1) & 0x7) + b);
-            outp[44] = (int)((uint)((w2 >> 4) & 0x7) + b);
-            outp[45] = (int)((uint)((w2 >> 7) & 0x7) + b);
-            outp[46] = (int)((uint)((w2 >> 10) & 0x7) + b);
-            outp[47] = (int)((uint)((w2 >> 13) & 0x7) + b);
-            outp[48] = (int)((uint)((w2 >> 16) & 0x7) + b);
-            outp[49] = (int)((uint)((w2 >> 19) & 0x7) + b);
-            outp[50] = (int)((uint)((w2 >> 22) & 0x7) + b);
-            outp[51] = (int)((uint)((w2 >> 25) & 0x7) + b);
-            outp[52] = (int)((uint)((w2 >> 28) & 0x7) + b);
-            outp[53] = (int)((uint)((w2 >> 31) & 0x7) + b);
-            outp[54] = (int)((uint)((w2 >> 34) & 0x7) + b);
-            outp[55] = (int)((uint)((w2 >> 37) & 0x7) + b);
-            outp[56] = (int)((uint)((w2 >> 40) & 0x7) + b);
-            outp[57] = (int)((uint)((w2 >> 43) & 0x7) + b);
-            outp[58] = (int)((uint)((w2 >> 46) & 0x7) + b);
-            outp[59] = (int)((uint)((w2 >> 49) & 0x7) + b);
-            outp[60] = (int)((uint)((w2 >> 52) & 0x7) + b);
-            outp[61] = (int)((uint)((w2 >> 55) & 0x7) + b);
-            outp[62] = (int)((uint)((w2 >> 58) & 0x7) + b);
-            outp[63] = (int)((uint)((w2 >> 61) & 0x7) + b);
+            { ulong x = w0; o[0] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w0 >> 6); o[1] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w0 >> 12); o[2] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w0 >> 18); o[3] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w0 >> 24); o[4] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w0 >> 30); o[5] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w0 >> 36); o[6] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w0 >> 42); o[7] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w0 >> 48); o[8] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w0 >> 54); o[9] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w0 >> 60 | w1 << 4); o[10] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w1 >> 2); o[11] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w1 >> 8); o[12] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w1 >> 14); o[13] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w1 >> 20); o[14] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w1 >> 26); o[15] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w1 >> 32); o[16] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w1 >> 38); o[17] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w1 >> 44); o[18] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w1 >> 50); o[19] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w1 >> 56); o[20] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w1 >> 62 | w2 << 2); o[21] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w2 >> 4); o[22] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w2 >> 10); o[23] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w2 >> 16); o[24] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w2 >> 22); o[25] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w2 >> 28); o[26] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w2 >> 34); o[27] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w2 >> 40); o[28] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w2 >> 46); o[29] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w2 >> 52); o[30] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
+            { ulong x = (w2 >> 58); o[31] = (x & 0x7 | x << 29 & 0x700000000) + bb; }
         }
     }
-    static void Unpack4(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 4, outp += 64) {
-            ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3];
-            outp[0] = (int)((uint)(w0 & 0xF) + b);
-            outp[1] = (int)((uint)((w0 >> 4) & 0xF) + b);
-            outp[2] = (int)((uint)((w0 >> 8) & 0xF) + b);
-            outp[3] = (int)((uint)((w0 >> 12) & 0xF) + b);
-            outp[4] = (int)((uint)((w0 >> 16) & 0xF) + b);
-            outp[5] = (int)((uint)((w0 >> 20) & 0xF) + b);
-            outp[6] = (int)((uint)((w0 >> 24) & 0xF) + b);
-            outp[7] = (int)((uint)((w0 >> 28) & 0xF) + b);
-            outp[8] = (int)((uint)((w0 >> 32) & 0xF) + b);
-            outp[9] = (int)((uint)((w0 >> 36) & 0xF) + b);
-            outp[10] = (int)((uint)((w0 >> 40) & 0xF) + b);
-            outp[11] = (int)((uint)((w0 >> 44) & 0xF) + b);
-            outp[12] = (int)((uint)((w0 >> 48) & 0xF) + b);
-            outp[13] = (int)((uint)((w0 >> 52) & 0xF) + b);
-            outp[14] = (int)((uint)((w0 >> 56) & 0xF) + b);
-            outp[15] = (int)((uint)((w0 >> 60) & 0xF) + b);
-            outp[16] = (int)((uint)(w1 & 0xF) + b);
-            outp[17] = (int)((uint)((w1 >> 4) & 0xF) + b);
-            outp[18] = (int)((uint)((w1 >> 8) & 0xF) + b);
-            outp[19] = (int)((uint)((w1 >> 12) & 0xF) + b);
-            outp[20] = (int)((uint)((w1 >> 16) & 0xF) + b);
-            outp[21] = (int)((uint)((w1 >> 20) & 0xF) + b);
-            outp[22] = (int)((uint)((w1 >> 24) & 0xF) + b);
-            outp[23] = (int)((uint)((w1 >> 28) & 0xF) + b);
-            outp[24] = (int)((uint)((w1 >> 32) & 0xF) + b);
-            outp[25] = (int)((uint)((w1 >> 36) & 0xF) + b);
-            outp[26] = (int)((uint)((w1 >> 40) & 0xF) + b);
-            outp[27] = (int)((uint)((w1 >> 44) & 0xF) + b);
-            outp[28] = (int)((uint)((w1 >> 48) & 0xF) + b);
-            outp[29] = (int)((uint)((w1 >> 52) & 0xF) + b);
-            outp[30] = (int)((uint)((w1 >> 56) & 0xF) + b);
-            outp[31] = (int)((uint)((w1 >> 60) & 0xF) + b);
-            outp[32] = (int)((uint)(w2 & 0xF) + b);
-            outp[33] = (int)((uint)((w2 >> 4) & 0xF) + b);
-            outp[34] = (int)((uint)((w2 >> 8) & 0xF) + b);
-            outp[35] = (int)((uint)((w2 >> 12) & 0xF) + b);
-            outp[36] = (int)((uint)((w2 >> 16) & 0xF) + b);
-            outp[37] = (int)((uint)((w2 >> 20) & 0xF) + b);
-            outp[38] = (int)((uint)((w2 >> 24) & 0xF) + b);
-            outp[39] = (int)((uint)((w2 >> 28) & 0xF) + b);
-            outp[40] = (int)((uint)((w2 >> 32) & 0xF) + b);
-            outp[41] = (int)((uint)((w2 >> 36) & 0xF) + b);
-            outp[42] = (int)((uint)((w2 >> 40) & 0xF) + b);
-            outp[43] = (int)((uint)((w2 >> 44) & 0xF) + b);
-            outp[44] = (int)((uint)((w2 >> 48) & 0xF) + b);
-            outp[45] = (int)((uint)((w2 >> 52) & 0xF) + b);
-            outp[46] = (int)((uint)((w2 >> 56) & 0xF) + b);
-            outp[47] = (int)((uint)((w2 >> 60) & 0xF) + b);
-            outp[48] = (int)((uint)(w3 & 0xF) + b);
-            outp[49] = (int)((uint)((w3 >> 4) & 0xF) + b);
-            outp[50] = (int)((uint)((w3 >> 8) & 0xF) + b);
-            outp[51] = (int)((uint)((w3 >> 12) & 0xF) + b);
-            outp[52] = (int)((uint)((w3 >> 16) & 0xF) + b);
-            outp[53] = (int)((uint)((w3 >> 20) & 0xF) + b);
-            outp[54] = (int)((uint)((w3 >> 24) & 0xF) + b);
-            outp[55] = (int)((uint)((w3 >> 28) & 0xF) + b);
-            outp[56] = (int)((uint)((w3 >> 32) & 0xF) + b);
-            outp[57] = (int)((uint)((w3 >> 36) & 0xF) + b);
-            outp[58] = (int)((uint)((w3 >> 40) & 0xF) + b);
-            outp[59] = (int)((uint)((w3 >> 44) & 0xF) + b);
-            outp[60] = (int)((uint)((w3 >> 48) & 0xF) + b);
-            outp[61] = (int)((uint)((w3 >> 52) & 0xF) + b);
-            outp[62] = (int)((uint)((w3 >> 56) & 0xF) + b);
-            outp[63] = (int)((uint)((w3 >> 60) & 0xF) + b);
+    static void Unpack4(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; inp++) {
+            ulong x = *inp;
+            for (int s = 0; s < 64; s += 8, o += 1) {
+                ulong* t = Tab4 + ((x >> s & 0xFF));
+                o[0] = t[0] + bb;
+            }
         }
     }
-    static void Unpack5(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 5, outp += 64) {
+    static void Unpack5(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 5) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4];
-            outp[0] = (int)((uint)(w0 & 0x1F) + b);
-            outp[1] = (int)((uint)((w0 >> 5) & 0x1F) + b);
-            outp[2] = (int)((uint)((w0 >> 10) & 0x1F) + b);
-            outp[3] = (int)((uint)((w0 >> 15) & 0x1F) + b);
-            outp[4] = (int)((uint)((w0 >> 20) & 0x1F) + b);
-            outp[5] = (int)((uint)((w0 >> 25) & 0x1F) + b);
-            outp[6] = (int)((uint)((w0 >> 30) & 0x1F) + b);
-            outp[7] = (int)((uint)((w0 >> 35) & 0x1F) + b);
-            outp[8] = (int)((uint)((w0 >> 40) & 0x1F) + b);
-            outp[9] = (int)((uint)((w0 >> 45) & 0x1F) + b);
-            outp[10] = (int)((uint)((w0 >> 50) & 0x1F) + b);
-            outp[11] = (int)((uint)((w0 >> 55) & 0x1F) + b);
-            outp[12] = (int)((uint)((w0 >> 60 | w1 << 4) & 0x1F) + b);
-            outp[13] = (int)((uint)((w1 >> 1) & 0x1F) + b);
-            outp[14] = (int)((uint)((w1 >> 6) & 0x1F) + b);
-            outp[15] = (int)((uint)((w1 >> 11) & 0x1F) + b);
-            outp[16] = (int)((uint)((w1 >> 16) & 0x1F) + b);
-            outp[17] = (int)((uint)((w1 >> 21) & 0x1F) + b);
-            outp[18] = (int)((uint)((w1 >> 26) & 0x1F) + b);
-            outp[19] = (int)((uint)((w1 >> 31) & 0x1F) + b);
-            outp[20] = (int)((uint)((w1 >> 36) & 0x1F) + b);
-            outp[21] = (int)((uint)((w1 >> 41) & 0x1F) + b);
-            outp[22] = (int)((uint)((w1 >> 46) & 0x1F) + b);
-            outp[23] = (int)((uint)((w1 >> 51) & 0x1F) + b);
-            outp[24] = (int)((uint)((w1 >> 56) & 0x1F) + b);
-            outp[25] = (int)((uint)((w1 >> 61 | w2 << 3) & 0x1F) + b);
-            outp[26] = (int)((uint)((w2 >> 2) & 0x1F) + b);
-            outp[27] = (int)((uint)((w2 >> 7) & 0x1F) + b);
-            outp[28] = (int)((uint)((w2 >> 12) & 0x1F) + b);
-            outp[29] = (int)((uint)((w2 >> 17) & 0x1F) + b);
-            outp[30] = (int)((uint)((w2 >> 22) & 0x1F) + b);
-            outp[31] = (int)((uint)((w2 >> 27) & 0x1F) + b);
-            outp[32] = (int)((uint)((w2 >> 32) & 0x1F) + b);
-            outp[33] = (int)((uint)((w2 >> 37) & 0x1F) + b);
-            outp[34] = (int)((uint)((w2 >> 42) & 0x1F) + b);
-            outp[35] = (int)((uint)((w2 >> 47) & 0x1F) + b);
-            outp[36] = (int)((uint)((w2 >> 52) & 0x1F) + b);
-            outp[37] = (int)((uint)((w2 >> 57) & 0x1F) + b);
-            outp[38] = (int)((uint)((w2 >> 62 | w3 << 2) & 0x1F) + b);
-            outp[39] = (int)((uint)((w3 >> 3) & 0x1F) + b);
-            outp[40] = (int)((uint)((w3 >> 8) & 0x1F) + b);
-            outp[41] = (int)((uint)((w3 >> 13) & 0x1F) + b);
-            outp[42] = (int)((uint)((w3 >> 18) & 0x1F) + b);
-            outp[43] = (int)((uint)((w3 >> 23) & 0x1F) + b);
-            outp[44] = (int)((uint)((w3 >> 28) & 0x1F) + b);
-            outp[45] = (int)((uint)((w3 >> 33) & 0x1F) + b);
-            outp[46] = (int)((uint)((w3 >> 38) & 0x1F) + b);
-            outp[47] = (int)((uint)((w3 >> 43) & 0x1F) + b);
-            outp[48] = (int)((uint)((w3 >> 48) & 0x1F) + b);
-            outp[49] = (int)((uint)((w3 >> 53) & 0x1F) + b);
-            outp[50] = (int)((uint)((w3 >> 58) & 0x1F) + b);
-            outp[51] = (int)((uint)((w3 >> 63 | w4 << 1) & 0x1F) + b);
-            outp[52] = (int)((uint)((w4 >> 4) & 0x1F) + b);
-            outp[53] = (int)((uint)((w4 >> 9) & 0x1F) + b);
-            outp[54] = (int)((uint)((w4 >> 14) & 0x1F) + b);
-            outp[55] = (int)((uint)((w4 >> 19) & 0x1F) + b);
-            outp[56] = (int)((uint)((w4 >> 24) & 0x1F) + b);
-            outp[57] = (int)((uint)((w4 >> 29) & 0x1F) + b);
-            outp[58] = (int)((uint)((w4 >> 34) & 0x1F) + b);
-            outp[59] = (int)((uint)((w4 >> 39) & 0x1F) + b);
-            outp[60] = (int)((uint)((w4 >> 44) & 0x1F) + b);
-            outp[61] = (int)((uint)((w4 >> 49) & 0x1F) + b);
-            outp[62] = (int)((uint)((w4 >> 54) & 0x1F) + b);
-            outp[63] = (int)((uint)((w4 >> 59) & 0x1F) + b);
+            { ulong x = w0; o[0] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w0 >> 10); o[1] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w0 >> 20); o[2] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w0 >> 30); o[3] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w0 >> 40); o[4] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w0 >> 50); o[5] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w0 >> 60 | w1 << 4); o[6] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w1 >> 6); o[7] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w1 >> 16); o[8] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w1 >> 26); o[9] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w1 >> 36); o[10] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w1 >> 46); o[11] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w1 >> 56 | w2 << 8); o[12] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w2 >> 2); o[13] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w2 >> 12); o[14] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w2 >> 22); o[15] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w2 >> 32); o[16] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w2 >> 42); o[17] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w2 >> 52); o[18] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w2 >> 62 | w3 << 2); o[19] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w3 >> 8); o[20] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w3 >> 18); o[21] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w3 >> 28); o[22] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w3 >> 38); o[23] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w3 >> 48); o[24] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w3 >> 58 | w4 << 6); o[25] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w4 >> 4); o[26] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w4 >> 14); o[27] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w4 >> 24); o[28] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w4 >> 34); o[29] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w4 >> 44); o[30] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
+            { ulong x = (w4 >> 54); o[31] = (x & 0x1F | x << 27 & 0x1F00000000) + bb; }
         }
     }
-    static void Unpack6(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 6, outp += 64) {
+    static void Unpack6(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 6) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5];
-            outp[0] = (int)((uint)(w0 & 0x3F) + b);
-            outp[1] = (int)((uint)((w0 >> 6) & 0x3F) + b);
-            outp[2] = (int)((uint)((w0 >> 12) & 0x3F) + b);
-            outp[3] = (int)((uint)((w0 >> 18) & 0x3F) + b);
-            outp[4] = (int)((uint)((w0 >> 24) & 0x3F) + b);
-            outp[5] = (int)((uint)((w0 >> 30) & 0x3F) + b);
-            outp[6] = (int)((uint)((w0 >> 36) & 0x3F) + b);
-            outp[7] = (int)((uint)((w0 >> 42) & 0x3F) + b);
-            outp[8] = (int)((uint)((w0 >> 48) & 0x3F) + b);
-            outp[9] = (int)((uint)((w0 >> 54) & 0x3F) + b);
-            outp[10] = (int)((uint)((w0 >> 60 | w1 << 4) & 0x3F) + b);
-            outp[11] = (int)((uint)((w1 >> 2) & 0x3F) + b);
-            outp[12] = (int)((uint)((w1 >> 8) & 0x3F) + b);
-            outp[13] = (int)((uint)((w1 >> 14) & 0x3F) + b);
-            outp[14] = (int)((uint)((w1 >> 20) & 0x3F) + b);
-            outp[15] = (int)((uint)((w1 >> 26) & 0x3F) + b);
-            outp[16] = (int)((uint)((w1 >> 32) & 0x3F) + b);
-            outp[17] = (int)((uint)((w1 >> 38) & 0x3F) + b);
-            outp[18] = (int)((uint)((w1 >> 44) & 0x3F) + b);
-            outp[19] = (int)((uint)((w1 >> 50) & 0x3F) + b);
-            outp[20] = (int)((uint)((w1 >> 56) & 0x3F) + b);
-            outp[21] = (int)((uint)((w1 >> 62 | w2 << 2) & 0x3F) + b);
-            outp[22] = (int)((uint)((w2 >> 4) & 0x3F) + b);
-            outp[23] = (int)((uint)((w2 >> 10) & 0x3F) + b);
-            outp[24] = (int)((uint)((w2 >> 16) & 0x3F) + b);
-            outp[25] = (int)((uint)((w2 >> 22) & 0x3F) + b);
-            outp[26] = (int)((uint)((w2 >> 28) & 0x3F) + b);
-            outp[27] = (int)((uint)((w2 >> 34) & 0x3F) + b);
-            outp[28] = (int)((uint)((w2 >> 40) & 0x3F) + b);
-            outp[29] = (int)((uint)((w2 >> 46) & 0x3F) + b);
-            outp[30] = (int)((uint)((w2 >> 52) & 0x3F) + b);
-            outp[31] = (int)((uint)((w2 >> 58) & 0x3F) + b);
-            outp[32] = (int)((uint)(w3 & 0x3F) + b);
-            outp[33] = (int)((uint)((w3 >> 6) & 0x3F) + b);
-            outp[34] = (int)((uint)((w3 >> 12) & 0x3F) + b);
-            outp[35] = (int)((uint)((w3 >> 18) & 0x3F) + b);
-            outp[36] = (int)((uint)((w3 >> 24) & 0x3F) + b);
-            outp[37] = (int)((uint)((w3 >> 30) & 0x3F) + b);
-            outp[38] = (int)((uint)((w3 >> 36) & 0x3F) + b);
-            outp[39] = (int)((uint)((w3 >> 42) & 0x3F) + b);
-            outp[40] = (int)((uint)((w3 >> 48) & 0x3F) + b);
-            outp[41] = (int)((uint)((w3 >> 54) & 0x3F) + b);
-            outp[42] = (int)((uint)((w3 >> 60 | w4 << 4) & 0x3F) + b);
-            outp[43] = (int)((uint)((w4 >> 2) & 0x3F) + b);
-            outp[44] = (int)((uint)((w4 >> 8) & 0x3F) + b);
-            outp[45] = (int)((uint)((w4 >> 14) & 0x3F) + b);
-            outp[46] = (int)((uint)((w4 >> 20) & 0x3F) + b);
-            outp[47] = (int)((uint)((w4 >> 26) & 0x3F) + b);
-            outp[48] = (int)((uint)((w4 >> 32) & 0x3F) + b);
-            outp[49] = (int)((uint)((w4 >> 38) & 0x3F) + b);
-            outp[50] = (int)((uint)((w4 >> 44) & 0x3F) + b);
-            outp[51] = (int)((uint)((w4 >> 50) & 0x3F) + b);
-            outp[52] = (int)((uint)((w4 >> 56) & 0x3F) + b);
-            outp[53] = (int)((uint)((w4 >> 62 | w5 << 2) & 0x3F) + b);
-            outp[54] = (int)((uint)((w5 >> 4) & 0x3F) + b);
-            outp[55] = (int)((uint)((w5 >> 10) & 0x3F) + b);
-            outp[56] = (int)((uint)((w5 >> 16) & 0x3F) + b);
-            outp[57] = (int)((uint)((w5 >> 22) & 0x3F) + b);
-            outp[58] = (int)((uint)((w5 >> 28) & 0x3F) + b);
-            outp[59] = (int)((uint)((w5 >> 34) & 0x3F) + b);
-            outp[60] = (int)((uint)((w5 >> 40) & 0x3F) + b);
-            outp[61] = (int)((uint)((w5 >> 46) & 0x3F) + b);
-            outp[62] = (int)((uint)((w5 >> 52) & 0x3F) + b);
-            outp[63] = (int)((uint)((w5 >> 58) & 0x3F) + b);
+            { ulong x = w0; o[0] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w0 >> 12); o[1] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w0 >> 24); o[2] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w0 >> 36); o[3] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w0 >> 48); o[4] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w0 >> 60 | w1 << 4); o[5] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w1 >> 8); o[6] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w1 >> 20); o[7] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w1 >> 32); o[8] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w1 >> 44); o[9] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w1 >> 56 | w2 << 8); o[10] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w2 >> 4); o[11] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w2 >> 16); o[12] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w2 >> 28); o[13] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w2 >> 40); o[14] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w2 >> 52); o[15] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = w3; o[16] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w3 >> 12); o[17] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w3 >> 24); o[18] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w3 >> 36); o[19] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w3 >> 48); o[20] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w3 >> 60 | w4 << 4); o[21] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w4 >> 8); o[22] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w4 >> 20); o[23] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w4 >> 32); o[24] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w4 >> 44); o[25] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w4 >> 56 | w5 << 8); o[26] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w5 >> 4); o[27] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w5 >> 16); o[28] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w5 >> 28); o[29] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w5 >> 40); o[30] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
+            { ulong x = (w5 >> 52); o[31] = (x & 0x3F | x << 26 & 0x3F00000000) + bb; }
         }
     }
-    static void Unpack7(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 7, outp += 64) {
+    static void Unpack7(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 7) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6];
-            outp[0] = (int)((uint)(w0 & 0x7F) + b);
-            outp[1] = (int)((uint)((w0 >> 7) & 0x7F) + b);
-            outp[2] = (int)((uint)((w0 >> 14) & 0x7F) + b);
-            outp[3] = (int)((uint)((w0 >> 21) & 0x7F) + b);
-            outp[4] = (int)((uint)((w0 >> 28) & 0x7F) + b);
-            outp[5] = (int)((uint)((w0 >> 35) & 0x7F) + b);
-            outp[6] = (int)((uint)((w0 >> 42) & 0x7F) + b);
-            outp[7] = (int)((uint)((w0 >> 49) & 0x7F) + b);
-            outp[8] = (int)((uint)((w0 >> 56) & 0x7F) + b);
-            outp[9] = (int)((uint)((w0 >> 63 | w1 << 1) & 0x7F) + b);
-            outp[10] = (int)((uint)((w1 >> 6) & 0x7F) + b);
-            outp[11] = (int)((uint)((w1 >> 13) & 0x7F) + b);
-            outp[12] = (int)((uint)((w1 >> 20) & 0x7F) + b);
-            outp[13] = (int)((uint)((w1 >> 27) & 0x7F) + b);
-            outp[14] = (int)((uint)((w1 >> 34) & 0x7F) + b);
-            outp[15] = (int)((uint)((w1 >> 41) & 0x7F) + b);
-            outp[16] = (int)((uint)((w1 >> 48) & 0x7F) + b);
-            outp[17] = (int)((uint)((w1 >> 55) & 0x7F) + b);
-            outp[18] = (int)((uint)((w1 >> 62 | w2 << 2) & 0x7F) + b);
-            outp[19] = (int)((uint)((w2 >> 5) & 0x7F) + b);
-            outp[20] = (int)((uint)((w2 >> 12) & 0x7F) + b);
-            outp[21] = (int)((uint)((w2 >> 19) & 0x7F) + b);
-            outp[22] = (int)((uint)((w2 >> 26) & 0x7F) + b);
-            outp[23] = (int)((uint)((w2 >> 33) & 0x7F) + b);
-            outp[24] = (int)((uint)((w2 >> 40) & 0x7F) + b);
-            outp[25] = (int)((uint)((w2 >> 47) & 0x7F) + b);
-            outp[26] = (int)((uint)((w2 >> 54) & 0x7F) + b);
-            outp[27] = (int)((uint)((w2 >> 61 | w3 << 3) & 0x7F) + b);
-            outp[28] = (int)((uint)((w3 >> 4) & 0x7F) + b);
-            outp[29] = (int)((uint)((w3 >> 11) & 0x7F) + b);
-            outp[30] = (int)((uint)((w3 >> 18) & 0x7F) + b);
-            outp[31] = (int)((uint)((w3 >> 25) & 0x7F) + b);
-            outp[32] = (int)((uint)((w3 >> 32) & 0x7F) + b);
-            outp[33] = (int)((uint)((w3 >> 39) & 0x7F) + b);
-            outp[34] = (int)((uint)((w3 >> 46) & 0x7F) + b);
-            outp[35] = (int)((uint)((w3 >> 53) & 0x7F) + b);
-            outp[36] = (int)((uint)((w3 >> 60 | w4 << 4) & 0x7F) + b);
-            outp[37] = (int)((uint)((w4 >> 3) & 0x7F) + b);
-            outp[38] = (int)((uint)((w4 >> 10) & 0x7F) + b);
-            outp[39] = (int)((uint)((w4 >> 17) & 0x7F) + b);
-            outp[40] = (int)((uint)((w4 >> 24) & 0x7F) + b);
-            outp[41] = (int)((uint)((w4 >> 31) & 0x7F) + b);
-            outp[42] = (int)((uint)((w4 >> 38) & 0x7F) + b);
-            outp[43] = (int)((uint)((w4 >> 45) & 0x7F) + b);
-            outp[44] = (int)((uint)((w4 >> 52) & 0x7F) + b);
-            outp[45] = (int)((uint)((w4 >> 59 | w5 << 5) & 0x7F) + b);
-            outp[46] = (int)((uint)((w5 >> 2) & 0x7F) + b);
-            outp[47] = (int)((uint)((w5 >> 9) & 0x7F) + b);
-            outp[48] = (int)((uint)((w5 >> 16) & 0x7F) + b);
-            outp[49] = (int)((uint)((w5 >> 23) & 0x7F) + b);
-            outp[50] = (int)((uint)((w5 >> 30) & 0x7F) + b);
-            outp[51] = (int)((uint)((w5 >> 37) & 0x7F) + b);
-            outp[52] = (int)((uint)((w5 >> 44) & 0x7F) + b);
-            outp[53] = (int)((uint)((w5 >> 51) & 0x7F) + b);
-            outp[54] = (int)((uint)((w5 >> 58 | w6 << 6) & 0x7F) + b);
-            outp[55] = (int)((uint)((w6 >> 1) & 0x7F) + b);
-            outp[56] = (int)((uint)((w6 >> 8) & 0x7F) + b);
-            outp[57] = (int)((uint)((w6 >> 15) & 0x7F) + b);
-            outp[58] = (int)((uint)((w6 >> 22) & 0x7F) + b);
-            outp[59] = (int)((uint)((w6 >> 29) & 0x7F) + b);
-            outp[60] = (int)((uint)((w6 >> 36) & 0x7F) + b);
-            outp[61] = (int)((uint)((w6 >> 43) & 0x7F) + b);
-            outp[62] = (int)((uint)((w6 >> 50) & 0x7F) + b);
-            outp[63] = (int)((uint)((w6 >> 57) & 0x7F) + b);
+            { ulong x = w0; o[0] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w0 >> 14); o[1] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w0 >> 28); o[2] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w0 >> 42); o[3] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w0 >> 56 | w1 << 8); o[4] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w1 >> 6); o[5] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w1 >> 20); o[6] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w1 >> 34); o[7] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w1 >> 48); o[8] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w1 >> 62 | w2 << 2); o[9] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w2 >> 12); o[10] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w2 >> 26); o[11] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w2 >> 40); o[12] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w2 >> 54 | w3 << 10); o[13] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w3 >> 4); o[14] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w3 >> 18); o[15] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w3 >> 32); o[16] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w3 >> 46); o[17] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w3 >> 60 | w4 << 4); o[18] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w4 >> 10); o[19] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w4 >> 24); o[20] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w4 >> 38); o[21] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w4 >> 52 | w5 << 12); o[22] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w5 >> 2); o[23] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w5 >> 16); o[24] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w5 >> 30); o[25] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w5 >> 44); o[26] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w5 >> 58 | w6 << 6); o[27] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w6 >> 8); o[28] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w6 >> 22); o[29] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w6 >> 36); o[30] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
+            { ulong x = (w6 >> 50); o[31] = (x & 0x7F | x << 25 & 0x7F00000000) + bb; }
         }
     }
-    static void Unpack8(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 8, outp += 64) {
+    static void Unpack8(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 8) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7];
-            outp[0] = (int)((uint)(w0 & 0xFF) + b);
-            outp[1] = (int)((uint)((w0 >> 8) & 0xFF) + b);
-            outp[2] = (int)((uint)((w0 >> 16) & 0xFF) + b);
-            outp[3] = (int)((uint)((w0 >> 24) & 0xFF) + b);
-            outp[4] = (int)((uint)((w0 >> 32) & 0xFF) + b);
-            outp[5] = (int)((uint)((w0 >> 40) & 0xFF) + b);
-            outp[6] = (int)((uint)((w0 >> 48) & 0xFF) + b);
-            outp[7] = (int)((uint)((w0 >> 56) & 0xFF) + b);
-            outp[8] = (int)((uint)(w1 & 0xFF) + b);
-            outp[9] = (int)((uint)((w1 >> 8) & 0xFF) + b);
-            outp[10] = (int)((uint)((w1 >> 16) & 0xFF) + b);
-            outp[11] = (int)((uint)((w1 >> 24) & 0xFF) + b);
-            outp[12] = (int)((uint)((w1 >> 32) & 0xFF) + b);
-            outp[13] = (int)((uint)((w1 >> 40) & 0xFF) + b);
-            outp[14] = (int)((uint)((w1 >> 48) & 0xFF) + b);
-            outp[15] = (int)((uint)((w1 >> 56) & 0xFF) + b);
-            outp[16] = (int)((uint)(w2 & 0xFF) + b);
-            outp[17] = (int)((uint)((w2 >> 8) & 0xFF) + b);
-            outp[18] = (int)((uint)((w2 >> 16) & 0xFF) + b);
-            outp[19] = (int)((uint)((w2 >> 24) & 0xFF) + b);
-            outp[20] = (int)((uint)((w2 >> 32) & 0xFF) + b);
-            outp[21] = (int)((uint)((w2 >> 40) & 0xFF) + b);
-            outp[22] = (int)((uint)((w2 >> 48) & 0xFF) + b);
-            outp[23] = (int)((uint)((w2 >> 56) & 0xFF) + b);
-            outp[24] = (int)((uint)(w3 & 0xFF) + b);
-            outp[25] = (int)((uint)((w3 >> 8) & 0xFF) + b);
-            outp[26] = (int)((uint)((w3 >> 16) & 0xFF) + b);
-            outp[27] = (int)((uint)((w3 >> 24) & 0xFF) + b);
-            outp[28] = (int)((uint)((w3 >> 32) & 0xFF) + b);
-            outp[29] = (int)((uint)((w3 >> 40) & 0xFF) + b);
-            outp[30] = (int)((uint)((w3 >> 48) & 0xFF) + b);
-            outp[31] = (int)((uint)((w3 >> 56) & 0xFF) + b);
-            outp[32] = (int)((uint)(w4 & 0xFF) + b);
-            outp[33] = (int)((uint)((w4 >> 8) & 0xFF) + b);
-            outp[34] = (int)((uint)((w4 >> 16) & 0xFF) + b);
-            outp[35] = (int)((uint)((w4 >> 24) & 0xFF) + b);
-            outp[36] = (int)((uint)((w4 >> 32) & 0xFF) + b);
-            outp[37] = (int)((uint)((w4 >> 40) & 0xFF) + b);
-            outp[38] = (int)((uint)((w4 >> 48) & 0xFF) + b);
-            outp[39] = (int)((uint)((w4 >> 56) & 0xFF) + b);
-            outp[40] = (int)((uint)(w5 & 0xFF) + b);
-            outp[41] = (int)((uint)((w5 >> 8) & 0xFF) + b);
-            outp[42] = (int)((uint)((w5 >> 16) & 0xFF) + b);
-            outp[43] = (int)((uint)((w5 >> 24) & 0xFF) + b);
-            outp[44] = (int)((uint)((w5 >> 32) & 0xFF) + b);
-            outp[45] = (int)((uint)((w5 >> 40) & 0xFF) + b);
-            outp[46] = (int)((uint)((w5 >> 48) & 0xFF) + b);
-            outp[47] = (int)((uint)((w5 >> 56) & 0xFF) + b);
-            outp[48] = (int)((uint)(w6 & 0xFF) + b);
-            outp[49] = (int)((uint)((w6 >> 8) & 0xFF) + b);
-            outp[50] = (int)((uint)((w6 >> 16) & 0xFF) + b);
-            outp[51] = (int)((uint)((w6 >> 24) & 0xFF) + b);
-            outp[52] = (int)((uint)((w6 >> 32) & 0xFF) + b);
-            outp[53] = (int)((uint)((w6 >> 40) & 0xFF) + b);
-            outp[54] = (int)((uint)((w6 >> 48) & 0xFF) + b);
-            outp[55] = (int)((uint)((w6 >> 56) & 0xFF) + b);
-            outp[56] = (int)((uint)(w7 & 0xFF) + b);
-            outp[57] = (int)((uint)((w7 >> 8) & 0xFF) + b);
-            outp[58] = (int)((uint)((w7 >> 16) & 0xFF) + b);
-            outp[59] = (int)((uint)((w7 >> 24) & 0xFF) + b);
-            outp[60] = (int)((uint)((w7 >> 32) & 0xFF) + b);
-            outp[61] = (int)((uint)((w7 >> 40) & 0xFF) + b);
-            outp[62] = (int)((uint)((w7 >> 48) & 0xFF) + b);
-            outp[63] = (int)((uint)((w7 >> 56) & 0xFF) + b);
+            { ulong x = w0; o[0] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w0 >> 16); o[1] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w0 >> 32); o[2] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w0 >> 48); o[3] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = w1; o[4] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w1 >> 16); o[5] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w1 >> 32); o[6] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w1 >> 48); o[7] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = w2; o[8] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w2 >> 16); o[9] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w2 >> 32); o[10] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w2 >> 48); o[11] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = w3; o[12] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w3 >> 16); o[13] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w3 >> 32); o[14] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w3 >> 48); o[15] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = w4; o[16] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w4 >> 16); o[17] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w4 >> 32); o[18] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w4 >> 48); o[19] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = w5; o[20] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w5 >> 16); o[21] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w5 >> 32); o[22] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w5 >> 48); o[23] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = w6; o[24] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w6 >> 16); o[25] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w6 >> 32); o[26] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w6 >> 48); o[27] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = w7; o[28] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w7 >> 16); o[29] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w7 >> 32); o[30] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
+            { ulong x = (w7 >> 48); o[31] = (x & 0xFF | x << 24 & 0xFF00000000) + bb; }
         }
     }
-    static void Unpack9(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 9, outp += 64) {
+    static void Unpack9(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 9) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8];
-            outp[0] = (int)((uint)(w0 & 0x1FF) + b);
-            outp[1] = (int)((uint)((w0 >> 9) & 0x1FF) + b);
-            outp[2] = (int)((uint)((w0 >> 18) & 0x1FF) + b);
-            outp[3] = (int)((uint)((w0 >> 27) & 0x1FF) + b);
-            outp[4] = (int)((uint)((w0 >> 36) & 0x1FF) + b);
-            outp[5] = (int)((uint)((w0 >> 45) & 0x1FF) + b);
-            outp[6] = (int)((uint)((w0 >> 54) & 0x1FF) + b);
-            outp[7] = (int)((uint)((w0 >> 63 | w1 << 1) & 0x1FF) + b);
-            outp[8] = (int)((uint)((w1 >> 8) & 0x1FF) + b);
-            outp[9] = (int)((uint)((w1 >> 17) & 0x1FF) + b);
-            outp[10] = (int)((uint)((w1 >> 26) & 0x1FF) + b);
-            outp[11] = (int)((uint)((w1 >> 35) & 0x1FF) + b);
-            outp[12] = (int)((uint)((w1 >> 44) & 0x1FF) + b);
-            outp[13] = (int)((uint)((w1 >> 53) & 0x1FF) + b);
-            outp[14] = (int)((uint)((w1 >> 62 | w2 << 2) & 0x1FF) + b);
-            outp[15] = (int)((uint)((w2 >> 7) & 0x1FF) + b);
-            outp[16] = (int)((uint)((w2 >> 16) & 0x1FF) + b);
-            outp[17] = (int)((uint)((w2 >> 25) & 0x1FF) + b);
-            outp[18] = (int)((uint)((w2 >> 34) & 0x1FF) + b);
-            outp[19] = (int)((uint)((w2 >> 43) & 0x1FF) + b);
-            outp[20] = (int)((uint)((w2 >> 52) & 0x1FF) + b);
-            outp[21] = (int)((uint)((w2 >> 61 | w3 << 3) & 0x1FF) + b);
-            outp[22] = (int)((uint)((w3 >> 6) & 0x1FF) + b);
-            outp[23] = (int)((uint)((w3 >> 15) & 0x1FF) + b);
-            outp[24] = (int)((uint)((w3 >> 24) & 0x1FF) + b);
-            outp[25] = (int)((uint)((w3 >> 33) & 0x1FF) + b);
-            outp[26] = (int)((uint)((w3 >> 42) & 0x1FF) + b);
-            outp[27] = (int)((uint)((w3 >> 51) & 0x1FF) + b);
-            outp[28] = (int)((uint)((w3 >> 60 | w4 << 4) & 0x1FF) + b);
-            outp[29] = (int)((uint)((w4 >> 5) & 0x1FF) + b);
-            outp[30] = (int)((uint)((w4 >> 14) & 0x1FF) + b);
-            outp[31] = (int)((uint)((w4 >> 23) & 0x1FF) + b);
-            outp[32] = (int)((uint)((w4 >> 32) & 0x1FF) + b);
-            outp[33] = (int)((uint)((w4 >> 41) & 0x1FF) + b);
-            outp[34] = (int)((uint)((w4 >> 50) & 0x1FF) + b);
-            outp[35] = (int)((uint)((w4 >> 59 | w5 << 5) & 0x1FF) + b);
-            outp[36] = (int)((uint)((w5 >> 4) & 0x1FF) + b);
-            outp[37] = (int)((uint)((w5 >> 13) & 0x1FF) + b);
-            outp[38] = (int)((uint)((w5 >> 22) & 0x1FF) + b);
-            outp[39] = (int)((uint)((w5 >> 31) & 0x1FF) + b);
-            outp[40] = (int)((uint)((w5 >> 40) & 0x1FF) + b);
-            outp[41] = (int)((uint)((w5 >> 49) & 0x1FF) + b);
-            outp[42] = (int)((uint)((w5 >> 58 | w6 << 6) & 0x1FF) + b);
-            outp[43] = (int)((uint)((w6 >> 3) & 0x1FF) + b);
-            outp[44] = (int)((uint)((w6 >> 12) & 0x1FF) + b);
-            outp[45] = (int)((uint)((w6 >> 21) & 0x1FF) + b);
-            outp[46] = (int)((uint)((w6 >> 30) & 0x1FF) + b);
-            outp[47] = (int)((uint)((w6 >> 39) & 0x1FF) + b);
-            outp[48] = (int)((uint)((w6 >> 48) & 0x1FF) + b);
-            outp[49] = (int)((uint)((w6 >> 57 | w7 << 7) & 0x1FF) + b);
-            outp[50] = (int)((uint)((w7 >> 2) & 0x1FF) + b);
-            outp[51] = (int)((uint)((w7 >> 11) & 0x1FF) + b);
-            outp[52] = (int)((uint)((w7 >> 20) & 0x1FF) + b);
-            outp[53] = (int)((uint)((w7 >> 29) & 0x1FF) + b);
-            outp[54] = (int)((uint)((w7 >> 38) & 0x1FF) + b);
-            outp[55] = (int)((uint)((w7 >> 47) & 0x1FF) + b);
-            outp[56] = (int)((uint)((w7 >> 56 | w8 << 8) & 0x1FF) + b);
-            outp[57] = (int)((uint)((w8 >> 1) & 0x1FF) + b);
-            outp[58] = (int)((uint)((w8 >> 10) & 0x1FF) + b);
-            outp[59] = (int)((uint)((w8 >> 19) & 0x1FF) + b);
-            outp[60] = (int)((uint)((w8 >> 28) & 0x1FF) + b);
-            outp[61] = (int)((uint)((w8 >> 37) & 0x1FF) + b);
-            outp[62] = (int)((uint)((w8 >> 46) & 0x1FF) + b);
-            outp[63] = (int)((uint)((w8 >> 55) & 0x1FF) + b);
+            { ulong x = w0; o[0] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w0 >> 18); o[1] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w0 >> 36); o[2] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w0 >> 54 | w1 << 10); o[3] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w1 >> 8); o[4] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w1 >> 26); o[5] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w1 >> 44); o[6] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w1 >> 62 | w2 << 2); o[7] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w2 >> 16); o[8] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w2 >> 34); o[9] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w2 >> 52 | w3 << 12); o[10] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w3 >> 6); o[11] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w3 >> 24); o[12] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w3 >> 42); o[13] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w3 >> 60 | w4 << 4); o[14] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w4 >> 14); o[15] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w4 >> 32); o[16] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w4 >> 50 | w5 << 14); o[17] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w5 >> 4); o[18] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w5 >> 22); o[19] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w5 >> 40); o[20] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w5 >> 58 | w6 << 6); o[21] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w6 >> 12); o[22] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w6 >> 30); o[23] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w6 >> 48 | w7 << 16); o[24] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w7 >> 2); o[25] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w7 >> 20); o[26] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w7 >> 38); o[27] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w7 >> 56 | w8 << 8); o[28] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w8 >> 10); o[29] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w8 >> 28); o[30] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
+            { ulong x = (w8 >> 46); o[31] = (x & 0x1FF | x << 23 & 0x1FF00000000) + bb; }
         }
     }
-    static void Unpack10(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 10, outp += 64) {
+    static void Unpack10(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 10) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9];
-            outp[0] = (int)((uint)(w0 & 0x3FF) + b);
-            outp[1] = (int)((uint)((w0 >> 10) & 0x3FF) + b);
-            outp[2] = (int)((uint)((w0 >> 20) & 0x3FF) + b);
-            outp[3] = (int)((uint)((w0 >> 30) & 0x3FF) + b);
-            outp[4] = (int)((uint)((w0 >> 40) & 0x3FF) + b);
-            outp[5] = (int)((uint)((w0 >> 50) & 0x3FF) + b);
-            outp[6] = (int)((uint)((w0 >> 60 | w1 << 4) & 0x3FF) + b);
-            outp[7] = (int)((uint)((w1 >> 6) & 0x3FF) + b);
-            outp[8] = (int)((uint)((w1 >> 16) & 0x3FF) + b);
-            outp[9] = (int)((uint)((w1 >> 26) & 0x3FF) + b);
-            outp[10] = (int)((uint)((w1 >> 36) & 0x3FF) + b);
-            outp[11] = (int)((uint)((w1 >> 46) & 0x3FF) + b);
-            outp[12] = (int)((uint)((w1 >> 56 | w2 << 8) & 0x3FF) + b);
-            outp[13] = (int)((uint)((w2 >> 2) & 0x3FF) + b);
-            outp[14] = (int)((uint)((w2 >> 12) & 0x3FF) + b);
-            outp[15] = (int)((uint)((w2 >> 22) & 0x3FF) + b);
-            outp[16] = (int)((uint)((w2 >> 32) & 0x3FF) + b);
-            outp[17] = (int)((uint)((w2 >> 42) & 0x3FF) + b);
-            outp[18] = (int)((uint)((w2 >> 52) & 0x3FF) + b);
-            outp[19] = (int)((uint)((w2 >> 62 | w3 << 2) & 0x3FF) + b);
-            outp[20] = (int)((uint)((w3 >> 8) & 0x3FF) + b);
-            outp[21] = (int)((uint)((w3 >> 18) & 0x3FF) + b);
-            outp[22] = (int)((uint)((w3 >> 28) & 0x3FF) + b);
-            outp[23] = (int)((uint)((w3 >> 38) & 0x3FF) + b);
-            outp[24] = (int)((uint)((w3 >> 48) & 0x3FF) + b);
-            outp[25] = (int)((uint)((w3 >> 58 | w4 << 6) & 0x3FF) + b);
-            outp[26] = (int)((uint)((w4 >> 4) & 0x3FF) + b);
-            outp[27] = (int)((uint)((w4 >> 14) & 0x3FF) + b);
-            outp[28] = (int)((uint)((w4 >> 24) & 0x3FF) + b);
-            outp[29] = (int)((uint)((w4 >> 34) & 0x3FF) + b);
-            outp[30] = (int)((uint)((w4 >> 44) & 0x3FF) + b);
-            outp[31] = (int)((uint)((w4 >> 54) & 0x3FF) + b);
-            outp[32] = (int)((uint)(w5 & 0x3FF) + b);
-            outp[33] = (int)((uint)((w5 >> 10) & 0x3FF) + b);
-            outp[34] = (int)((uint)((w5 >> 20) & 0x3FF) + b);
-            outp[35] = (int)((uint)((w5 >> 30) & 0x3FF) + b);
-            outp[36] = (int)((uint)((w5 >> 40) & 0x3FF) + b);
-            outp[37] = (int)((uint)((w5 >> 50) & 0x3FF) + b);
-            outp[38] = (int)((uint)((w5 >> 60 | w6 << 4) & 0x3FF) + b);
-            outp[39] = (int)((uint)((w6 >> 6) & 0x3FF) + b);
-            outp[40] = (int)((uint)((w6 >> 16) & 0x3FF) + b);
-            outp[41] = (int)((uint)((w6 >> 26) & 0x3FF) + b);
-            outp[42] = (int)((uint)((w6 >> 36) & 0x3FF) + b);
-            outp[43] = (int)((uint)((w6 >> 46) & 0x3FF) + b);
-            outp[44] = (int)((uint)((w6 >> 56 | w7 << 8) & 0x3FF) + b);
-            outp[45] = (int)((uint)((w7 >> 2) & 0x3FF) + b);
-            outp[46] = (int)((uint)((w7 >> 12) & 0x3FF) + b);
-            outp[47] = (int)((uint)((w7 >> 22) & 0x3FF) + b);
-            outp[48] = (int)((uint)((w7 >> 32) & 0x3FF) + b);
-            outp[49] = (int)((uint)((w7 >> 42) & 0x3FF) + b);
-            outp[50] = (int)((uint)((w7 >> 52) & 0x3FF) + b);
-            outp[51] = (int)((uint)((w7 >> 62 | w8 << 2) & 0x3FF) + b);
-            outp[52] = (int)((uint)((w8 >> 8) & 0x3FF) + b);
-            outp[53] = (int)((uint)((w8 >> 18) & 0x3FF) + b);
-            outp[54] = (int)((uint)((w8 >> 28) & 0x3FF) + b);
-            outp[55] = (int)((uint)((w8 >> 38) & 0x3FF) + b);
-            outp[56] = (int)((uint)((w8 >> 48) & 0x3FF) + b);
-            outp[57] = (int)((uint)((w8 >> 58 | w9 << 6) & 0x3FF) + b);
-            outp[58] = (int)((uint)((w9 >> 4) & 0x3FF) + b);
-            outp[59] = (int)((uint)((w9 >> 14) & 0x3FF) + b);
-            outp[60] = (int)((uint)((w9 >> 24) & 0x3FF) + b);
-            outp[61] = (int)((uint)((w9 >> 34) & 0x3FF) + b);
-            outp[62] = (int)((uint)((w9 >> 44) & 0x3FF) + b);
-            outp[63] = (int)((uint)((w9 >> 54) & 0x3FF) + b);
+            { ulong x = w0; o[0] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w0 >> 20); o[1] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w0 >> 40); o[2] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w0 >> 60 | w1 << 4); o[3] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w1 >> 16); o[4] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w1 >> 36); o[5] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w1 >> 56 | w2 << 8); o[6] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w2 >> 12); o[7] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w2 >> 32); o[8] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w2 >> 52 | w3 << 12); o[9] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w3 >> 8); o[10] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w3 >> 28); o[11] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w3 >> 48 | w4 << 16); o[12] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w4 >> 4); o[13] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w4 >> 24); o[14] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w4 >> 44); o[15] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = w5; o[16] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w5 >> 20); o[17] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w5 >> 40); o[18] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w5 >> 60 | w6 << 4); o[19] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w6 >> 16); o[20] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w6 >> 36); o[21] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w6 >> 56 | w7 << 8); o[22] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w7 >> 12); o[23] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w7 >> 32); o[24] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w7 >> 52 | w8 << 12); o[25] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w8 >> 8); o[26] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w8 >> 28); o[27] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w8 >> 48 | w9 << 16); o[28] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w9 >> 4); o[29] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w9 >> 24); o[30] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
+            { ulong x = (w9 >> 44); o[31] = (x & 0x3FF | x << 22 & 0x3FF00000000) + bb; }
         }
     }
-    static void Unpack11(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 11, outp += 64) {
+    static void Unpack11(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 11) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10];
-            outp[0] = (int)((uint)(w0 & 0x7FF) + b);
-            outp[1] = (int)((uint)((w0 >> 11) & 0x7FF) + b);
-            outp[2] = (int)((uint)((w0 >> 22) & 0x7FF) + b);
-            outp[3] = (int)((uint)((w0 >> 33) & 0x7FF) + b);
-            outp[4] = (int)((uint)((w0 >> 44) & 0x7FF) + b);
-            outp[5] = (int)((uint)((w0 >> 55 | w1 << 9) & 0x7FF) + b);
-            outp[6] = (int)((uint)((w1 >> 2) & 0x7FF) + b);
-            outp[7] = (int)((uint)((w1 >> 13) & 0x7FF) + b);
-            outp[8] = (int)((uint)((w1 >> 24) & 0x7FF) + b);
-            outp[9] = (int)((uint)((w1 >> 35) & 0x7FF) + b);
-            outp[10] = (int)((uint)((w1 >> 46) & 0x7FF) + b);
-            outp[11] = (int)((uint)((w1 >> 57 | w2 << 7) & 0x7FF) + b);
-            outp[12] = (int)((uint)((w2 >> 4) & 0x7FF) + b);
-            outp[13] = (int)((uint)((w2 >> 15) & 0x7FF) + b);
-            outp[14] = (int)((uint)((w2 >> 26) & 0x7FF) + b);
-            outp[15] = (int)((uint)((w2 >> 37) & 0x7FF) + b);
-            outp[16] = (int)((uint)((w2 >> 48) & 0x7FF) + b);
-            outp[17] = (int)((uint)((w2 >> 59 | w3 << 5) & 0x7FF) + b);
-            outp[18] = (int)((uint)((w3 >> 6) & 0x7FF) + b);
-            outp[19] = (int)((uint)((w3 >> 17) & 0x7FF) + b);
-            outp[20] = (int)((uint)((w3 >> 28) & 0x7FF) + b);
-            outp[21] = (int)((uint)((w3 >> 39) & 0x7FF) + b);
-            outp[22] = (int)((uint)((w3 >> 50) & 0x7FF) + b);
-            outp[23] = (int)((uint)((w3 >> 61 | w4 << 3) & 0x7FF) + b);
-            outp[24] = (int)((uint)((w4 >> 8) & 0x7FF) + b);
-            outp[25] = (int)((uint)((w4 >> 19) & 0x7FF) + b);
-            outp[26] = (int)((uint)((w4 >> 30) & 0x7FF) + b);
-            outp[27] = (int)((uint)((w4 >> 41) & 0x7FF) + b);
-            outp[28] = (int)((uint)((w4 >> 52) & 0x7FF) + b);
-            outp[29] = (int)((uint)((w4 >> 63 | w5 << 1) & 0x7FF) + b);
-            outp[30] = (int)((uint)((w5 >> 10) & 0x7FF) + b);
-            outp[31] = (int)((uint)((w5 >> 21) & 0x7FF) + b);
-            outp[32] = (int)((uint)((w5 >> 32) & 0x7FF) + b);
-            outp[33] = (int)((uint)((w5 >> 43) & 0x7FF) + b);
-            outp[34] = (int)((uint)((w5 >> 54 | w6 << 10) & 0x7FF) + b);
-            outp[35] = (int)((uint)((w6 >> 1) & 0x7FF) + b);
-            outp[36] = (int)((uint)((w6 >> 12) & 0x7FF) + b);
-            outp[37] = (int)((uint)((w6 >> 23) & 0x7FF) + b);
-            outp[38] = (int)((uint)((w6 >> 34) & 0x7FF) + b);
-            outp[39] = (int)((uint)((w6 >> 45) & 0x7FF) + b);
-            outp[40] = (int)((uint)((w6 >> 56 | w7 << 8) & 0x7FF) + b);
-            outp[41] = (int)((uint)((w7 >> 3) & 0x7FF) + b);
-            outp[42] = (int)((uint)((w7 >> 14) & 0x7FF) + b);
-            outp[43] = (int)((uint)((w7 >> 25) & 0x7FF) + b);
-            outp[44] = (int)((uint)((w7 >> 36) & 0x7FF) + b);
-            outp[45] = (int)((uint)((w7 >> 47) & 0x7FF) + b);
-            outp[46] = (int)((uint)((w7 >> 58 | w8 << 6) & 0x7FF) + b);
-            outp[47] = (int)((uint)((w8 >> 5) & 0x7FF) + b);
-            outp[48] = (int)((uint)((w8 >> 16) & 0x7FF) + b);
-            outp[49] = (int)((uint)((w8 >> 27) & 0x7FF) + b);
-            outp[50] = (int)((uint)((w8 >> 38) & 0x7FF) + b);
-            outp[51] = (int)((uint)((w8 >> 49) & 0x7FF) + b);
-            outp[52] = (int)((uint)((w8 >> 60 | w9 << 4) & 0x7FF) + b);
-            outp[53] = (int)((uint)((w9 >> 7) & 0x7FF) + b);
-            outp[54] = (int)((uint)((w9 >> 18) & 0x7FF) + b);
-            outp[55] = (int)((uint)((w9 >> 29) & 0x7FF) + b);
-            outp[56] = (int)((uint)((w9 >> 40) & 0x7FF) + b);
-            outp[57] = (int)((uint)((w9 >> 51) & 0x7FF) + b);
-            outp[58] = (int)((uint)((w9 >> 62 | w10 << 2) & 0x7FF) + b);
-            outp[59] = (int)((uint)((w10 >> 9) & 0x7FF) + b);
-            outp[60] = (int)((uint)((w10 >> 20) & 0x7FF) + b);
-            outp[61] = (int)((uint)((w10 >> 31) & 0x7FF) + b);
-            outp[62] = (int)((uint)((w10 >> 42) & 0x7FF) + b);
-            outp[63] = (int)((uint)((w10 >> 53) & 0x7FF) + b);
+            { ulong x = w0; o[0] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w0 >> 22); o[1] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w0 >> 44 | w1 << 20); o[2] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w1 >> 2); o[3] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w1 >> 24); o[4] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w1 >> 46 | w2 << 18); o[5] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w2 >> 4); o[6] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w2 >> 26); o[7] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w2 >> 48 | w3 << 16); o[8] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w3 >> 6); o[9] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w3 >> 28); o[10] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w3 >> 50 | w4 << 14); o[11] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w4 >> 8); o[12] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w4 >> 30); o[13] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w4 >> 52 | w5 << 12); o[14] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w5 >> 10); o[15] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w5 >> 32); o[16] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w5 >> 54 | w6 << 10); o[17] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w6 >> 12); o[18] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w6 >> 34); o[19] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w6 >> 56 | w7 << 8); o[20] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w7 >> 14); o[21] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w7 >> 36); o[22] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w7 >> 58 | w8 << 6); o[23] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w8 >> 16); o[24] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w8 >> 38); o[25] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w8 >> 60 | w9 << 4); o[26] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w9 >> 18); o[27] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w9 >> 40); o[28] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w9 >> 62 | w10 << 2); o[29] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w10 >> 20); o[30] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
+            { ulong x = (w10 >> 42); o[31] = (x & 0x7FF | x << 21 & 0x7FF00000000) + bb; }
         }
     }
-    static void Unpack12(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 12, outp += 64) {
+    static void Unpack12(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 12) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11];
-            outp[0] = (int)((uint)(w0 & 0xFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 12) & 0xFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 24) & 0xFFF) + b);
-            outp[3] = (int)((uint)((w0 >> 36) & 0xFFF) + b);
-            outp[4] = (int)((uint)((w0 >> 48) & 0xFFF) + b);
-            outp[5] = (int)((uint)((w0 >> 60 | w1 << 4) & 0xFFF) + b);
-            outp[6] = (int)((uint)((w1 >> 8) & 0xFFF) + b);
-            outp[7] = (int)((uint)((w1 >> 20) & 0xFFF) + b);
-            outp[8] = (int)((uint)((w1 >> 32) & 0xFFF) + b);
-            outp[9] = (int)((uint)((w1 >> 44) & 0xFFF) + b);
-            outp[10] = (int)((uint)((w1 >> 56 | w2 << 8) & 0xFFF) + b);
-            outp[11] = (int)((uint)((w2 >> 4) & 0xFFF) + b);
-            outp[12] = (int)((uint)((w2 >> 16) & 0xFFF) + b);
-            outp[13] = (int)((uint)((w2 >> 28) & 0xFFF) + b);
-            outp[14] = (int)((uint)((w2 >> 40) & 0xFFF) + b);
-            outp[15] = (int)((uint)((w2 >> 52) & 0xFFF) + b);
-            outp[16] = (int)((uint)(w3 & 0xFFF) + b);
-            outp[17] = (int)((uint)((w3 >> 12) & 0xFFF) + b);
-            outp[18] = (int)((uint)((w3 >> 24) & 0xFFF) + b);
-            outp[19] = (int)((uint)((w3 >> 36) & 0xFFF) + b);
-            outp[20] = (int)((uint)((w3 >> 48) & 0xFFF) + b);
-            outp[21] = (int)((uint)((w3 >> 60 | w4 << 4) & 0xFFF) + b);
-            outp[22] = (int)((uint)((w4 >> 8) & 0xFFF) + b);
-            outp[23] = (int)((uint)((w4 >> 20) & 0xFFF) + b);
-            outp[24] = (int)((uint)((w4 >> 32) & 0xFFF) + b);
-            outp[25] = (int)((uint)((w4 >> 44) & 0xFFF) + b);
-            outp[26] = (int)((uint)((w4 >> 56 | w5 << 8) & 0xFFF) + b);
-            outp[27] = (int)((uint)((w5 >> 4) & 0xFFF) + b);
-            outp[28] = (int)((uint)((w5 >> 16) & 0xFFF) + b);
-            outp[29] = (int)((uint)((w5 >> 28) & 0xFFF) + b);
-            outp[30] = (int)((uint)((w5 >> 40) & 0xFFF) + b);
-            outp[31] = (int)((uint)((w5 >> 52) & 0xFFF) + b);
-            outp[32] = (int)((uint)(w6 & 0xFFF) + b);
-            outp[33] = (int)((uint)((w6 >> 12) & 0xFFF) + b);
-            outp[34] = (int)((uint)((w6 >> 24) & 0xFFF) + b);
-            outp[35] = (int)((uint)((w6 >> 36) & 0xFFF) + b);
-            outp[36] = (int)((uint)((w6 >> 48) & 0xFFF) + b);
-            outp[37] = (int)((uint)((w6 >> 60 | w7 << 4) & 0xFFF) + b);
-            outp[38] = (int)((uint)((w7 >> 8) & 0xFFF) + b);
-            outp[39] = (int)((uint)((w7 >> 20) & 0xFFF) + b);
-            outp[40] = (int)((uint)((w7 >> 32) & 0xFFF) + b);
-            outp[41] = (int)((uint)((w7 >> 44) & 0xFFF) + b);
-            outp[42] = (int)((uint)((w7 >> 56 | w8 << 8) & 0xFFF) + b);
-            outp[43] = (int)((uint)((w8 >> 4) & 0xFFF) + b);
-            outp[44] = (int)((uint)((w8 >> 16) & 0xFFF) + b);
-            outp[45] = (int)((uint)((w8 >> 28) & 0xFFF) + b);
-            outp[46] = (int)((uint)((w8 >> 40) & 0xFFF) + b);
-            outp[47] = (int)((uint)((w8 >> 52) & 0xFFF) + b);
-            outp[48] = (int)((uint)(w9 & 0xFFF) + b);
-            outp[49] = (int)((uint)((w9 >> 12) & 0xFFF) + b);
-            outp[50] = (int)((uint)((w9 >> 24) & 0xFFF) + b);
-            outp[51] = (int)((uint)((w9 >> 36) & 0xFFF) + b);
-            outp[52] = (int)((uint)((w9 >> 48) & 0xFFF) + b);
-            outp[53] = (int)((uint)((w9 >> 60 | w10 << 4) & 0xFFF) + b);
-            outp[54] = (int)((uint)((w10 >> 8) & 0xFFF) + b);
-            outp[55] = (int)((uint)((w10 >> 20) & 0xFFF) + b);
-            outp[56] = (int)((uint)((w10 >> 32) & 0xFFF) + b);
-            outp[57] = (int)((uint)((w10 >> 44) & 0xFFF) + b);
-            outp[58] = (int)((uint)((w10 >> 56 | w11 << 8) & 0xFFF) + b);
-            outp[59] = (int)((uint)((w11 >> 4) & 0xFFF) + b);
-            outp[60] = (int)((uint)((w11 >> 16) & 0xFFF) + b);
-            outp[61] = (int)((uint)((w11 >> 28) & 0xFFF) + b);
-            outp[62] = (int)((uint)((w11 >> 40) & 0xFFF) + b);
-            outp[63] = (int)((uint)((w11 >> 52) & 0xFFF) + b);
+            { ulong x = w0; o[0] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w0 >> 24); o[1] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w0 >> 48 | w1 << 16); o[2] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w1 >> 8); o[3] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w1 >> 32); o[4] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w1 >> 56 | w2 << 8); o[5] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w2 >> 16); o[6] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w2 >> 40); o[7] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = w3; o[8] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w3 >> 24); o[9] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w3 >> 48 | w4 << 16); o[10] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w4 >> 8); o[11] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w4 >> 32); o[12] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w4 >> 56 | w5 << 8); o[13] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w5 >> 16); o[14] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w5 >> 40); o[15] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = w6; o[16] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w6 >> 24); o[17] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w6 >> 48 | w7 << 16); o[18] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w7 >> 8); o[19] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w7 >> 32); o[20] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w7 >> 56 | w8 << 8); o[21] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w8 >> 16); o[22] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w8 >> 40); o[23] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = w9; o[24] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w9 >> 24); o[25] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w9 >> 48 | w10 << 16); o[26] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w10 >> 8); o[27] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w10 >> 32); o[28] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w10 >> 56 | w11 << 8); o[29] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w11 >> 16); o[30] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
+            { ulong x = (w11 >> 40); o[31] = (x & 0xFFF | x << 20 & 0xFFF00000000) + bb; }
         }
     }
-    static void Unpack13(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 13, outp += 64) {
+    static void Unpack13(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 13) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12];
-            outp[0] = (int)((uint)(w0 & 0x1FFF) + b);
-            outp[1] = (int)((uint)((w0 >> 13) & 0x1FFF) + b);
-            outp[2] = (int)((uint)((w0 >> 26) & 0x1FFF) + b);
-            outp[3] = (int)((uint)((w0 >> 39) & 0x1FFF) + b);
-            outp[4] = (int)((uint)((w0 >> 52 | w1 << 12) & 0x1FFF) + b);
-            outp[5] = (int)((uint)((w1 >> 1) & 0x1FFF) + b);
-            outp[6] = (int)((uint)((w1 >> 14) & 0x1FFF) + b);
-            outp[7] = (int)((uint)((w1 >> 27) & 0x1FFF) + b);
-            outp[8] = (int)((uint)((w1 >> 40) & 0x1FFF) + b);
-            outp[9] = (int)((uint)((w1 >> 53 | w2 << 11) & 0x1FFF) + b);
-            outp[10] = (int)((uint)((w2 >> 2) & 0x1FFF) + b);
-            outp[11] = (int)((uint)((w2 >> 15) & 0x1FFF) + b);
-            outp[12] = (int)((uint)((w2 >> 28) & 0x1FFF) + b);
-            outp[13] = (int)((uint)((w2 >> 41) & 0x1FFF) + b);
-            outp[14] = (int)((uint)((w2 >> 54 | w3 << 10) & 0x1FFF) + b);
-            outp[15] = (int)((uint)((w3 >> 3) & 0x1FFF) + b);
-            outp[16] = (int)((uint)((w3 >> 16) & 0x1FFF) + b);
-            outp[17] = (int)((uint)((w3 >> 29) & 0x1FFF) + b);
-            outp[18] = (int)((uint)((w3 >> 42) & 0x1FFF) + b);
-            outp[19] = (int)((uint)((w3 >> 55 | w4 << 9) & 0x1FFF) + b);
-            outp[20] = (int)((uint)((w4 >> 4) & 0x1FFF) + b);
-            outp[21] = (int)((uint)((w4 >> 17) & 0x1FFF) + b);
-            outp[22] = (int)((uint)((w4 >> 30) & 0x1FFF) + b);
-            outp[23] = (int)((uint)((w4 >> 43) & 0x1FFF) + b);
-            outp[24] = (int)((uint)((w4 >> 56 | w5 << 8) & 0x1FFF) + b);
-            outp[25] = (int)((uint)((w5 >> 5) & 0x1FFF) + b);
-            outp[26] = (int)((uint)((w5 >> 18) & 0x1FFF) + b);
-            outp[27] = (int)((uint)((w5 >> 31) & 0x1FFF) + b);
-            outp[28] = (int)((uint)((w5 >> 44) & 0x1FFF) + b);
-            outp[29] = (int)((uint)((w5 >> 57 | w6 << 7) & 0x1FFF) + b);
-            outp[30] = (int)((uint)((w6 >> 6) & 0x1FFF) + b);
-            outp[31] = (int)((uint)((w6 >> 19) & 0x1FFF) + b);
-            outp[32] = (int)((uint)((w6 >> 32) & 0x1FFF) + b);
-            outp[33] = (int)((uint)((w6 >> 45) & 0x1FFF) + b);
-            outp[34] = (int)((uint)((w6 >> 58 | w7 << 6) & 0x1FFF) + b);
-            outp[35] = (int)((uint)((w7 >> 7) & 0x1FFF) + b);
-            outp[36] = (int)((uint)((w7 >> 20) & 0x1FFF) + b);
-            outp[37] = (int)((uint)((w7 >> 33) & 0x1FFF) + b);
-            outp[38] = (int)((uint)((w7 >> 46) & 0x1FFF) + b);
-            outp[39] = (int)((uint)((w7 >> 59 | w8 << 5) & 0x1FFF) + b);
-            outp[40] = (int)((uint)((w8 >> 8) & 0x1FFF) + b);
-            outp[41] = (int)((uint)((w8 >> 21) & 0x1FFF) + b);
-            outp[42] = (int)((uint)((w8 >> 34) & 0x1FFF) + b);
-            outp[43] = (int)((uint)((w8 >> 47) & 0x1FFF) + b);
-            outp[44] = (int)((uint)((w8 >> 60 | w9 << 4) & 0x1FFF) + b);
-            outp[45] = (int)((uint)((w9 >> 9) & 0x1FFF) + b);
-            outp[46] = (int)((uint)((w9 >> 22) & 0x1FFF) + b);
-            outp[47] = (int)((uint)((w9 >> 35) & 0x1FFF) + b);
-            outp[48] = (int)((uint)((w9 >> 48) & 0x1FFF) + b);
-            outp[49] = (int)((uint)((w9 >> 61 | w10 << 3) & 0x1FFF) + b);
-            outp[50] = (int)((uint)((w10 >> 10) & 0x1FFF) + b);
-            outp[51] = (int)((uint)((w10 >> 23) & 0x1FFF) + b);
-            outp[52] = (int)((uint)((w10 >> 36) & 0x1FFF) + b);
-            outp[53] = (int)((uint)((w10 >> 49) & 0x1FFF) + b);
-            outp[54] = (int)((uint)((w10 >> 62 | w11 << 2) & 0x1FFF) + b);
-            outp[55] = (int)((uint)((w11 >> 11) & 0x1FFF) + b);
-            outp[56] = (int)((uint)((w11 >> 24) & 0x1FFF) + b);
-            outp[57] = (int)((uint)((w11 >> 37) & 0x1FFF) + b);
-            outp[58] = (int)((uint)((w11 >> 50) & 0x1FFF) + b);
-            outp[59] = (int)((uint)((w11 >> 63 | w12 << 1) & 0x1FFF) + b);
-            outp[60] = (int)((uint)((w12 >> 12) & 0x1FFF) + b);
-            outp[61] = (int)((uint)((w12 >> 25) & 0x1FFF) + b);
-            outp[62] = (int)((uint)((w12 >> 38) & 0x1FFF) + b);
-            outp[63] = (int)((uint)((w12 >> 51) & 0x1FFF) + b);
+            { ulong x = w0; o[0] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w0 >> 26); o[1] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w0 >> 52 | w1 << 12); o[2] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w1 >> 14); o[3] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w1 >> 40 | w2 << 24); o[4] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w2 >> 2); o[5] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w2 >> 28); o[6] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w2 >> 54 | w3 << 10); o[7] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w3 >> 16); o[8] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w3 >> 42 | w4 << 22); o[9] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w4 >> 4); o[10] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w4 >> 30); o[11] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w4 >> 56 | w5 << 8); o[12] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w5 >> 18); o[13] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w5 >> 44 | w6 << 20); o[14] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w6 >> 6); o[15] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w6 >> 32); o[16] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w6 >> 58 | w7 << 6); o[17] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w7 >> 20); o[18] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w7 >> 46 | w8 << 18); o[19] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w8 >> 8); o[20] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w8 >> 34); o[21] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w8 >> 60 | w9 << 4); o[22] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w9 >> 22); o[23] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w9 >> 48 | w10 << 16); o[24] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w10 >> 10); o[25] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w10 >> 36); o[26] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w10 >> 62 | w11 << 2); o[27] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w11 >> 24); o[28] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w11 >> 50 | w12 << 14); o[29] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w12 >> 12); o[30] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
+            { ulong x = (w12 >> 38); o[31] = (x & 0x1FFF | x << 19 & 0x1FFF00000000) + bb; }
         }
     }
-    static void Unpack14(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 14, outp += 64) {
+    static void Unpack14(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 14) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13];
-            outp[0] = (int)((uint)(w0 & 0x3FFF) + b);
-            outp[1] = (int)((uint)((w0 >> 14) & 0x3FFF) + b);
-            outp[2] = (int)((uint)((w0 >> 28) & 0x3FFF) + b);
-            outp[3] = (int)((uint)((w0 >> 42) & 0x3FFF) + b);
-            outp[4] = (int)((uint)((w0 >> 56 | w1 << 8) & 0x3FFF) + b);
-            outp[5] = (int)((uint)((w1 >> 6) & 0x3FFF) + b);
-            outp[6] = (int)((uint)((w1 >> 20) & 0x3FFF) + b);
-            outp[7] = (int)((uint)((w1 >> 34) & 0x3FFF) + b);
-            outp[8] = (int)((uint)((w1 >> 48) & 0x3FFF) + b);
-            outp[9] = (int)((uint)((w1 >> 62 | w2 << 2) & 0x3FFF) + b);
-            outp[10] = (int)((uint)((w2 >> 12) & 0x3FFF) + b);
-            outp[11] = (int)((uint)((w2 >> 26) & 0x3FFF) + b);
-            outp[12] = (int)((uint)((w2 >> 40) & 0x3FFF) + b);
-            outp[13] = (int)((uint)((w2 >> 54 | w3 << 10) & 0x3FFF) + b);
-            outp[14] = (int)((uint)((w3 >> 4) & 0x3FFF) + b);
-            outp[15] = (int)((uint)((w3 >> 18) & 0x3FFF) + b);
-            outp[16] = (int)((uint)((w3 >> 32) & 0x3FFF) + b);
-            outp[17] = (int)((uint)((w3 >> 46) & 0x3FFF) + b);
-            outp[18] = (int)((uint)((w3 >> 60 | w4 << 4) & 0x3FFF) + b);
-            outp[19] = (int)((uint)((w4 >> 10) & 0x3FFF) + b);
-            outp[20] = (int)((uint)((w4 >> 24) & 0x3FFF) + b);
-            outp[21] = (int)((uint)((w4 >> 38) & 0x3FFF) + b);
-            outp[22] = (int)((uint)((w4 >> 52 | w5 << 12) & 0x3FFF) + b);
-            outp[23] = (int)((uint)((w5 >> 2) & 0x3FFF) + b);
-            outp[24] = (int)((uint)((w5 >> 16) & 0x3FFF) + b);
-            outp[25] = (int)((uint)((w5 >> 30) & 0x3FFF) + b);
-            outp[26] = (int)((uint)((w5 >> 44) & 0x3FFF) + b);
-            outp[27] = (int)((uint)((w5 >> 58 | w6 << 6) & 0x3FFF) + b);
-            outp[28] = (int)((uint)((w6 >> 8) & 0x3FFF) + b);
-            outp[29] = (int)((uint)((w6 >> 22) & 0x3FFF) + b);
-            outp[30] = (int)((uint)((w6 >> 36) & 0x3FFF) + b);
-            outp[31] = (int)((uint)((w6 >> 50) & 0x3FFF) + b);
-            outp[32] = (int)((uint)(w7 & 0x3FFF) + b);
-            outp[33] = (int)((uint)((w7 >> 14) & 0x3FFF) + b);
-            outp[34] = (int)((uint)((w7 >> 28) & 0x3FFF) + b);
-            outp[35] = (int)((uint)((w7 >> 42) & 0x3FFF) + b);
-            outp[36] = (int)((uint)((w7 >> 56 | w8 << 8) & 0x3FFF) + b);
-            outp[37] = (int)((uint)((w8 >> 6) & 0x3FFF) + b);
-            outp[38] = (int)((uint)((w8 >> 20) & 0x3FFF) + b);
-            outp[39] = (int)((uint)((w8 >> 34) & 0x3FFF) + b);
-            outp[40] = (int)((uint)((w8 >> 48) & 0x3FFF) + b);
-            outp[41] = (int)((uint)((w8 >> 62 | w9 << 2) & 0x3FFF) + b);
-            outp[42] = (int)((uint)((w9 >> 12) & 0x3FFF) + b);
-            outp[43] = (int)((uint)((w9 >> 26) & 0x3FFF) + b);
-            outp[44] = (int)((uint)((w9 >> 40) & 0x3FFF) + b);
-            outp[45] = (int)((uint)((w9 >> 54 | w10 << 10) & 0x3FFF) + b);
-            outp[46] = (int)((uint)((w10 >> 4) & 0x3FFF) + b);
-            outp[47] = (int)((uint)((w10 >> 18) & 0x3FFF) + b);
-            outp[48] = (int)((uint)((w10 >> 32) & 0x3FFF) + b);
-            outp[49] = (int)((uint)((w10 >> 46) & 0x3FFF) + b);
-            outp[50] = (int)((uint)((w10 >> 60 | w11 << 4) & 0x3FFF) + b);
-            outp[51] = (int)((uint)((w11 >> 10) & 0x3FFF) + b);
-            outp[52] = (int)((uint)((w11 >> 24) & 0x3FFF) + b);
-            outp[53] = (int)((uint)((w11 >> 38) & 0x3FFF) + b);
-            outp[54] = (int)((uint)((w11 >> 52 | w12 << 12) & 0x3FFF) + b);
-            outp[55] = (int)((uint)((w12 >> 2) & 0x3FFF) + b);
-            outp[56] = (int)((uint)((w12 >> 16) & 0x3FFF) + b);
-            outp[57] = (int)((uint)((w12 >> 30) & 0x3FFF) + b);
-            outp[58] = (int)((uint)((w12 >> 44) & 0x3FFF) + b);
-            outp[59] = (int)((uint)((w12 >> 58 | w13 << 6) & 0x3FFF) + b);
-            outp[60] = (int)((uint)((w13 >> 8) & 0x3FFF) + b);
-            outp[61] = (int)((uint)((w13 >> 22) & 0x3FFF) + b);
-            outp[62] = (int)((uint)((w13 >> 36) & 0x3FFF) + b);
-            outp[63] = (int)((uint)((w13 >> 50) & 0x3FFF) + b);
+            { ulong x = w0; o[0] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w0 >> 28); o[1] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w0 >> 56 | w1 << 8); o[2] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w1 >> 20); o[3] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w1 >> 48 | w2 << 16); o[4] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w2 >> 12); o[5] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w2 >> 40 | w3 << 24); o[6] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w3 >> 4); o[7] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w3 >> 32); o[8] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w3 >> 60 | w4 << 4); o[9] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w4 >> 24); o[10] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w4 >> 52 | w5 << 12); o[11] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w5 >> 16); o[12] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w5 >> 44 | w6 << 20); o[13] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w6 >> 8); o[14] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w6 >> 36); o[15] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = w7; o[16] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w7 >> 28); o[17] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w7 >> 56 | w8 << 8); o[18] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w8 >> 20); o[19] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w8 >> 48 | w9 << 16); o[20] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w9 >> 12); o[21] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w9 >> 40 | w10 << 24); o[22] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w10 >> 4); o[23] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w10 >> 32); o[24] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w10 >> 60 | w11 << 4); o[25] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w11 >> 24); o[26] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w11 >> 52 | w12 << 12); o[27] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w12 >> 16); o[28] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w12 >> 44 | w13 << 20); o[29] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w13 >> 8); o[30] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
+            { ulong x = (w13 >> 36); o[31] = (x & 0x3FFF | x << 18 & 0x3FFF00000000) + bb; }
         }
     }
-    static void Unpack15(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 15, outp += 64) {
+    static void Unpack15(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 15) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14];
-            outp[0] = (int)((uint)(w0 & 0x7FFF) + b);
-            outp[1] = (int)((uint)((w0 >> 15) & 0x7FFF) + b);
-            outp[2] = (int)((uint)((w0 >> 30) & 0x7FFF) + b);
-            outp[3] = (int)((uint)((w0 >> 45) & 0x7FFF) + b);
-            outp[4] = (int)((uint)((w0 >> 60 | w1 << 4) & 0x7FFF) + b);
-            outp[5] = (int)((uint)((w1 >> 11) & 0x7FFF) + b);
-            outp[6] = (int)((uint)((w1 >> 26) & 0x7FFF) + b);
-            outp[7] = (int)((uint)((w1 >> 41) & 0x7FFF) + b);
-            outp[8] = (int)((uint)((w1 >> 56 | w2 << 8) & 0x7FFF) + b);
-            outp[9] = (int)((uint)((w2 >> 7) & 0x7FFF) + b);
-            outp[10] = (int)((uint)((w2 >> 22) & 0x7FFF) + b);
-            outp[11] = (int)((uint)((w2 >> 37) & 0x7FFF) + b);
-            outp[12] = (int)((uint)((w2 >> 52 | w3 << 12) & 0x7FFF) + b);
-            outp[13] = (int)((uint)((w3 >> 3) & 0x7FFF) + b);
-            outp[14] = (int)((uint)((w3 >> 18) & 0x7FFF) + b);
-            outp[15] = (int)((uint)((w3 >> 33) & 0x7FFF) + b);
-            outp[16] = (int)((uint)((w3 >> 48) & 0x7FFF) + b);
-            outp[17] = (int)((uint)((w3 >> 63 | w4 << 1) & 0x7FFF) + b);
-            outp[18] = (int)((uint)((w4 >> 14) & 0x7FFF) + b);
-            outp[19] = (int)((uint)((w4 >> 29) & 0x7FFF) + b);
-            outp[20] = (int)((uint)((w4 >> 44) & 0x7FFF) + b);
-            outp[21] = (int)((uint)((w4 >> 59 | w5 << 5) & 0x7FFF) + b);
-            outp[22] = (int)((uint)((w5 >> 10) & 0x7FFF) + b);
-            outp[23] = (int)((uint)((w5 >> 25) & 0x7FFF) + b);
-            outp[24] = (int)((uint)((w5 >> 40) & 0x7FFF) + b);
-            outp[25] = (int)((uint)((w5 >> 55 | w6 << 9) & 0x7FFF) + b);
-            outp[26] = (int)((uint)((w6 >> 6) & 0x7FFF) + b);
-            outp[27] = (int)((uint)((w6 >> 21) & 0x7FFF) + b);
-            outp[28] = (int)((uint)((w6 >> 36) & 0x7FFF) + b);
-            outp[29] = (int)((uint)((w6 >> 51 | w7 << 13) & 0x7FFF) + b);
-            outp[30] = (int)((uint)((w7 >> 2) & 0x7FFF) + b);
-            outp[31] = (int)((uint)((w7 >> 17) & 0x7FFF) + b);
-            outp[32] = (int)((uint)((w7 >> 32) & 0x7FFF) + b);
-            outp[33] = (int)((uint)((w7 >> 47) & 0x7FFF) + b);
-            outp[34] = (int)((uint)((w7 >> 62 | w8 << 2) & 0x7FFF) + b);
-            outp[35] = (int)((uint)((w8 >> 13) & 0x7FFF) + b);
-            outp[36] = (int)((uint)((w8 >> 28) & 0x7FFF) + b);
-            outp[37] = (int)((uint)((w8 >> 43) & 0x7FFF) + b);
-            outp[38] = (int)((uint)((w8 >> 58 | w9 << 6) & 0x7FFF) + b);
-            outp[39] = (int)((uint)((w9 >> 9) & 0x7FFF) + b);
-            outp[40] = (int)((uint)((w9 >> 24) & 0x7FFF) + b);
-            outp[41] = (int)((uint)((w9 >> 39) & 0x7FFF) + b);
-            outp[42] = (int)((uint)((w9 >> 54 | w10 << 10) & 0x7FFF) + b);
-            outp[43] = (int)((uint)((w10 >> 5) & 0x7FFF) + b);
-            outp[44] = (int)((uint)((w10 >> 20) & 0x7FFF) + b);
-            outp[45] = (int)((uint)((w10 >> 35) & 0x7FFF) + b);
-            outp[46] = (int)((uint)((w10 >> 50 | w11 << 14) & 0x7FFF) + b);
-            outp[47] = (int)((uint)((w11 >> 1) & 0x7FFF) + b);
-            outp[48] = (int)((uint)((w11 >> 16) & 0x7FFF) + b);
-            outp[49] = (int)((uint)((w11 >> 31) & 0x7FFF) + b);
-            outp[50] = (int)((uint)((w11 >> 46) & 0x7FFF) + b);
-            outp[51] = (int)((uint)((w11 >> 61 | w12 << 3) & 0x7FFF) + b);
-            outp[52] = (int)((uint)((w12 >> 12) & 0x7FFF) + b);
-            outp[53] = (int)((uint)((w12 >> 27) & 0x7FFF) + b);
-            outp[54] = (int)((uint)((w12 >> 42) & 0x7FFF) + b);
-            outp[55] = (int)((uint)((w12 >> 57 | w13 << 7) & 0x7FFF) + b);
-            outp[56] = (int)((uint)((w13 >> 8) & 0x7FFF) + b);
-            outp[57] = (int)((uint)((w13 >> 23) & 0x7FFF) + b);
-            outp[58] = (int)((uint)((w13 >> 38) & 0x7FFF) + b);
-            outp[59] = (int)((uint)((w13 >> 53 | w14 << 11) & 0x7FFF) + b);
-            outp[60] = (int)((uint)((w14 >> 4) & 0x7FFF) + b);
-            outp[61] = (int)((uint)((w14 >> 19) & 0x7FFF) + b);
-            outp[62] = (int)((uint)((w14 >> 34) & 0x7FFF) + b);
-            outp[63] = (int)((uint)((w14 >> 49) & 0x7FFF) + b);
+            { ulong x = w0; o[0] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w0 >> 30); o[1] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w0 >> 60 | w1 << 4); o[2] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w1 >> 26); o[3] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w1 >> 56 | w2 << 8); o[4] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w2 >> 22); o[5] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w2 >> 52 | w3 << 12); o[6] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w3 >> 18); o[7] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w3 >> 48 | w4 << 16); o[8] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w4 >> 14); o[9] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w4 >> 44 | w5 << 20); o[10] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w5 >> 10); o[11] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w5 >> 40 | w6 << 24); o[12] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w6 >> 6); o[13] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w6 >> 36 | w7 << 28); o[14] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w7 >> 2); o[15] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w7 >> 32); o[16] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w7 >> 62 | w8 << 2); o[17] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w8 >> 28); o[18] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w8 >> 58 | w9 << 6); o[19] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w9 >> 24); o[20] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w9 >> 54 | w10 << 10); o[21] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w10 >> 20); o[22] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w10 >> 50 | w11 << 14); o[23] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w11 >> 16); o[24] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w11 >> 46 | w12 << 18); o[25] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w12 >> 12); o[26] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w12 >> 42 | w13 << 22); o[27] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w13 >> 8); o[28] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w13 >> 38 | w14 << 26); o[29] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w14 >> 4); o[30] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
+            { ulong x = (w14 >> 34); o[31] = (x & 0x7FFF | x << 17 & 0x7FFF00000000) + bb; }
         }
     }
-    static void Unpack16(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 16, outp += 64) {
+    static void Unpack16(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 16) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15];
-            outp[0] = (int)((uint)(w0 & 0xFFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 16) & 0xFFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 32) & 0xFFFF) + b);
-            outp[3] = (int)((uint)((w0 >> 48) & 0xFFFF) + b);
-            outp[4] = (int)((uint)(w1 & 0xFFFF) + b);
-            outp[5] = (int)((uint)((w1 >> 16) & 0xFFFF) + b);
-            outp[6] = (int)((uint)((w1 >> 32) & 0xFFFF) + b);
-            outp[7] = (int)((uint)((w1 >> 48) & 0xFFFF) + b);
-            outp[8] = (int)((uint)(w2 & 0xFFFF) + b);
-            outp[9] = (int)((uint)((w2 >> 16) & 0xFFFF) + b);
-            outp[10] = (int)((uint)((w2 >> 32) & 0xFFFF) + b);
-            outp[11] = (int)((uint)((w2 >> 48) & 0xFFFF) + b);
-            outp[12] = (int)((uint)(w3 & 0xFFFF) + b);
-            outp[13] = (int)((uint)((w3 >> 16) & 0xFFFF) + b);
-            outp[14] = (int)((uint)((w3 >> 32) & 0xFFFF) + b);
-            outp[15] = (int)((uint)((w3 >> 48) & 0xFFFF) + b);
-            outp[16] = (int)((uint)(w4 & 0xFFFF) + b);
-            outp[17] = (int)((uint)((w4 >> 16) & 0xFFFF) + b);
-            outp[18] = (int)((uint)((w4 >> 32) & 0xFFFF) + b);
-            outp[19] = (int)((uint)((w4 >> 48) & 0xFFFF) + b);
-            outp[20] = (int)((uint)(w5 & 0xFFFF) + b);
-            outp[21] = (int)((uint)((w5 >> 16) & 0xFFFF) + b);
-            outp[22] = (int)((uint)((w5 >> 32) & 0xFFFF) + b);
-            outp[23] = (int)((uint)((w5 >> 48) & 0xFFFF) + b);
-            outp[24] = (int)((uint)(w6 & 0xFFFF) + b);
-            outp[25] = (int)((uint)((w6 >> 16) & 0xFFFF) + b);
-            outp[26] = (int)((uint)((w6 >> 32) & 0xFFFF) + b);
-            outp[27] = (int)((uint)((w6 >> 48) & 0xFFFF) + b);
-            outp[28] = (int)((uint)(w7 & 0xFFFF) + b);
-            outp[29] = (int)((uint)((w7 >> 16) & 0xFFFF) + b);
-            outp[30] = (int)((uint)((w7 >> 32) & 0xFFFF) + b);
-            outp[31] = (int)((uint)((w7 >> 48) & 0xFFFF) + b);
-            outp[32] = (int)((uint)(w8 & 0xFFFF) + b);
-            outp[33] = (int)((uint)((w8 >> 16) & 0xFFFF) + b);
-            outp[34] = (int)((uint)((w8 >> 32) & 0xFFFF) + b);
-            outp[35] = (int)((uint)((w8 >> 48) & 0xFFFF) + b);
-            outp[36] = (int)((uint)(w9 & 0xFFFF) + b);
-            outp[37] = (int)((uint)((w9 >> 16) & 0xFFFF) + b);
-            outp[38] = (int)((uint)((w9 >> 32) & 0xFFFF) + b);
-            outp[39] = (int)((uint)((w9 >> 48) & 0xFFFF) + b);
-            outp[40] = (int)((uint)(w10 & 0xFFFF) + b);
-            outp[41] = (int)((uint)((w10 >> 16) & 0xFFFF) + b);
-            outp[42] = (int)((uint)((w10 >> 32) & 0xFFFF) + b);
-            outp[43] = (int)((uint)((w10 >> 48) & 0xFFFF) + b);
-            outp[44] = (int)((uint)(w11 & 0xFFFF) + b);
-            outp[45] = (int)((uint)((w11 >> 16) & 0xFFFF) + b);
-            outp[46] = (int)((uint)((w11 >> 32) & 0xFFFF) + b);
-            outp[47] = (int)((uint)((w11 >> 48) & 0xFFFF) + b);
-            outp[48] = (int)((uint)(w12 & 0xFFFF) + b);
-            outp[49] = (int)((uint)((w12 >> 16) & 0xFFFF) + b);
-            outp[50] = (int)((uint)((w12 >> 32) & 0xFFFF) + b);
-            outp[51] = (int)((uint)((w12 >> 48) & 0xFFFF) + b);
-            outp[52] = (int)((uint)(w13 & 0xFFFF) + b);
-            outp[53] = (int)((uint)((w13 >> 16) & 0xFFFF) + b);
-            outp[54] = (int)((uint)((w13 >> 32) & 0xFFFF) + b);
-            outp[55] = (int)((uint)((w13 >> 48) & 0xFFFF) + b);
-            outp[56] = (int)((uint)(w14 & 0xFFFF) + b);
-            outp[57] = (int)((uint)((w14 >> 16) & 0xFFFF) + b);
-            outp[58] = (int)((uint)((w14 >> 32) & 0xFFFF) + b);
-            outp[59] = (int)((uint)((w14 >> 48) & 0xFFFF) + b);
-            outp[60] = (int)((uint)(w15 & 0xFFFF) + b);
-            outp[61] = (int)((uint)((w15 >> 16) & 0xFFFF) + b);
-            outp[62] = (int)((uint)((w15 >> 32) & 0xFFFF) + b);
-            outp[63] = (int)((uint)((w15 >> 48) & 0xFFFF) + b);
+            { ulong x = w0; o[0] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w0 >> 32); o[1] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = w1; o[2] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w1 >> 32); o[3] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = w2; o[4] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w2 >> 32); o[5] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = w3; o[6] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w3 >> 32); o[7] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = w4; o[8] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w4 >> 32); o[9] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = w5; o[10] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w5 >> 32); o[11] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = w6; o[12] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w6 >> 32); o[13] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = w7; o[14] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w7 >> 32); o[15] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = w8; o[16] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w8 >> 32); o[17] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = w9; o[18] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w9 >> 32); o[19] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = w10; o[20] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w10 >> 32); o[21] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = w11; o[22] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w11 >> 32); o[23] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = w12; o[24] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w12 >> 32); o[25] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = w13; o[26] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w13 >> 32); o[27] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = w14; o[28] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w14 >> 32); o[29] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = w15; o[30] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
+            { ulong x = (w15 >> 32); o[31] = (x & 0xFFFF | x << 16 & 0xFFFF00000000) + bb; }
         }
     }
-    static void Unpack17(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 17, outp += 64) {
+    static void Unpack17(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 17) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16];
-            outp[0] = (int)((uint)(w0 & 0x1FFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 17) & 0x1FFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 34) & 0x1FFFF) + b);
-            outp[3] = (int)((uint)((w0 >> 51 | w1 << 13) & 0x1FFFF) + b);
-            outp[4] = (int)((uint)((w1 >> 4) & 0x1FFFF) + b);
-            outp[5] = (int)((uint)((w1 >> 21) & 0x1FFFF) + b);
-            outp[6] = (int)((uint)((w1 >> 38) & 0x1FFFF) + b);
-            outp[7] = (int)((uint)((w1 >> 55 | w2 << 9) & 0x1FFFF) + b);
-            outp[8] = (int)((uint)((w2 >> 8) & 0x1FFFF) + b);
-            outp[9] = (int)((uint)((w2 >> 25) & 0x1FFFF) + b);
-            outp[10] = (int)((uint)((w2 >> 42) & 0x1FFFF) + b);
-            outp[11] = (int)((uint)((w2 >> 59 | w3 << 5) & 0x1FFFF) + b);
-            outp[12] = (int)((uint)((w3 >> 12) & 0x1FFFF) + b);
-            outp[13] = (int)((uint)((w3 >> 29) & 0x1FFFF) + b);
-            outp[14] = (int)((uint)((w3 >> 46) & 0x1FFFF) + b);
-            outp[15] = (int)((uint)((w3 >> 63 | w4 << 1) & 0x1FFFF) + b);
-            outp[16] = (int)((uint)((w4 >> 16) & 0x1FFFF) + b);
-            outp[17] = (int)((uint)((w4 >> 33) & 0x1FFFF) + b);
-            outp[18] = (int)((uint)((w4 >> 50 | w5 << 14) & 0x1FFFF) + b);
-            outp[19] = (int)((uint)((w5 >> 3) & 0x1FFFF) + b);
-            outp[20] = (int)((uint)((w5 >> 20) & 0x1FFFF) + b);
-            outp[21] = (int)((uint)((w5 >> 37) & 0x1FFFF) + b);
-            outp[22] = (int)((uint)((w5 >> 54 | w6 << 10) & 0x1FFFF) + b);
-            outp[23] = (int)((uint)((w6 >> 7) & 0x1FFFF) + b);
-            outp[24] = (int)((uint)((w6 >> 24) & 0x1FFFF) + b);
-            outp[25] = (int)((uint)((w6 >> 41) & 0x1FFFF) + b);
-            outp[26] = (int)((uint)((w6 >> 58 | w7 << 6) & 0x1FFFF) + b);
-            outp[27] = (int)((uint)((w7 >> 11) & 0x1FFFF) + b);
-            outp[28] = (int)((uint)((w7 >> 28) & 0x1FFFF) + b);
-            outp[29] = (int)((uint)((w7 >> 45) & 0x1FFFF) + b);
-            outp[30] = (int)((uint)((w7 >> 62 | w8 << 2) & 0x1FFFF) + b);
-            outp[31] = (int)((uint)((w8 >> 15) & 0x1FFFF) + b);
-            outp[32] = (int)((uint)((w8 >> 32) & 0x1FFFF) + b);
-            outp[33] = (int)((uint)((w8 >> 49 | w9 << 15) & 0x1FFFF) + b);
-            outp[34] = (int)((uint)((w9 >> 2) & 0x1FFFF) + b);
-            outp[35] = (int)((uint)((w9 >> 19) & 0x1FFFF) + b);
-            outp[36] = (int)((uint)((w9 >> 36) & 0x1FFFF) + b);
-            outp[37] = (int)((uint)((w9 >> 53 | w10 << 11) & 0x1FFFF) + b);
-            outp[38] = (int)((uint)((w10 >> 6) & 0x1FFFF) + b);
-            outp[39] = (int)((uint)((w10 >> 23) & 0x1FFFF) + b);
-            outp[40] = (int)((uint)((w10 >> 40) & 0x1FFFF) + b);
-            outp[41] = (int)((uint)((w10 >> 57 | w11 << 7) & 0x1FFFF) + b);
-            outp[42] = (int)((uint)((w11 >> 10) & 0x1FFFF) + b);
-            outp[43] = (int)((uint)((w11 >> 27) & 0x1FFFF) + b);
-            outp[44] = (int)((uint)((w11 >> 44) & 0x1FFFF) + b);
-            outp[45] = (int)((uint)((w11 >> 61 | w12 << 3) & 0x1FFFF) + b);
-            outp[46] = (int)((uint)((w12 >> 14) & 0x1FFFF) + b);
-            outp[47] = (int)((uint)((w12 >> 31) & 0x1FFFF) + b);
-            outp[48] = (int)((uint)((w12 >> 48 | w13 << 16) & 0x1FFFF) + b);
-            outp[49] = (int)((uint)((w13 >> 1) & 0x1FFFF) + b);
-            outp[50] = (int)((uint)((w13 >> 18) & 0x1FFFF) + b);
-            outp[51] = (int)((uint)((w13 >> 35) & 0x1FFFF) + b);
-            outp[52] = (int)((uint)((w13 >> 52 | w14 << 12) & 0x1FFFF) + b);
-            outp[53] = (int)((uint)((w14 >> 5) & 0x1FFFF) + b);
-            outp[54] = (int)((uint)((w14 >> 22) & 0x1FFFF) + b);
-            outp[55] = (int)((uint)((w14 >> 39) & 0x1FFFF) + b);
-            outp[56] = (int)((uint)((w14 >> 56 | w15 << 8) & 0x1FFFF) + b);
-            outp[57] = (int)((uint)((w15 >> 9) & 0x1FFFF) + b);
-            outp[58] = (int)((uint)((w15 >> 26) & 0x1FFFF) + b);
-            outp[59] = (int)((uint)((w15 >> 43) & 0x1FFFF) + b);
-            outp[60] = (int)((uint)((w15 >> 60 | w16 << 4) & 0x1FFFF) + b);
-            outp[61] = (int)((uint)((w16 >> 13) & 0x1FFFF) + b);
-            outp[62] = (int)((uint)((w16 >> 30) & 0x1FFFF) + b);
-            outp[63] = (int)((uint)((w16 >> 47) & 0x1FFFF) + b);
+            { ulong x = w0; o[0] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w0 >> 34 | w1 << 30); o[1] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w1 >> 4); o[2] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w1 >> 38 | w2 << 26); o[3] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w2 >> 8); o[4] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w2 >> 42 | w3 << 22); o[5] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w3 >> 12); o[6] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w3 >> 46 | w4 << 18); o[7] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w4 >> 16); o[8] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w4 >> 50 | w5 << 14); o[9] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w5 >> 20); o[10] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w5 >> 54 | w6 << 10); o[11] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w6 >> 24); o[12] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w6 >> 58 | w7 << 6); o[13] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w7 >> 28); o[14] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w7 >> 62 | w8 << 2); o[15] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w8 >> 32 | w9 << 32); o[16] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w9 >> 2); o[17] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w9 >> 36 | w10 << 28); o[18] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w10 >> 6); o[19] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w10 >> 40 | w11 << 24); o[20] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w11 >> 10); o[21] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w11 >> 44 | w12 << 20); o[22] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w12 >> 14); o[23] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w12 >> 48 | w13 << 16); o[24] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w13 >> 18); o[25] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w13 >> 52 | w14 << 12); o[26] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w14 >> 22); o[27] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w14 >> 56 | w15 << 8); o[28] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w15 >> 26); o[29] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w15 >> 60 | w16 << 4); o[30] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
+            { ulong x = (w16 >> 30); o[31] = (x & 0x1FFFF | x << 15 & 0x1FFFF00000000) + bb; }
         }
     }
-    static void Unpack18(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 18, outp += 64) {
+    static void Unpack18(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 18) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16], w17 = inp[17];
-            outp[0] = (int)((uint)(w0 & 0x3FFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 18) & 0x3FFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 36) & 0x3FFFF) + b);
-            outp[3] = (int)((uint)((w0 >> 54 | w1 << 10) & 0x3FFFF) + b);
-            outp[4] = (int)((uint)((w1 >> 8) & 0x3FFFF) + b);
-            outp[5] = (int)((uint)((w1 >> 26) & 0x3FFFF) + b);
-            outp[6] = (int)((uint)((w1 >> 44) & 0x3FFFF) + b);
-            outp[7] = (int)((uint)((w1 >> 62 | w2 << 2) & 0x3FFFF) + b);
-            outp[8] = (int)((uint)((w2 >> 16) & 0x3FFFF) + b);
-            outp[9] = (int)((uint)((w2 >> 34) & 0x3FFFF) + b);
-            outp[10] = (int)((uint)((w2 >> 52 | w3 << 12) & 0x3FFFF) + b);
-            outp[11] = (int)((uint)((w3 >> 6) & 0x3FFFF) + b);
-            outp[12] = (int)((uint)((w3 >> 24) & 0x3FFFF) + b);
-            outp[13] = (int)((uint)((w3 >> 42) & 0x3FFFF) + b);
-            outp[14] = (int)((uint)((w3 >> 60 | w4 << 4) & 0x3FFFF) + b);
-            outp[15] = (int)((uint)((w4 >> 14) & 0x3FFFF) + b);
-            outp[16] = (int)((uint)((w4 >> 32) & 0x3FFFF) + b);
-            outp[17] = (int)((uint)((w4 >> 50 | w5 << 14) & 0x3FFFF) + b);
-            outp[18] = (int)((uint)((w5 >> 4) & 0x3FFFF) + b);
-            outp[19] = (int)((uint)((w5 >> 22) & 0x3FFFF) + b);
-            outp[20] = (int)((uint)((w5 >> 40) & 0x3FFFF) + b);
-            outp[21] = (int)((uint)((w5 >> 58 | w6 << 6) & 0x3FFFF) + b);
-            outp[22] = (int)((uint)((w6 >> 12) & 0x3FFFF) + b);
-            outp[23] = (int)((uint)((w6 >> 30) & 0x3FFFF) + b);
-            outp[24] = (int)((uint)((w6 >> 48 | w7 << 16) & 0x3FFFF) + b);
-            outp[25] = (int)((uint)((w7 >> 2) & 0x3FFFF) + b);
-            outp[26] = (int)((uint)((w7 >> 20) & 0x3FFFF) + b);
-            outp[27] = (int)((uint)((w7 >> 38) & 0x3FFFF) + b);
-            outp[28] = (int)((uint)((w7 >> 56 | w8 << 8) & 0x3FFFF) + b);
-            outp[29] = (int)((uint)((w8 >> 10) & 0x3FFFF) + b);
-            outp[30] = (int)((uint)((w8 >> 28) & 0x3FFFF) + b);
-            outp[31] = (int)((uint)((w8 >> 46) & 0x3FFFF) + b);
-            outp[32] = (int)((uint)(w9 & 0x3FFFF) + b);
-            outp[33] = (int)((uint)((w9 >> 18) & 0x3FFFF) + b);
-            outp[34] = (int)((uint)((w9 >> 36) & 0x3FFFF) + b);
-            outp[35] = (int)((uint)((w9 >> 54 | w10 << 10) & 0x3FFFF) + b);
-            outp[36] = (int)((uint)((w10 >> 8) & 0x3FFFF) + b);
-            outp[37] = (int)((uint)((w10 >> 26) & 0x3FFFF) + b);
-            outp[38] = (int)((uint)((w10 >> 44) & 0x3FFFF) + b);
-            outp[39] = (int)((uint)((w10 >> 62 | w11 << 2) & 0x3FFFF) + b);
-            outp[40] = (int)((uint)((w11 >> 16) & 0x3FFFF) + b);
-            outp[41] = (int)((uint)((w11 >> 34) & 0x3FFFF) + b);
-            outp[42] = (int)((uint)((w11 >> 52 | w12 << 12) & 0x3FFFF) + b);
-            outp[43] = (int)((uint)((w12 >> 6) & 0x3FFFF) + b);
-            outp[44] = (int)((uint)((w12 >> 24) & 0x3FFFF) + b);
-            outp[45] = (int)((uint)((w12 >> 42) & 0x3FFFF) + b);
-            outp[46] = (int)((uint)((w12 >> 60 | w13 << 4) & 0x3FFFF) + b);
-            outp[47] = (int)((uint)((w13 >> 14) & 0x3FFFF) + b);
-            outp[48] = (int)((uint)((w13 >> 32) & 0x3FFFF) + b);
-            outp[49] = (int)((uint)((w13 >> 50 | w14 << 14) & 0x3FFFF) + b);
-            outp[50] = (int)((uint)((w14 >> 4) & 0x3FFFF) + b);
-            outp[51] = (int)((uint)((w14 >> 22) & 0x3FFFF) + b);
-            outp[52] = (int)((uint)((w14 >> 40) & 0x3FFFF) + b);
-            outp[53] = (int)((uint)((w14 >> 58 | w15 << 6) & 0x3FFFF) + b);
-            outp[54] = (int)((uint)((w15 >> 12) & 0x3FFFF) + b);
-            outp[55] = (int)((uint)((w15 >> 30) & 0x3FFFF) + b);
-            outp[56] = (int)((uint)((w15 >> 48 | w16 << 16) & 0x3FFFF) + b);
-            outp[57] = (int)((uint)((w16 >> 2) & 0x3FFFF) + b);
-            outp[58] = (int)((uint)((w16 >> 20) & 0x3FFFF) + b);
-            outp[59] = (int)((uint)((w16 >> 38) & 0x3FFFF) + b);
-            outp[60] = (int)((uint)((w16 >> 56 | w17 << 8) & 0x3FFFF) + b);
-            outp[61] = (int)((uint)((w17 >> 10) & 0x3FFFF) + b);
-            outp[62] = (int)((uint)((w17 >> 28) & 0x3FFFF) + b);
-            outp[63] = (int)((uint)((w17 >> 46) & 0x3FFFF) + b);
+            { ulong x = w0; o[0] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w0 >> 36 | w1 << 28); o[1] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w1 >> 8); o[2] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w1 >> 44 | w2 << 20); o[3] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w2 >> 16); o[4] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w2 >> 52 | w3 << 12); o[5] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w3 >> 24); o[6] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w3 >> 60 | w4 << 4); o[7] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w4 >> 32 | w5 << 32); o[8] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w5 >> 4); o[9] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w5 >> 40 | w6 << 24); o[10] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w6 >> 12); o[11] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w6 >> 48 | w7 << 16); o[12] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w7 >> 20); o[13] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w7 >> 56 | w8 << 8); o[14] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w8 >> 28); o[15] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = w9; o[16] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w9 >> 36 | w10 << 28); o[17] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w10 >> 8); o[18] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w10 >> 44 | w11 << 20); o[19] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w11 >> 16); o[20] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w11 >> 52 | w12 << 12); o[21] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w12 >> 24); o[22] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w12 >> 60 | w13 << 4); o[23] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w13 >> 32 | w14 << 32); o[24] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w14 >> 4); o[25] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w14 >> 40 | w15 << 24); o[26] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w15 >> 12); o[27] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w15 >> 48 | w16 << 16); o[28] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w16 >> 20); o[29] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w16 >> 56 | w17 << 8); o[30] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
+            { ulong x = (w17 >> 28); o[31] = (x & 0x3FFFF | x << 14 & 0x3FFFF00000000) + bb; }
         }
     }
-    static void Unpack19(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 19, outp += 64) {
+    static void Unpack19(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 19) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16], w17 = inp[17], w18 = inp[18];
-            outp[0] = (int)((uint)(w0 & 0x7FFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 19) & 0x7FFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 38) & 0x7FFFF) + b);
-            outp[3] = (int)((uint)((w0 >> 57 | w1 << 7) & 0x7FFFF) + b);
-            outp[4] = (int)((uint)((w1 >> 12) & 0x7FFFF) + b);
-            outp[5] = (int)((uint)((w1 >> 31) & 0x7FFFF) + b);
-            outp[6] = (int)((uint)((w1 >> 50 | w2 << 14) & 0x7FFFF) + b);
-            outp[7] = (int)((uint)((w2 >> 5) & 0x7FFFF) + b);
-            outp[8] = (int)((uint)((w2 >> 24) & 0x7FFFF) + b);
-            outp[9] = (int)((uint)((w2 >> 43) & 0x7FFFF) + b);
-            outp[10] = (int)((uint)((w2 >> 62 | w3 << 2) & 0x7FFFF) + b);
-            outp[11] = (int)((uint)((w3 >> 17) & 0x7FFFF) + b);
-            outp[12] = (int)((uint)((w3 >> 36) & 0x7FFFF) + b);
-            outp[13] = (int)((uint)((w3 >> 55 | w4 << 9) & 0x7FFFF) + b);
-            outp[14] = (int)((uint)((w4 >> 10) & 0x7FFFF) + b);
-            outp[15] = (int)((uint)((w4 >> 29) & 0x7FFFF) + b);
-            outp[16] = (int)((uint)((w4 >> 48 | w5 << 16) & 0x7FFFF) + b);
-            outp[17] = (int)((uint)((w5 >> 3) & 0x7FFFF) + b);
-            outp[18] = (int)((uint)((w5 >> 22) & 0x7FFFF) + b);
-            outp[19] = (int)((uint)((w5 >> 41) & 0x7FFFF) + b);
-            outp[20] = (int)((uint)((w5 >> 60 | w6 << 4) & 0x7FFFF) + b);
-            outp[21] = (int)((uint)((w6 >> 15) & 0x7FFFF) + b);
-            outp[22] = (int)((uint)((w6 >> 34) & 0x7FFFF) + b);
-            outp[23] = (int)((uint)((w6 >> 53 | w7 << 11) & 0x7FFFF) + b);
-            outp[24] = (int)((uint)((w7 >> 8) & 0x7FFFF) + b);
-            outp[25] = (int)((uint)((w7 >> 27) & 0x7FFFF) + b);
-            outp[26] = (int)((uint)((w7 >> 46 | w8 << 18) & 0x7FFFF) + b);
-            outp[27] = (int)((uint)((w8 >> 1) & 0x7FFFF) + b);
-            outp[28] = (int)((uint)((w8 >> 20) & 0x7FFFF) + b);
-            outp[29] = (int)((uint)((w8 >> 39) & 0x7FFFF) + b);
-            outp[30] = (int)((uint)((w8 >> 58 | w9 << 6) & 0x7FFFF) + b);
-            outp[31] = (int)((uint)((w9 >> 13) & 0x7FFFF) + b);
-            outp[32] = (int)((uint)((w9 >> 32) & 0x7FFFF) + b);
-            outp[33] = (int)((uint)((w9 >> 51 | w10 << 13) & 0x7FFFF) + b);
-            outp[34] = (int)((uint)((w10 >> 6) & 0x7FFFF) + b);
-            outp[35] = (int)((uint)((w10 >> 25) & 0x7FFFF) + b);
-            outp[36] = (int)((uint)((w10 >> 44) & 0x7FFFF) + b);
-            outp[37] = (int)((uint)((w10 >> 63 | w11 << 1) & 0x7FFFF) + b);
-            outp[38] = (int)((uint)((w11 >> 18) & 0x7FFFF) + b);
-            outp[39] = (int)((uint)((w11 >> 37) & 0x7FFFF) + b);
-            outp[40] = (int)((uint)((w11 >> 56 | w12 << 8) & 0x7FFFF) + b);
-            outp[41] = (int)((uint)((w12 >> 11) & 0x7FFFF) + b);
-            outp[42] = (int)((uint)((w12 >> 30) & 0x7FFFF) + b);
-            outp[43] = (int)((uint)((w12 >> 49 | w13 << 15) & 0x7FFFF) + b);
-            outp[44] = (int)((uint)((w13 >> 4) & 0x7FFFF) + b);
-            outp[45] = (int)((uint)((w13 >> 23) & 0x7FFFF) + b);
-            outp[46] = (int)((uint)((w13 >> 42) & 0x7FFFF) + b);
-            outp[47] = (int)((uint)((w13 >> 61 | w14 << 3) & 0x7FFFF) + b);
-            outp[48] = (int)((uint)((w14 >> 16) & 0x7FFFF) + b);
-            outp[49] = (int)((uint)((w14 >> 35) & 0x7FFFF) + b);
-            outp[50] = (int)((uint)((w14 >> 54 | w15 << 10) & 0x7FFFF) + b);
-            outp[51] = (int)((uint)((w15 >> 9) & 0x7FFFF) + b);
-            outp[52] = (int)((uint)((w15 >> 28) & 0x7FFFF) + b);
-            outp[53] = (int)((uint)((w15 >> 47 | w16 << 17) & 0x7FFFF) + b);
-            outp[54] = (int)((uint)((w16 >> 2) & 0x7FFFF) + b);
-            outp[55] = (int)((uint)((w16 >> 21) & 0x7FFFF) + b);
-            outp[56] = (int)((uint)((w16 >> 40) & 0x7FFFF) + b);
-            outp[57] = (int)((uint)((w16 >> 59 | w17 << 5) & 0x7FFFF) + b);
-            outp[58] = (int)((uint)((w17 >> 14) & 0x7FFFF) + b);
-            outp[59] = (int)((uint)((w17 >> 33) & 0x7FFFF) + b);
-            outp[60] = (int)((uint)((w17 >> 52 | w18 << 12) & 0x7FFFF) + b);
-            outp[61] = (int)((uint)((w18 >> 7) & 0x7FFFF) + b);
-            outp[62] = (int)((uint)((w18 >> 26) & 0x7FFFF) + b);
-            outp[63] = (int)((uint)((w18 >> 45) & 0x7FFFF) + b);
+            { ulong x = w0; o[0] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w0 >> 38 | w1 << 26); o[1] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w1 >> 12); o[2] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w1 >> 50 | w2 << 14); o[3] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w2 >> 24); o[4] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w2 >> 62 | w3 << 2); o[5] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w3 >> 36 | w4 << 28); o[6] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w4 >> 10); o[7] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w4 >> 48 | w5 << 16); o[8] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w5 >> 22); o[9] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w5 >> 60 | w6 << 4); o[10] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w6 >> 34 | w7 << 30); o[11] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w7 >> 8); o[12] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w7 >> 46 | w8 << 18); o[13] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w8 >> 20); o[14] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w8 >> 58 | w9 << 6); o[15] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w9 >> 32 | w10 << 32); o[16] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w10 >> 6); o[17] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w10 >> 44 | w11 << 20); o[18] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w11 >> 18); o[19] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w11 >> 56 | w12 << 8); o[20] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w12 >> 30 | w13 << 34); o[21] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w13 >> 4); o[22] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w13 >> 42 | w14 << 22); o[23] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w14 >> 16); o[24] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w14 >> 54 | w15 << 10); o[25] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w15 >> 28 | w16 << 36); o[26] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w16 >> 2); o[27] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w16 >> 40 | w17 << 24); o[28] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w17 >> 14); o[29] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w17 >> 52 | w18 << 12); o[30] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
+            { ulong x = (w18 >> 26); o[31] = (x & 0x7FFFF | x << 13 & 0x7FFFF00000000) + bb; }
         }
     }
-    static void Unpack20(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 20, outp += 64) {
+    static void Unpack20(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 20) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16], w17 = inp[17], w18 = inp[18], w19 = inp[19];
-            outp[0] = (int)((uint)(w0 & 0xFFFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 20) & 0xFFFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 40) & 0xFFFFF) + b);
-            outp[3] = (int)((uint)((w0 >> 60 | w1 << 4) & 0xFFFFF) + b);
-            outp[4] = (int)((uint)((w1 >> 16) & 0xFFFFF) + b);
-            outp[5] = (int)((uint)((w1 >> 36) & 0xFFFFF) + b);
-            outp[6] = (int)((uint)((w1 >> 56 | w2 << 8) & 0xFFFFF) + b);
-            outp[7] = (int)((uint)((w2 >> 12) & 0xFFFFF) + b);
-            outp[8] = (int)((uint)((w2 >> 32) & 0xFFFFF) + b);
-            outp[9] = (int)((uint)((w2 >> 52 | w3 << 12) & 0xFFFFF) + b);
-            outp[10] = (int)((uint)((w3 >> 8) & 0xFFFFF) + b);
-            outp[11] = (int)((uint)((w3 >> 28) & 0xFFFFF) + b);
-            outp[12] = (int)((uint)((w3 >> 48 | w4 << 16) & 0xFFFFF) + b);
-            outp[13] = (int)((uint)((w4 >> 4) & 0xFFFFF) + b);
-            outp[14] = (int)((uint)((w4 >> 24) & 0xFFFFF) + b);
-            outp[15] = (int)((uint)((w4 >> 44) & 0xFFFFF) + b);
-            outp[16] = (int)((uint)(w5 & 0xFFFFF) + b);
-            outp[17] = (int)((uint)((w5 >> 20) & 0xFFFFF) + b);
-            outp[18] = (int)((uint)((w5 >> 40) & 0xFFFFF) + b);
-            outp[19] = (int)((uint)((w5 >> 60 | w6 << 4) & 0xFFFFF) + b);
-            outp[20] = (int)((uint)((w6 >> 16) & 0xFFFFF) + b);
-            outp[21] = (int)((uint)((w6 >> 36) & 0xFFFFF) + b);
-            outp[22] = (int)((uint)((w6 >> 56 | w7 << 8) & 0xFFFFF) + b);
-            outp[23] = (int)((uint)((w7 >> 12) & 0xFFFFF) + b);
-            outp[24] = (int)((uint)((w7 >> 32) & 0xFFFFF) + b);
-            outp[25] = (int)((uint)((w7 >> 52 | w8 << 12) & 0xFFFFF) + b);
-            outp[26] = (int)((uint)((w8 >> 8) & 0xFFFFF) + b);
-            outp[27] = (int)((uint)((w8 >> 28) & 0xFFFFF) + b);
-            outp[28] = (int)((uint)((w8 >> 48 | w9 << 16) & 0xFFFFF) + b);
-            outp[29] = (int)((uint)((w9 >> 4) & 0xFFFFF) + b);
-            outp[30] = (int)((uint)((w9 >> 24) & 0xFFFFF) + b);
-            outp[31] = (int)((uint)((w9 >> 44) & 0xFFFFF) + b);
-            outp[32] = (int)((uint)(w10 & 0xFFFFF) + b);
-            outp[33] = (int)((uint)((w10 >> 20) & 0xFFFFF) + b);
-            outp[34] = (int)((uint)((w10 >> 40) & 0xFFFFF) + b);
-            outp[35] = (int)((uint)((w10 >> 60 | w11 << 4) & 0xFFFFF) + b);
-            outp[36] = (int)((uint)((w11 >> 16) & 0xFFFFF) + b);
-            outp[37] = (int)((uint)((w11 >> 36) & 0xFFFFF) + b);
-            outp[38] = (int)((uint)((w11 >> 56 | w12 << 8) & 0xFFFFF) + b);
-            outp[39] = (int)((uint)((w12 >> 12) & 0xFFFFF) + b);
-            outp[40] = (int)((uint)((w12 >> 32) & 0xFFFFF) + b);
-            outp[41] = (int)((uint)((w12 >> 52 | w13 << 12) & 0xFFFFF) + b);
-            outp[42] = (int)((uint)((w13 >> 8) & 0xFFFFF) + b);
-            outp[43] = (int)((uint)((w13 >> 28) & 0xFFFFF) + b);
-            outp[44] = (int)((uint)((w13 >> 48 | w14 << 16) & 0xFFFFF) + b);
-            outp[45] = (int)((uint)((w14 >> 4) & 0xFFFFF) + b);
-            outp[46] = (int)((uint)((w14 >> 24) & 0xFFFFF) + b);
-            outp[47] = (int)((uint)((w14 >> 44) & 0xFFFFF) + b);
-            outp[48] = (int)((uint)(w15 & 0xFFFFF) + b);
-            outp[49] = (int)((uint)((w15 >> 20) & 0xFFFFF) + b);
-            outp[50] = (int)((uint)((w15 >> 40) & 0xFFFFF) + b);
-            outp[51] = (int)((uint)((w15 >> 60 | w16 << 4) & 0xFFFFF) + b);
-            outp[52] = (int)((uint)((w16 >> 16) & 0xFFFFF) + b);
-            outp[53] = (int)((uint)((w16 >> 36) & 0xFFFFF) + b);
-            outp[54] = (int)((uint)((w16 >> 56 | w17 << 8) & 0xFFFFF) + b);
-            outp[55] = (int)((uint)((w17 >> 12) & 0xFFFFF) + b);
-            outp[56] = (int)((uint)((w17 >> 32) & 0xFFFFF) + b);
-            outp[57] = (int)((uint)((w17 >> 52 | w18 << 12) & 0xFFFFF) + b);
-            outp[58] = (int)((uint)((w18 >> 8) & 0xFFFFF) + b);
-            outp[59] = (int)((uint)((w18 >> 28) & 0xFFFFF) + b);
-            outp[60] = (int)((uint)((w18 >> 48 | w19 << 16) & 0xFFFFF) + b);
-            outp[61] = (int)((uint)((w19 >> 4) & 0xFFFFF) + b);
-            outp[62] = (int)((uint)((w19 >> 24) & 0xFFFFF) + b);
-            outp[63] = (int)((uint)((w19 >> 44) & 0xFFFFF) + b);
+            { ulong x = w0; o[0] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w0 >> 40 | w1 << 24); o[1] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w1 >> 16); o[2] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w1 >> 56 | w2 << 8); o[3] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w2 >> 32 | w3 << 32); o[4] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w3 >> 8); o[5] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w3 >> 48 | w4 << 16); o[6] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w4 >> 24); o[7] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = w5; o[8] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w5 >> 40 | w6 << 24); o[9] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w6 >> 16); o[10] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w6 >> 56 | w7 << 8); o[11] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w7 >> 32 | w8 << 32); o[12] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w8 >> 8); o[13] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w8 >> 48 | w9 << 16); o[14] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w9 >> 24); o[15] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = w10; o[16] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w10 >> 40 | w11 << 24); o[17] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w11 >> 16); o[18] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w11 >> 56 | w12 << 8); o[19] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w12 >> 32 | w13 << 32); o[20] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w13 >> 8); o[21] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w13 >> 48 | w14 << 16); o[22] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w14 >> 24); o[23] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = w15; o[24] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w15 >> 40 | w16 << 24); o[25] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w16 >> 16); o[26] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w16 >> 56 | w17 << 8); o[27] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w17 >> 32 | w18 << 32); o[28] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w18 >> 8); o[29] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w18 >> 48 | w19 << 16); o[30] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
+            { ulong x = (w19 >> 24); o[31] = (x & 0xFFFFF | x << 12 & 0xFFFFF00000000) + bb; }
         }
     }
-    static void Unpack21(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 21, outp += 64) {
+    static void Unpack21(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 21) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16], w17 = inp[17], w18 = inp[18], w19 = inp[19], w20 = inp[20];
-            outp[0] = (int)((uint)(w0 & 0x1FFFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 21) & 0x1FFFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 42) & 0x1FFFFF) + b);
-            outp[3] = (int)((uint)((w0 >> 63 | w1 << 1) & 0x1FFFFF) + b);
-            outp[4] = (int)((uint)((w1 >> 20) & 0x1FFFFF) + b);
-            outp[5] = (int)((uint)((w1 >> 41) & 0x1FFFFF) + b);
-            outp[6] = (int)((uint)((w1 >> 62 | w2 << 2) & 0x1FFFFF) + b);
-            outp[7] = (int)((uint)((w2 >> 19) & 0x1FFFFF) + b);
-            outp[8] = (int)((uint)((w2 >> 40) & 0x1FFFFF) + b);
-            outp[9] = (int)((uint)((w2 >> 61 | w3 << 3) & 0x1FFFFF) + b);
-            outp[10] = (int)((uint)((w3 >> 18) & 0x1FFFFF) + b);
-            outp[11] = (int)((uint)((w3 >> 39) & 0x1FFFFF) + b);
-            outp[12] = (int)((uint)((w3 >> 60 | w4 << 4) & 0x1FFFFF) + b);
-            outp[13] = (int)((uint)((w4 >> 17) & 0x1FFFFF) + b);
-            outp[14] = (int)((uint)((w4 >> 38) & 0x1FFFFF) + b);
-            outp[15] = (int)((uint)((w4 >> 59 | w5 << 5) & 0x1FFFFF) + b);
-            outp[16] = (int)((uint)((w5 >> 16) & 0x1FFFFF) + b);
-            outp[17] = (int)((uint)((w5 >> 37) & 0x1FFFFF) + b);
-            outp[18] = (int)((uint)((w5 >> 58 | w6 << 6) & 0x1FFFFF) + b);
-            outp[19] = (int)((uint)((w6 >> 15) & 0x1FFFFF) + b);
-            outp[20] = (int)((uint)((w6 >> 36) & 0x1FFFFF) + b);
-            outp[21] = (int)((uint)((w6 >> 57 | w7 << 7) & 0x1FFFFF) + b);
-            outp[22] = (int)((uint)((w7 >> 14) & 0x1FFFFF) + b);
-            outp[23] = (int)((uint)((w7 >> 35) & 0x1FFFFF) + b);
-            outp[24] = (int)((uint)((w7 >> 56 | w8 << 8) & 0x1FFFFF) + b);
-            outp[25] = (int)((uint)((w8 >> 13) & 0x1FFFFF) + b);
-            outp[26] = (int)((uint)((w8 >> 34) & 0x1FFFFF) + b);
-            outp[27] = (int)((uint)((w8 >> 55 | w9 << 9) & 0x1FFFFF) + b);
-            outp[28] = (int)((uint)((w9 >> 12) & 0x1FFFFF) + b);
-            outp[29] = (int)((uint)((w9 >> 33) & 0x1FFFFF) + b);
-            outp[30] = (int)((uint)((w9 >> 54 | w10 << 10) & 0x1FFFFF) + b);
-            outp[31] = (int)((uint)((w10 >> 11) & 0x1FFFFF) + b);
-            outp[32] = (int)((uint)((w10 >> 32) & 0x1FFFFF) + b);
-            outp[33] = (int)((uint)((w10 >> 53 | w11 << 11) & 0x1FFFFF) + b);
-            outp[34] = (int)((uint)((w11 >> 10) & 0x1FFFFF) + b);
-            outp[35] = (int)((uint)((w11 >> 31) & 0x1FFFFF) + b);
-            outp[36] = (int)((uint)((w11 >> 52 | w12 << 12) & 0x1FFFFF) + b);
-            outp[37] = (int)((uint)((w12 >> 9) & 0x1FFFFF) + b);
-            outp[38] = (int)((uint)((w12 >> 30) & 0x1FFFFF) + b);
-            outp[39] = (int)((uint)((w12 >> 51 | w13 << 13) & 0x1FFFFF) + b);
-            outp[40] = (int)((uint)((w13 >> 8) & 0x1FFFFF) + b);
-            outp[41] = (int)((uint)((w13 >> 29) & 0x1FFFFF) + b);
-            outp[42] = (int)((uint)((w13 >> 50 | w14 << 14) & 0x1FFFFF) + b);
-            outp[43] = (int)((uint)((w14 >> 7) & 0x1FFFFF) + b);
-            outp[44] = (int)((uint)((w14 >> 28) & 0x1FFFFF) + b);
-            outp[45] = (int)((uint)((w14 >> 49 | w15 << 15) & 0x1FFFFF) + b);
-            outp[46] = (int)((uint)((w15 >> 6) & 0x1FFFFF) + b);
-            outp[47] = (int)((uint)((w15 >> 27) & 0x1FFFFF) + b);
-            outp[48] = (int)((uint)((w15 >> 48 | w16 << 16) & 0x1FFFFF) + b);
-            outp[49] = (int)((uint)((w16 >> 5) & 0x1FFFFF) + b);
-            outp[50] = (int)((uint)((w16 >> 26) & 0x1FFFFF) + b);
-            outp[51] = (int)((uint)((w16 >> 47 | w17 << 17) & 0x1FFFFF) + b);
-            outp[52] = (int)((uint)((w17 >> 4) & 0x1FFFFF) + b);
-            outp[53] = (int)((uint)((w17 >> 25) & 0x1FFFFF) + b);
-            outp[54] = (int)((uint)((w17 >> 46 | w18 << 18) & 0x1FFFFF) + b);
-            outp[55] = (int)((uint)((w18 >> 3) & 0x1FFFFF) + b);
-            outp[56] = (int)((uint)((w18 >> 24) & 0x1FFFFF) + b);
-            outp[57] = (int)((uint)((w18 >> 45 | w19 << 19) & 0x1FFFFF) + b);
-            outp[58] = (int)((uint)((w19 >> 2) & 0x1FFFFF) + b);
-            outp[59] = (int)((uint)((w19 >> 23) & 0x1FFFFF) + b);
-            outp[60] = (int)((uint)((w19 >> 44 | w20 << 20) & 0x1FFFFF) + b);
-            outp[61] = (int)((uint)((w20 >> 1) & 0x1FFFFF) + b);
-            outp[62] = (int)((uint)((w20 >> 22) & 0x1FFFFF) + b);
-            outp[63] = (int)((uint)((w20 >> 43) & 0x1FFFFF) + b);
+            { ulong x = w0; o[0] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w0 >> 42 | w1 << 22); o[1] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w1 >> 20); o[2] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w1 >> 62 | w2 << 2); o[3] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w2 >> 40 | w3 << 24); o[4] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w3 >> 18); o[5] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w3 >> 60 | w4 << 4); o[6] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w4 >> 38 | w5 << 26); o[7] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w5 >> 16); o[8] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w5 >> 58 | w6 << 6); o[9] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w6 >> 36 | w7 << 28); o[10] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w7 >> 14); o[11] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w7 >> 56 | w8 << 8); o[12] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w8 >> 34 | w9 << 30); o[13] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w9 >> 12); o[14] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w9 >> 54 | w10 << 10); o[15] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w10 >> 32 | w11 << 32); o[16] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w11 >> 10); o[17] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w11 >> 52 | w12 << 12); o[18] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w12 >> 30 | w13 << 34); o[19] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w13 >> 8); o[20] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w13 >> 50 | w14 << 14); o[21] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w14 >> 28 | w15 << 36); o[22] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w15 >> 6); o[23] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w15 >> 48 | w16 << 16); o[24] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w16 >> 26 | w17 << 38); o[25] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w17 >> 4); o[26] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w17 >> 46 | w18 << 18); o[27] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w18 >> 24 | w19 << 40); o[28] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w19 >> 2); o[29] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w19 >> 44 | w20 << 20); o[30] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
+            { ulong x = (w20 >> 22); o[31] = (x & 0x1FFFFF | x << 11 & 0x1FFFFF00000000) + bb; }
         }
     }
-    static void Unpack22(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 22, outp += 64) {
+    static void Unpack22(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 22) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16], w17 = inp[17], w18 = inp[18], w19 = inp[19], w20 = inp[20], w21 = inp[21];
-            outp[0] = (int)((uint)(w0 & 0x3FFFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 22) & 0x3FFFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 44 | w1 << 20) & 0x3FFFFF) + b);
-            outp[3] = (int)((uint)((w1 >> 2) & 0x3FFFFF) + b);
-            outp[4] = (int)((uint)((w1 >> 24) & 0x3FFFFF) + b);
-            outp[5] = (int)((uint)((w1 >> 46 | w2 << 18) & 0x3FFFFF) + b);
-            outp[6] = (int)((uint)((w2 >> 4) & 0x3FFFFF) + b);
-            outp[7] = (int)((uint)((w2 >> 26) & 0x3FFFFF) + b);
-            outp[8] = (int)((uint)((w2 >> 48 | w3 << 16) & 0x3FFFFF) + b);
-            outp[9] = (int)((uint)((w3 >> 6) & 0x3FFFFF) + b);
-            outp[10] = (int)((uint)((w3 >> 28) & 0x3FFFFF) + b);
-            outp[11] = (int)((uint)((w3 >> 50 | w4 << 14) & 0x3FFFFF) + b);
-            outp[12] = (int)((uint)((w4 >> 8) & 0x3FFFFF) + b);
-            outp[13] = (int)((uint)((w4 >> 30) & 0x3FFFFF) + b);
-            outp[14] = (int)((uint)((w4 >> 52 | w5 << 12) & 0x3FFFFF) + b);
-            outp[15] = (int)((uint)((w5 >> 10) & 0x3FFFFF) + b);
-            outp[16] = (int)((uint)((w5 >> 32) & 0x3FFFFF) + b);
-            outp[17] = (int)((uint)((w5 >> 54 | w6 << 10) & 0x3FFFFF) + b);
-            outp[18] = (int)((uint)((w6 >> 12) & 0x3FFFFF) + b);
-            outp[19] = (int)((uint)((w6 >> 34) & 0x3FFFFF) + b);
-            outp[20] = (int)((uint)((w6 >> 56 | w7 << 8) & 0x3FFFFF) + b);
-            outp[21] = (int)((uint)((w7 >> 14) & 0x3FFFFF) + b);
-            outp[22] = (int)((uint)((w7 >> 36) & 0x3FFFFF) + b);
-            outp[23] = (int)((uint)((w7 >> 58 | w8 << 6) & 0x3FFFFF) + b);
-            outp[24] = (int)((uint)((w8 >> 16) & 0x3FFFFF) + b);
-            outp[25] = (int)((uint)((w8 >> 38) & 0x3FFFFF) + b);
-            outp[26] = (int)((uint)((w8 >> 60 | w9 << 4) & 0x3FFFFF) + b);
-            outp[27] = (int)((uint)((w9 >> 18) & 0x3FFFFF) + b);
-            outp[28] = (int)((uint)((w9 >> 40) & 0x3FFFFF) + b);
-            outp[29] = (int)((uint)((w9 >> 62 | w10 << 2) & 0x3FFFFF) + b);
-            outp[30] = (int)((uint)((w10 >> 20) & 0x3FFFFF) + b);
-            outp[31] = (int)((uint)((w10 >> 42) & 0x3FFFFF) + b);
-            outp[32] = (int)((uint)(w11 & 0x3FFFFF) + b);
-            outp[33] = (int)((uint)((w11 >> 22) & 0x3FFFFF) + b);
-            outp[34] = (int)((uint)((w11 >> 44 | w12 << 20) & 0x3FFFFF) + b);
-            outp[35] = (int)((uint)((w12 >> 2) & 0x3FFFFF) + b);
-            outp[36] = (int)((uint)((w12 >> 24) & 0x3FFFFF) + b);
-            outp[37] = (int)((uint)((w12 >> 46 | w13 << 18) & 0x3FFFFF) + b);
-            outp[38] = (int)((uint)((w13 >> 4) & 0x3FFFFF) + b);
-            outp[39] = (int)((uint)((w13 >> 26) & 0x3FFFFF) + b);
-            outp[40] = (int)((uint)((w13 >> 48 | w14 << 16) & 0x3FFFFF) + b);
-            outp[41] = (int)((uint)((w14 >> 6) & 0x3FFFFF) + b);
-            outp[42] = (int)((uint)((w14 >> 28) & 0x3FFFFF) + b);
-            outp[43] = (int)((uint)((w14 >> 50 | w15 << 14) & 0x3FFFFF) + b);
-            outp[44] = (int)((uint)((w15 >> 8) & 0x3FFFFF) + b);
-            outp[45] = (int)((uint)((w15 >> 30) & 0x3FFFFF) + b);
-            outp[46] = (int)((uint)((w15 >> 52 | w16 << 12) & 0x3FFFFF) + b);
-            outp[47] = (int)((uint)((w16 >> 10) & 0x3FFFFF) + b);
-            outp[48] = (int)((uint)((w16 >> 32) & 0x3FFFFF) + b);
-            outp[49] = (int)((uint)((w16 >> 54 | w17 << 10) & 0x3FFFFF) + b);
-            outp[50] = (int)((uint)((w17 >> 12) & 0x3FFFFF) + b);
-            outp[51] = (int)((uint)((w17 >> 34) & 0x3FFFFF) + b);
-            outp[52] = (int)((uint)((w17 >> 56 | w18 << 8) & 0x3FFFFF) + b);
-            outp[53] = (int)((uint)((w18 >> 14) & 0x3FFFFF) + b);
-            outp[54] = (int)((uint)((w18 >> 36) & 0x3FFFFF) + b);
-            outp[55] = (int)((uint)((w18 >> 58 | w19 << 6) & 0x3FFFFF) + b);
-            outp[56] = (int)((uint)((w19 >> 16) & 0x3FFFFF) + b);
-            outp[57] = (int)((uint)((w19 >> 38) & 0x3FFFFF) + b);
-            outp[58] = (int)((uint)((w19 >> 60 | w20 << 4) & 0x3FFFFF) + b);
-            outp[59] = (int)((uint)((w20 >> 18) & 0x3FFFFF) + b);
-            outp[60] = (int)((uint)((w20 >> 40) & 0x3FFFFF) + b);
-            outp[61] = (int)((uint)((w20 >> 62 | w21 << 2) & 0x3FFFFF) + b);
-            outp[62] = (int)((uint)((w21 >> 20) & 0x3FFFFF) + b);
-            outp[63] = (int)((uint)((w21 >> 42) & 0x3FFFFF) + b);
+            { ulong x = w0; o[0] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w0 >> 44 | w1 << 20); o[1] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w1 >> 24 | w2 << 40); o[2] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w2 >> 4); o[3] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w2 >> 48 | w3 << 16); o[4] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w3 >> 28 | w4 << 36); o[5] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w4 >> 8); o[6] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w4 >> 52 | w5 << 12); o[7] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w5 >> 32 | w6 << 32); o[8] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w6 >> 12); o[9] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w6 >> 56 | w7 << 8); o[10] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w7 >> 36 | w8 << 28); o[11] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w8 >> 16); o[12] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w8 >> 60 | w9 << 4); o[13] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w9 >> 40 | w10 << 24); o[14] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w10 >> 20); o[15] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = w11; o[16] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w11 >> 44 | w12 << 20); o[17] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w12 >> 24 | w13 << 40); o[18] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w13 >> 4); o[19] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w13 >> 48 | w14 << 16); o[20] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w14 >> 28 | w15 << 36); o[21] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w15 >> 8); o[22] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w15 >> 52 | w16 << 12); o[23] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w16 >> 32 | w17 << 32); o[24] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w17 >> 12); o[25] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w17 >> 56 | w18 << 8); o[26] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w18 >> 36 | w19 << 28); o[27] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w19 >> 16); o[28] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w19 >> 60 | w20 << 4); o[29] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w20 >> 40 | w21 << 24); o[30] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
+            { ulong x = (w21 >> 20); o[31] = (x & 0x3FFFFF | x << 10 & 0x3FFFFF00000000) + bb; }
         }
     }
-    static void Unpack23(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 23, outp += 64) {
+    static void Unpack23(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 23) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16], w17 = inp[17], w18 = inp[18], w19 = inp[19], w20 = inp[20], w21 = inp[21], w22 = inp[22];
-            outp[0] = (int)((uint)(w0 & 0x7FFFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 23) & 0x7FFFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 46 | w1 << 18) & 0x7FFFFF) + b);
-            outp[3] = (int)((uint)((w1 >> 5) & 0x7FFFFF) + b);
-            outp[4] = (int)((uint)((w1 >> 28) & 0x7FFFFF) + b);
-            outp[5] = (int)((uint)((w1 >> 51 | w2 << 13) & 0x7FFFFF) + b);
-            outp[6] = (int)((uint)((w2 >> 10) & 0x7FFFFF) + b);
-            outp[7] = (int)((uint)((w2 >> 33) & 0x7FFFFF) + b);
-            outp[8] = (int)((uint)((w2 >> 56 | w3 << 8) & 0x7FFFFF) + b);
-            outp[9] = (int)((uint)((w3 >> 15) & 0x7FFFFF) + b);
-            outp[10] = (int)((uint)((w3 >> 38) & 0x7FFFFF) + b);
-            outp[11] = (int)((uint)((w3 >> 61 | w4 << 3) & 0x7FFFFF) + b);
-            outp[12] = (int)((uint)((w4 >> 20) & 0x7FFFFF) + b);
-            outp[13] = (int)((uint)((w4 >> 43 | w5 << 21) & 0x7FFFFF) + b);
-            outp[14] = (int)((uint)((w5 >> 2) & 0x7FFFFF) + b);
-            outp[15] = (int)((uint)((w5 >> 25) & 0x7FFFFF) + b);
-            outp[16] = (int)((uint)((w5 >> 48 | w6 << 16) & 0x7FFFFF) + b);
-            outp[17] = (int)((uint)((w6 >> 7) & 0x7FFFFF) + b);
-            outp[18] = (int)((uint)((w6 >> 30) & 0x7FFFFF) + b);
-            outp[19] = (int)((uint)((w6 >> 53 | w7 << 11) & 0x7FFFFF) + b);
-            outp[20] = (int)((uint)((w7 >> 12) & 0x7FFFFF) + b);
-            outp[21] = (int)((uint)((w7 >> 35) & 0x7FFFFF) + b);
-            outp[22] = (int)((uint)((w7 >> 58 | w8 << 6) & 0x7FFFFF) + b);
-            outp[23] = (int)((uint)((w8 >> 17) & 0x7FFFFF) + b);
-            outp[24] = (int)((uint)((w8 >> 40) & 0x7FFFFF) + b);
-            outp[25] = (int)((uint)((w8 >> 63 | w9 << 1) & 0x7FFFFF) + b);
-            outp[26] = (int)((uint)((w9 >> 22) & 0x7FFFFF) + b);
-            outp[27] = (int)((uint)((w9 >> 45 | w10 << 19) & 0x7FFFFF) + b);
-            outp[28] = (int)((uint)((w10 >> 4) & 0x7FFFFF) + b);
-            outp[29] = (int)((uint)((w10 >> 27) & 0x7FFFFF) + b);
-            outp[30] = (int)((uint)((w10 >> 50 | w11 << 14) & 0x7FFFFF) + b);
-            outp[31] = (int)((uint)((w11 >> 9) & 0x7FFFFF) + b);
-            outp[32] = (int)((uint)((w11 >> 32) & 0x7FFFFF) + b);
-            outp[33] = (int)((uint)((w11 >> 55 | w12 << 9) & 0x7FFFFF) + b);
-            outp[34] = (int)((uint)((w12 >> 14) & 0x7FFFFF) + b);
-            outp[35] = (int)((uint)((w12 >> 37) & 0x7FFFFF) + b);
-            outp[36] = (int)((uint)((w12 >> 60 | w13 << 4) & 0x7FFFFF) + b);
-            outp[37] = (int)((uint)((w13 >> 19) & 0x7FFFFF) + b);
-            outp[38] = (int)((uint)((w13 >> 42 | w14 << 22) & 0x7FFFFF) + b);
-            outp[39] = (int)((uint)((w14 >> 1) & 0x7FFFFF) + b);
-            outp[40] = (int)((uint)((w14 >> 24) & 0x7FFFFF) + b);
-            outp[41] = (int)((uint)((w14 >> 47 | w15 << 17) & 0x7FFFFF) + b);
-            outp[42] = (int)((uint)((w15 >> 6) & 0x7FFFFF) + b);
-            outp[43] = (int)((uint)((w15 >> 29) & 0x7FFFFF) + b);
-            outp[44] = (int)((uint)((w15 >> 52 | w16 << 12) & 0x7FFFFF) + b);
-            outp[45] = (int)((uint)((w16 >> 11) & 0x7FFFFF) + b);
-            outp[46] = (int)((uint)((w16 >> 34) & 0x7FFFFF) + b);
-            outp[47] = (int)((uint)((w16 >> 57 | w17 << 7) & 0x7FFFFF) + b);
-            outp[48] = (int)((uint)((w17 >> 16) & 0x7FFFFF) + b);
-            outp[49] = (int)((uint)((w17 >> 39) & 0x7FFFFF) + b);
-            outp[50] = (int)((uint)((w17 >> 62 | w18 << 2) & 0x7FFFFF) + b);
-            outp[51] = (int)((uint)((w18 >> 21) & 0x7FFFFF) + b);
-            outp[52] = (int)((uint)((w18 >> 44 | w19 << 20) & 0x7FFFFF) + b);
-            outp[53] = (int)((uint)((w19 >> 3) & 0x7FFFFF) + b);
-            outp[54] = (int)((uint)((w19 >> 26) & 0x7FFFFF) + b);
-            outp[55] = (int)((uint)((w19 >> 49 | w20 << 15) & 0x7FFFFF) + b);
-            outp[56] = (int)((uint)((w20 >> 8) & 0x7FFFFF) + b);
-            outp[57] = (int)((uint)((w20 >> 31) & 0x7FFFFF) + b);
-            outp[58] = (int)((uint)((w20 >> 54 | w21 << 10) & 0x7FFFFF) + b);
-            outp[59] = (int)((uint)((w21 >> 13) & 0x7FFFFF) + b);
-            outp[60] = (int)((uint)((w21 >> 36) & 0x7FFFFF) + b);
-            outp[61] = (int)((uint)((w21 >> 59 | w22 << 5) & 0x7FFFFF) + b);
-            outp[62] = (int)((uint)((w22 >> 18) & 0x7FFFFF) + b);
-            outp[63] = (int)((uint)((w22 >> 41) & 0x7FFFFF) + b);
+            { ulong x = w0; o[0] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w0 >> 46 | w1 << 18); o[1] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w1 >> 28 | w2 << 36); o[2] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w2 >> 10); o[3] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w2 >> 56 | w3 << 8); o[4] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w3 >> 38 | w4 << 26); o[5] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w4 >> 20 | w5 << 44); o[6] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w5 >> 2); o[7] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w5 >> 48 | w6 << 16); o[8] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w6 >> 30 | w7 << 34); o[9] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w7 >> 12); o[10] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w7 >> 58 | w8 << 6); o[11] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w8 >> 40 | w9 << 24); o[12] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w9 >> 22 | w10 << 42); o[13] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w10 >> 4); o[14] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w10 >> 50 | w11 << 14); o[15] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w11 >> 32 | w12 << 32); o[16] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w12 >> 14); o[17] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w12 >> 60 | w13 << 4); o[18] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w13 >> 42 | w14 << 22); o[19] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w14 >> 24 | w15 << 40); o[20] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w15 >> 6); o[21] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w15 >> 52 | w16 << 12); o[22] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w16 >> 34 | w17 << 30); o[23] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w17 >> 16); o[24] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w17 >> 62 | w18 << 2); o[25] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w18 >> 44 | w19 << 20); o[26] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w19 >> 26 | w20 << 38); o[27] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w20 >> 8); o[28] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w20 >> 54 | w21 << 10); o[29] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w21 >> 36 | w22 << 28); o[30] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
+            { ulong x = (w22 >> 18); o[31] = (x & 0x7FFFFF | x << 9 & 0x7FFFFF00000000) + bb; }
         }
     }
-    static void Unpack24(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 24, outp += 64) {
+    static void Unpack24(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 24) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16], w17 = inp[17], w18 = inp[18], w19 = inp[19], w20 = inp[20], w21 = inp[21], w22 = inp[22], w23 = inp[23];
-            outp[0] = (int)((uint)(w0 & 0xFFFFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 24) & 0xFFFFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 48 | w1 << 16) & 0xFFFFFF) + b);
-            outp[3] = (int)((uint)((w1 >> 8) & 0xFFFFFF) + b);
-            outp[4] = (int)((uint)((w1 >> 32) & 0xFFFFFF) + b);
-            outp[5] = (int)((uint)((w1 >> 56 | w2 << 8) & 0xFFFFFF) + b);
-            outp[6] = (int)((uint)((w2 >> 16) & 0xFFFFFF) + b);
-            outp[7] = (int)((uint)((w2 >> 40) & 0xFFFFFF) + b);
-            outp[8] = (int)((uint)(w3 & 0xFFFFFF) + b);
-            outp[9] = (int)((uint)((w3 >> 24) & 0xFFFFFF) + b);
-            outp[10] = (int)((uint)((w3 >> 48 | w4 << 16) & 0xFFFFFF) + b);
-            outp[11] = (int)((uint)((w4 >> 8) & 0xFFFFFF) + b);
-            outp[12] = (int)((uint)((w4 >> 32) & 0xFFFFFF) + b);
-            outp[13] = (int)((uint)((w4 >> 56 | w5 << 8) & 0xFFFFFF) + b);
-            outp[14] = (int)((uint)((w5 >> 16) & 0xFFFFFF) + b);
-            outp[15] = (int)((uint)((w5 >> 40) & 0xFFFFFF) + b);
-            outp[16] = (int)((uint)(w6 & 0xFFFFFF) + b);
-            outp[17] = (int)((uint)((w6 >> 24) & 0xFFFFFF) + b);
-            outp[18] = (int)((uint)((w6 >> 48 | w7 << 16) & 0xFFFFFF) + b);
-            outp[19] = (int)((uint)((w7 >> 8) & 0xFFFFFF) + b);
-            outp[20] = (int)((uint)((w7 >> 32) & 0xFFFFFF) + b);
-            outp[21] = (int)((uint)((w7 >> 56 | w8 << 8) & 0xFFFFFF) + b);
-            outp[22] = (int)((uint)((w8 >> 16) & 0xFFFFFF) + b);
-            outp[23] = (int)((uint)((w8 >> 40) & 0xFFFFFF) + b);
-            outp[24] = (int)((uint)(w9 & 0xFFFFFF) + b);
-            outp[25] = (int)((uint)((w9 >> 24) & 0xFFFFFF) + b);
-            outp[26] = (int)((uint)((w9 >> 48 | w10 << 16) & 0xFFFFFF) + b);
-            outp[27] = (int)((uint)((w10 >> 8) & 0xFFFFFF) + b);
-            outp[28] = (int)((uint)((w10 >> 32) & 0xFFFFFF) + b);
-            outp[29] = (int)((uint)((w10 >> 56 | w11 << 8) & 0xFFFFFF) + b);
-            outp[30] = (int)((uint)((w11 >> 16) & 0xFFFFFF) + b);
-            outp[31] = (int)((uint)((w11 >> 40) & 0xFFFFFF) + b);
-            outp[32] = (int)((uint)(w12 & 0xFFFFFF) + b);
-            outp[33] = (int)((uint)((w12 >> 24) & 0xFFFFFF) + b);
-            outp[34] = (int)((uint)((w12 >> 48 | w13 << 16) & 0xFFFFFF) + b);
-            outp[35] = (int)((uint)((w13 >> 8) & 0xFFFFFF) + b);
-            outp[36] = (int)((uint)((w13 >> 32) & 0xFFFFFF) + b);
-            outp[37] = (int)((uint)((w13 >> 56 | w14 << 8) & 0xFFFFFF) + b);
-            outp[38] = (int)((uint)((w14 >> 16) & 0xFFFFFF) + b);
-            outp[39] = (int)((uint)((w14 >> 40) & 0xFFFFFF) + b);
-            outp[40] = (int)((uint)(w15 & 0xFFFFFF) + b);
-            outp[41] = (int)((uint)((w15 >> 24) & 0xFFFFFF) + b);
-            outp[42] = (int)((uint)((w15 >> 48 | w16 << 16) & 0xFFFFFF) + b);
-            outp[43] = (int)((uint)((w16 >> 8) & 0xFFFFFF) + b);
-            outp[44] = (int)((uint)((w16 >> 32) & 0xFFFFFF) + b);
-            outp[45] = (int)((uint)((w16 >> 56 | w17 << 8) & 0xFFFFFF) + b);
-            outp[46] = (int)((uint)((w17 >> 16) & 0xFFFFFF) + b);
-            outp[47] = (int)((uint)((w17 >> 40) & 0xFFFFFF) + b);
-            outp[48] = (int)((uint)(w18 & 0xFFFFFF) + b);
-            outp[49] = (int)((uint)((w18 >> 24) & 0xFFFFFF) + b);
-            outp[50] = (int)((uint)((w18 >> 48 | w19 << 16) & 0xFFFFFF) + b);
-            outp[51] = (int)((uint)((w19 >> 8) & 0xFFFFFF) + b);
-            outp[52] = (int)((uint)((w19 >> 32) & 0xFFFFFF) + b);
-            outp[53] = (int)((uint)((w19 >> 56 | w20 << 8) & 0xFFFFFF) + b);
-            outp[54] = (int)((uint)((w20 >> 16) & 0xFFFFFF) + b);
-            outp[55] = (int)((uint)((w20 >> 40) & 0xFFFFFF) + b);
-            outp[56] = (int)((uint)(w21 & 0xFFFFFF) + b);
-            outp[57] = (int)((uint)((w21 >> 24) & 0xFFFFFF) + b);
-            outp[58] = (int)((uint)((w21 >> 48 | w22 << 16) & 0xFFFFFF) + b);
-            outp[59] = (int)((uint)((w22 >> 8) & 0xFFFFFF) + b);
-            outp[60] = (int)((uint)((w22 >> 32) & 0xFFFFFF) + b);
-            outp[61] = (int)((uint)((w22 >> 56 | w23 << 8) & 0xFFFFFF) + b);
-            outp[62] = (int)((uint)((w23 >> 16) & 0xFFFFFF) + b);
-            outp[63] = (int)((uint)((w23 >> 40) & 0xFFFFFF) + b);
+            { ulong x = w0; o[0] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w0 >> 48 | w1 << 16); o[1] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w1 >> 32 | w2 << 32); o[2] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w2 >> 16); o[3] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = w3; o[4] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w3 >> 48 | w4 << 16); o[5] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w4 >> 32 | w5 << 32); o[6] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w5 >> 16); o[7] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = w6; o[8] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w6 >> 48 | w7 << 16); o[9] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w7 >> 32 | w8 << 32); o[10] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w8 >> 16); o[11] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = w9; o[12] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w9 >> 48 | w10 << 16); o[13] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w10 >> 32 | w11 << 32); o[14] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w11 >> 16); o[15] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = w12; o[16] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w12 >> 48 | w13 << 16); o[17] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w13 >> 32 | w14 << 32); o[18] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w14 >> 16); o[19] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = w15; o[20] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w15 >> 48 | w16 << 16); o[21] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w16 >> 32 | w17 << 32); o[22] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w17 >> 16); o[23] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = w18; o[24] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w18 >> 48 | w19 << 16); o[25] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w19 >> 32 | w20 << 32); o[26] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w20 >> 16); o[27] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = w21; o[28] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w21 >> 48 | w22 << 16); o[29] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w22 >> 32 | w23 << 32); o[30] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
+            { ulong x = (w23 >> 16); o[31] = (x & 0xFFFFFF | x << 8 & 0xFFFFFF00000000) + bb; }
         }
     }
-    static void Unpack25(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 25, outp += 64) {
+    static void Unpack25(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 25) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16], w17 = inp[17], w18 = inp[18], w19 = inp[19], w20 = inp[20], w21 = inp[21], w22 = inp[22], w23 = inp[23], w24 = inp[24];
-            outp[0] = (int)((uint)(w0 & 0x1FFFFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 25) & 0x1FFFFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 50 | w1 << 14) & 0x1FFFFFF) + b);
-            outp[3] = (int)((uint)((w1 >> 11) & 0x1FFFFFF) + b);
-            outp[4] = (int)((uint)((w1 >> 36) & 0x1FFFFFF) + b);
-            outp[5] = (int)((uint)((w1 >> 61 | w2 << 3) & 0x1FFFFFF) + b);
-            outp[6] = (int)((uint)((w2 >> 22) & 0x1FFFFFF) + b);
-            outp[7] = (int)((uint)((w2 >> 47 | w3 << 17) & 0x1FFFFFF) + b);
-            outp[8] = (int)((uint)((w3 >> 8) & 0x1FFFFFF) + b);
-            outp[9] = (int)((uint)((w3 >> 33) & 0x1FFFFFF) + b);
-            outp[10] = (int)((uint)((w3 >> 58 | w4 << 6) & 0x1FFFFFF) + b);
-            outp[11] = (int)((uint)((w4 >> 19) & 0x1FFFFFF) + b);
-            outp[12] = (int)((uint)((w4 >> 44 | w5 << 20) & 0x1FFFFFF) + b);
-            outp[13] = (int)((uint)((w5 >> 5) & 0x1FFFFFF) + b);
-            outp[14] = (int)((uint)((w5 >> 30) & 0x1FFFFFF) + b);
-            outp[15] = (int)((uint)((w5 >> 55 | w6 << 9) & 0x1FFFFFF) + b);
-            outp[16] = (int)((uint)((w6 >> 16) & 0x1FFFFFF) + b);
-            outp[17] = (int)((uint)((w6 >> 41 | w7 << 23) & 0x1FFFFFF) + b);
-            outp[18] = (int)((uint)((w7 >> 2) & 0x1FFFFFF) + b);
-            outp[19] = (int)((uint)((w7 >> 27) & 0x1FFFFFF) + b);
-            outp[20] = (int)((uint)((w7 >> 52 | w8 << 12) & 0x1FFFFFF) + b);
-            outp[21] = (int)((uint)((w8 >> 13) & 0x1FFFFFF) + b);
-            outp[22] = (int)((uint)((w8 >> 38) & 0x1FFFFFF) + b);
-            outp[23] = (int)((uint)((w8 >> 63 | w9 << 1) & 0x1FFFFFF) + b);
-            outp[24] = (int)((uint)((w9 >> 24) & 0x1FFFFFF) + b);
-            outp[25] = (int)((uint)((w9 >> 49 | w10 << 15) & 0x1FFFFFF) + b);
-            outp[26] = (int)((uint)((w10 >> 10) & 0x1FFFFFF) + b);
-            outp[27] = (int)((uint)((w10 >> 35) & 0x1FFFFFF) + b);
-            outp[28] = (int)((uint)((w10 >> 60 | w11 << 4) & 0x1FFFFFF) + b);
-            outp[29] = (int)((uint)((w11 >> 21) & 0x1FFFFFF) + b);
-            outp[30] = (int)((uint)((w11 >> 46 | w12 << 18) & 0x1FFFFFF) + b);
-            outp[31] = (int)((uint)((w12 >> 7) & 0x1FFFFFF) + b);
-            outp[32] = (int)((uint)((w12 >> 32) & 0x1FFFFFF) + b);
-            outp[33] = (int)((uint)((w12 >> 57 | w13 << 7) & 0x1FFFFFF) + b);
-            outp[34] = (int)((uint)((w13 >> 18) & 0x1FFFFFF) + b);
-            outp[35] = (int)((uint)((w13 >> 43 | w14 << 21) & 0x1FFFFFF) + b);
-            outp[36] = (int)((uint)((w14 >> 4) & 0x1FFFFFF) + b);
-            outp[37] = (int)((uint)((w14 >> 29) & 0x1FFFFFF) + b);
-            outp[38] = (int)((uint)((w14 >> 54 | w15 << 10) & 0x1FFFFFF) + b);
-            outp[39] = (int)((uint)((w15 >> 15) & 0x1FFFFFF) + b);
-            outp[40] = (int)((uint)((w15 >> 40 | w16 << 24) & 0x1FFFFFF) + b);
-            outp[41] = (int)((uint)((w16 >> 1) & 0x1FFFFFF) + b);
-            outp[42] = (int)((uint)((w16 >> 26) & 0x1FFFFFF) + b);
-            outp[43] = (int)((uint)((w16 >> 51 | w17 << 13) & 0x1FFFFFF) + b);
-            outp[44] = (int)((uint)((w17 >> 12) & 0x1FFFFFF) + b);
-            outp[45] = (int)((uint)((w17 >> 37) & 0x1FFFFFF) + b);
-            outp[46] = (int)((uint)((w17 >> 62 | w18 << 2) & 0x1FFFFFF) + b);
-            outp[47] = (int)((uint)((w18 >> 23) & 0x1FFFFFF) + b);
-            outp[48] = (int)((uint)((w18 >> 48 | w19 << 16) & 0x1FFFFFF) + b);
-            outp[49] = (int)((uint)((w19 >> 9) & 0x1FFFFFF) + b);
-            outp[50] = (int)((uint)((w19 >> 34) & 0x1FFFFFF) + b);
-            outp[51] = (int)((uint)((w19 >> 59 | w20 << 5) & 0x1FFFFFF) + b);
-            outp[52] = (int)((uint)((w20 >> 20) & 0x1FFFFFF) + b);
-            outp[53] = (int)((uint)((w20 >> 45 | w21 << 19) & 0x1FFFFFF) + b);
-            outp[54] = (int)((uint)((w21 >> 6) & 0x1FFFFFF) + b);
-            outp[55] = (int)((uint)((w21 >> 31) & 0x1FFFFFF) + b);
-            outp[56] = (int)((uint)((w21 >> 56 | w22 << 8) & 0x1FFFFFF) + b);
-            outp[57] = (int)((uint)((w22 >> 17) & 0x1FFFFFF) + b);
-            outp[58] = (int)((uint)((w22 >> 42 | w23 << 22) & 0x1FFFFFF) + b);
-            outp[59] = (int)((uint)((w23 >> 3) & 0x1FFFFFF) + b);
-            outp[60] = (int)((uint)((w23 >> 28) & 0x1FFFFFF) + b);
-            outp[61] = (int)((uint)((w23 >> 53 | w24 << 11) & 0x1FFFFFF) + b);
-            outp[62] = (int)((uint)((w24 >> 14) & 0x1FFFFFF) + b);
-            outp[63] = (int)((uint)((w24 >> 39) & 0x1FFFFFF) + b);
+            { ulong x = w0; o[0] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w0 >> 50 | w1 << 14); o[1] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w1 >> 36 | w2 << 28); o[2] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w2 >> 22 | w3 << 42); o[3] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w3 >> 8); o[4] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w3 >> 58 | w4 << 6); o[5] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w4 >> 44 | w5 << 20); o[6] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w5 >> 30 | w6 << 34); o[7] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w6 >> 16 | w7 << 48); o[8] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w7 >> 2); o[9] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w7 >> 52 | w8 << 12); o[10] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w8 >> 38 | w9 << 26); o[11] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w9 >> 24 | w10 << 40); o[12] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w10 >> 10); o[13] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w10 >> 60 | w11 << 4); o[14] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w11 >> 46 | w12 << 18); o[15] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w12 >> 32 | w13 << 32); o[16] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w13 >> 18 | w14 << 46); o[17] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w14 >> 4); o[18] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w14 >> 54 | w15 << 10); o[19] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w15 >> 40 | w16 << 24); o[20] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w16 >> 26 | w17 << 38); o[21] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w17 >> 12); o[22] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w17 >> 62 | w18 << 2); o[23] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w18 >> 48 | w19 << 16); o[24] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w19 >> 34 | w20 << 30); o[25] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w20 >> 20 | w21 << 44); o[26] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w21 >> 6); o[27] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w21 >> 56 | w22 << 8); o[28] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w22 >> 42 | w23 << 22); o[29] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w23 >> 28 | w24 << 36); o[30] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
+            { ulong x = (w24 >> 14); o[31] = (x & 0x1FFFFFF | x << 7 & 0x1FFFFFF00000000) + bb; }
         }
     }
-    static void Unpack26(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 26, outp += 64) {
+    static void Unpack26(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 26) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16], w17 = inp[17], w18 = inp[18], w19 = inp[19], w20 = inp[20], w21 = inp[21], w22 = inp[22], w23 = inp[23], w24 = inp[24], w25 = inp[25];
-            outp[0] = (int)((uint)(w0 & 0x3FFFFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 26) & 0x3FFFFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 52 | w1 << 12) & 0x3FFFFFF) + b);
-            outp[3] = (int)((uint)((w1 >> 14) & 0x3FFFFFF) + b);
-            outp[4] = (int)((uint)((w1 >> 40 | w2 << 24) & 0x3FFFFFF) + b);
-            outp[5] = (int)((uint)((w2 >> 2) & 0x3FFFFFF) + b);
-            outp[6] = (int)((uint)((w2 >> 28) & 0x3FFFFFF) + b);
-            outp[7] = (int)((uint)((w2 >> 54 | w3 << 10) & 0x3FFFFFF) + b);
-            outp[8] = (int)((uint)((w3 >> 16) & 0x3FFFFFF) + b);
-            outp[9] = (int)((uint)((w3 >> 42 | w4 << 22) & 0x3FFFFFF) + b);
-            outp[10] = (int)((uint)((w4 >> 4) & 0x3FFFFFF) + b);
-            outp[11] = (int)((uint)((w4 >> 30) & 0x3FFFFFF) + b);
-            outp[12] = (int)((uint)((w4 >> 56 | w5 << 8) & 0x3FFFFFF) + b);
-            outp[13] = (int)((uint)((w5 >> 18) & 0x3FFFFFF) + b);
-            outp[14] = (int)((uint)((w5 >> 44 | w6 << 20) & 0x3FFFFFF) + b);
-            outp[15] = (int)((uint)((w6 >> 6) & 0x3FFFFFF) + b);
-            outp[16] = (int)((uint)((w6 >> 32) & 0x3FFFFFF) + b);
-            outp[17] = (int)((uint)((w6 >> 58 | w7 << 6) & 0x3FFFFFF) + b);
-            outp[18] = (int)((uint)((w7 >> 20) & 0x3FFFFFF) + b);
-            outp[19] = (int)((uint)((w7 >> 46 | w8 << 18) & 0x3FFFFFF) + b);
-            outp[20] = (int)((uint)((w8 >> 8) & 0x3FFFFFF) + b);
-            outp[21] = (int)((uint)((w8 >> 34) & 0x3FFFFFF) + b);
-            outp[22] = (int)((uint)((w8 >> 60 | w9 << 4) & 0x3FFFFFF) + b);
-            outp[23] = (int)((uint)((w9 >> 22) & 0x3FFFFFF) + b);
-            outp[24] = (int)((uint)((w9 >> 48 | w10 << 16) & 0x3FFFFFF) + b);
-            outp[25] = (int)((uint)((w10 >> 10) & 0x3FFFFFF) + b);
-            outp[26] = (int)((uint)((w10 >> 36) & 0x3FFFFFF) + b);
-            outp[27] = (int)((uint)((w10 >> 62 | w11 << 2) & 0x3FFFFFF) + b);
-            outp[28] = (int)((uint)((w11 >> 24) & 0x3FFFFFF) + b);
-            outp[29] = (int)((uint)((w11 >> 50 | w12 << 14) & 0x3FFFFFF) + b);
-            outp[30] = (int)((uint)((w12 >> 12) & 0x3FFFFFF) + b);
-            outp[31] = (int)((uint)((w12 >> 38) & 0x3FFFFFF) + b);
-            outp[32] = (int)((uint)(w13 & 0x3FFFFFF) + b);
-            outp[33] = (int)((uint)((w13 >> 26) & 0x3FFFFFF) + b);
-            outp[34] = (int)((uint)((w13 >> 52 | w14 << 12) & 0x3FFFFFF) + b);
-            outp[35] = (int)((uint)((w14 >> 14) & 0x3FFFFFF) + b);
-            outp[36] = (int)((uint)((w14 >> 40 | w15 << 24) & 0x3FFFFFF) + b);
-            outp[37] = (int)((uint)((w15 >> 2) & 0x3FFFFFF) + b);
-            outp[38] = (int)((uint)((w15 >> 28) & 0x3FFFFFF) + b);
-            outp[39] = (int)((uint)((w15 >> 54 | w16 << 10) & 0x3FFFFFF) + b);
-            outp[40] = (int)((uint)((w16 >> 16) & 0x3FFFFFF) + b);
-            outp[41] = (int)((uint)((w16 >> 42 | w17 << 22) & 0x3FFFFFF) + b);
-            outp[42] = (int)((uint)((w17 >> 4) & 0x3FFFFFF) + b);
-            outp[43] = (int)((uint)((w17 >> 30) & 0x3FFFFFF) + b);
-            outp[44] = (int)((uint)((w17 >> 56 | w18 << 8) & 0x3FFFFFF) + b);
-            outp[45] = (int)((uint)((w18 >> 18) & 0x3FFFFFF) + b);
-            outp[46] = (int)((uint)((w18 >> 44 | w19 << 20) & 0x3FFFFFF) + b);
-            outp[47] = (int)((uint)((w19 >> 6) & 0x3FFFFFF) + b);
-            outp[48] = (int)((uint)((w19 >> 32) & 0x3FFFFFF) + b);
-            outp[49] = (int)((uint)((w19 >> 58 | w20 << 6) & 0x3FFFFFF) + b);
-            outp[50] = (int)((uint)((w20 >> 20) & 0x3FFFFFF) + b);
-            outp[51] = (int)((uint)((w20 >> 46 | w21 << 18) & 0x3FFFFFF) + b);
-            outp[52] = (int)((uint)((w21 >> 8) & 0x3FFFFFF) + b);
-            outp[53] = (int)((uint)((w21 >> 34) & 0x3FFFFFF) + b);
-            outp[54] = (int)((uint)((w21 >> 60 | w22 << 4) & 0x3FFFFFF) + b);
-            outp[55] = (int)((uint)((w22 >> 22) & 0x3FFFFFF) + b);
-            outp[56] = (int)((uint)((w22 >> 48 | w23 << 16) & 0x3FFFFFF) + b);
-            outp[57] = (int)((uint)((w23 >> 10) & 0x3FFFFFF) + b);
-            outp[58] = (int)((uint)((w23 >> 36) & 0x3FFFFFF) + b);
-            outp[59] = (int)((uint)((w23 >> 62 | w24 << 2) & 0x3FFFFFF) + b);
-            outp[60] = (int)((uint)((w24 >> 24) & 0x3FFFFFF) + b);
-            outp[61] = (int)((uint)((w24 >> 50 | w25 << 14) & 0x3FFFFFF) + b);
-            outp[62] = (int)((uint)((w25 >> 12) & 0x3FFFFFF) + b);
-            outp[63] = (int)((uint)((w25 >> 38) & 0x3FFFFFF) + b);
+            { ulong x = w0; o[0] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w0 >> 52 | w1 << 12); o[1] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w1 >> 40 | w2 << 24); o[2] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w2 >> 28 | w3 << 36); o[3] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w3 >> 16 | w4 << 48); o[4] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w4 >> 4); o[5] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w4 >> 56 | w5 << 8); o[6] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w5 >> 44 | w6 << 20); o[7] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w6 >> 32 | w7 << 32); o[8] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w7 >> 20 | w8 << 44); o[9] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w8 >> 8); o[10] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w8 >> 60 | w9 << 4); o[11] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w9 >> 48 | w10 << 16); o[12] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w10 >> 36 | w11 << 28); o[13] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w11 >> 24 | w12 << 40); o[14] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w12 >> 12); o[15] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = w13; o[16] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w13 >> 52 | w14 << 12); o[17] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w14 >> 40 | w15 << 24); o[18] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w15 >> 28 | w16 << 36); o[19] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w16 >> 16 | w17 << 48); o[20] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w17 >> 4); o[21] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w17 >> 56 | w18 << 8); o[22] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w18 >> 44 | w19 << 20); o[23] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w19 >> 32 | w20 << 32); o[24] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w20 >> 20 | w21 << 44); o[25] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w21 >> 8); o[26] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w21 >> 60 | w22 << 4); o[27] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w22 >> 48 | w23 << 16); o[28] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w23 >> 36 | w24 << 28); o[29] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w24 >> 24 | w25 << 40); o[30] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
+            { ulong x = (w25 >> 12); o[31] = (x & 0x3FFFFFF | x << 6 & 0x3FFFFFF00000000) + bb; }
         }
     }
-    static void Unpack27(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 27, outp += 64) {
+    static void Unpack27(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 27) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16], w17 = inp[17], w18 = inp[18], w19 = inp[19], w20 = inp[20], w21 = inp[21], w22 = inp[22], w23 = inp[23], w24 = inp[24], w25 = inp[25], w26 = inp[26];
-            outp[0] = (int)((uint)(w0 & 0x7FFFFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 27) & 0x7FFFFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 54 | w1 << 10) & 0x7FFFFFF) + b);
-            outp[3] = (int)((uint)((w1 >> 17) & 0x7FFFFFF) + b);
-            outp[4] = (int)((uint)((w1 >> 44 | w2 << 20) & 0x7FFFFFF) + b);
-            outp[5] = (int)((uint)((w2 >> 7) & 0x7FFFFFF) + b);
-            outp[6] = (int)((uint)((w2 >> 34) & 0x7FFFFFF) + b);
-            outp[7] = (int)((uint)((w2 >> 61 | w3 << 3) & 0x7FFFFFF) + b);
-            outp[8] = (int)((uint)((w3 >> 24) & 0x7FFFFFF) + b);
-            outp[9] = (int)((uint)((w3 >> 51 | w4 << 13) & 0x7FFFFFF) + b);
-            outp[10] = (int)((uint)((w4 >> 14) & 0x7FFFFFF) + b);
-            outp[11] = (int)((uint)((w4 >> 41 | w5 << 23) & 0x7FFFFFF) + b);
-            outp[12] = (int)((uint)((w5 >> 4) & 0x7FFFFFF) + b);
-            outp[13] = (int)((uint)((w5 >> 31) & 0x7FFFFFF) + b);
-            outp[14] = (int)((uint)((w5 >> 58 | w6 << 6) & 0x7FFFFFF) + b);
-            outp[15] = (int)((uint)((w6 >> 21) & 0x7FFFFFF) + b);
-            outp[16] = (int)((uint)((w6 >> 48 | w7 << 16) & 0x7FFFFFF) + b);
-            outp[17] = (int)((uint)((w7 >> 11) & 0x7FFFFFF) + b);
-            outp[18] = (int)((uint)((w7 >> 38 | w8 << 26) & 0x7FFFFFF) + b);
-            outp[19] = (int)((uint)((w8 >> 1) & 0x7FFFFFF) + b);
-            outp[20] = (int)((uint)((w8 >> 28) & 0x7FFFFFF) + b);
-            outp[21] = (int)((uint)((w8 >> 55 | w9 << 9) & 0x7FFFFFF) + b);
-            outp[22] = (int)((uint)((w9 >> 18) & 0x7FFFFFF) + b);
-            outp[23] = (int)((uint)((w9 >> 45 | w10 << 19) & 0x7FFFFFF) + b);
-            outp[24] = (int)((uint)((w10 >> 8) & 0x7FFFFFF) + b);
-            outp[25] = (int)((uint)((w10 >> 35) & 0x7FFFFFF) + b);
-            outp[26] = (int)((uint)((w10 >> 62 | w11 << 2) & 0x7FFFFFF) + b);
-            outp[27] = (int)((uint)((w11 >> 25) & 0x7FFFFFF) + b);
-            outp[28] = (int)((uint)((w11 >> 52 | w12 << 12) & 0x7FFFFFF) + b);
-            outp[29] = (int)((uint)((w12 >> 15) & 0x7FFFFFF) + b);
-            outp[30] = (int)((uint)((w12 >> 42 | w13 << 22) & 0x7FFFFFF) + b);
-            outp[31] = (int)((uint)((w13 >> 5) & 0x7FFFFFF) + b);
-            outp[32] = (int)((uint)((w13 >> 32) & 0x7FFFFFF) + b);
-            outp[33] = (int)((uint)((w13 >> 59 | w14 << 5) & 0x7FFFFFF) + b);
-            outp[34] = (int)((uint)((w14 >> 22) & 0x7FFFFFF) + b);
-            outp[35] = (int)((uint)((w14 >> 49 | w15 << 15) & 0x7FFFFFF) + b);
-            outp[36] = (int)((uint)((w15 >> 12) & 0x7FFFFFF) + b);
-            outp[37] = (int)((uint)((w15 >> 39 | w16 << 25) & 0x7FFFFFF) + b);
-            outp[38] = (int)((uint)((w16 >> 2) & 0x7FFFFFF) + b);
-            outp[39] = (int)((uint)((w16 >> 29) & 0x7FFFFFF) + b);
-            outp[40] = (int)((uint)((w16 >> 56 | w17 << 8) & 0x7FFFFFF) + b);
-            outp[41] = (int)((uint)((w17 >> 19) & 0x7FFFFFF) + b);
-            outp[42] = (int)((uint)((w17 >> 46 | w18 << 18) & 0x7FFFFFF) + b);
-            outp[43] = (int)((uint)((w18 >> 9) & 0x7FFFFFF) + b);
-            outp[44] = (int)((uint)((w18 >> 36) & 0x7FFFFFF) + b);
-            outp[45] = (int)((uint)((w18 >> 63 | w19 << 1) & 0x7FFFFFF) + b);
-            outp[46] = (int)((uint)((w19 >> 26) & 0x7FFFFFF) + b);
-            outp[47] = (int)((uint)((w19 >> 53 | w20 << 11) & 0x7FFFFFF) + b);
-            outp[48] = (int)((uint)((w20 >> 16) & 0x7FFFFFF) + b);
-            outp[49] = (int)((uint)((w20 >> 43 | w21 << 21) & 0x7FFFFFF) + b);
-            outp[50] = (int)((uint)((w21 >> 6) & 0x7FFFFFF) + b);
-            outp[51] = (int)((uint)((w21 >> 33) & 0x7FFFFFF) + b);
-            outp[52] = (int)((uint)((w21 >> 60 | w22 << 4) & 0x7FFFFFF) + b);
-            outp[53] = (int)((uint)((w22 >> 23) & 0x7FFFFFF) + b);
-            outp[54] = (int)((uint)((w22 >> 50 | w23 << 14) & 0x7FFFFFF) + b);
-            outp[55] = (int)((uint)((w23 >> 13) & 0x7FFFFFF) + b);
-            outp[56] = (int)((uint)((w23 >> 40 | w24 << 24) & 0x7FFFFFF) + b);
-            outp[57] = (int)((uint)((w24 >> 3) & 0x7FFFFFF) + b);
-            outp[58] = (int)((uint)((w24 >> 30) & 0x7FFFFFF) + b);
-            outp[59] = (int)((uint)((w24 >> 57 | w25 << 7) & 0x7FFFFFF) + b);
-            outp[60] = (int)((uint)((w25 >> 20) & 0x7FFFFFF) + b);
-            outp[61] = (int)((uint)((w25 >> 47 | w26 << 17) & 0x7FFFFFF) + b);
-            outp[62] = (int)((uint)((w26 >> 10) & 0x7FFFFFF) + b);
-            outp[63] = (int)((uint)((w26 >> 37) & 0x7FFFFFF) + b);
+            { ulong x = w0; o[0] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w0 >> 54 | w1 << 10); o[1] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w1 >> 44 | w2 << 20); o[2] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w2 >> 34 | w3 << 30); o[3] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w3 >> 24 | w4 << 40); o[4] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w4 >> 14 | w5 << 50); o[5] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w5 >> 4); o[6] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w5 >> 58 | w6 << 6); o[7] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w6 >> 48 | w7 << 16); o[8] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w7 >> 38 | w8 << 26); o[9] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w8 >> 28 | w9 << 36); o[10] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w9 >> 18 | w10 << 46); o[11] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w10 >> 8); o[12] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w10 >> 62 | w11 << 2); o[13] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w11 >> 52 | w12 << 12); o[14] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w12 >> 42 | w13 << 22); o[15] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w13 >> 32 | w14 << 32); o[16] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w14 >> 22 | w15 << 42); o[17] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w15 >> 12 | w16 << 52); o[18] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w16 >> 2); o[19] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w16 >> 56 | w17 << 8); o[20] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w17 >> 46 | w18 << 18); o[21] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w18 >> 36 | w19 << 28); o[22] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w19 >> 26 | w20 << 38); o[23] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w20 >> 16 | w21 << 48); o[24] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w21 >> 6); o[25] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w21 >> 60 | w22 << 4); o[26] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w22 >> 50 | w23 << 14); o[27] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w23 >> 40 | w24 << 24); o[28] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w24 >> 30 | w25 << 34); o[29] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w25 >> 20 | w26 << 44); o[30] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
+            { ulong x = (w26 >> 10); o[31] = (x & 0x7FFFFFF | x << 5 & 0x7FFFFFF00000000) + bb; }
         }
     }
-    static void Unpack28(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 28, outp += 64) {
+    static void Unpack28(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 28) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16], w17 = inp[17], w18 = inp[18], w19 = inp[19], w20 = inp[20], w21 = inp[21], w22 = inp[22], w23 = inp[23], w24 = inp[24], w25 = inp[25], w26 = inp[26], w27 = inp[27];
-            outp[0] = (int)((uint)(w0 & 0xFFFFFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 28) & 0xFFFFFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 56 | w1 << 8) & 0xFFFFFFF) + b);
-            outp[3] = (int)((uint)((w1 >> 20) & 0xFFFFFFF) + b);
-            outp[4] = (int)((uint)((w1 >> 48 | w2 << 16) & 0xFFFFFFF) + b);
-            outp[5] = (int)((uint)((w2 >> 12) & 0xFFFFFFF) + b);
-            outp[6] = (int)((uint)((w2 >> 40 | w3 << 24) & 0xFFFFFFF) + b);
-            outp[7] = (int)((uint)((w3 >> 4) & 0xFFFFFFF) + b);
-            outp[8] = (int)((uint)((w3 >> 32) & 0xFFFFFFF) + b);
-            outp[9] = (int)((uint)((w3 >> 60 | w4 << 4) & 0xFFFFFFF) + b);
-            outp[10] = (int)((uint)((w4 >> 24) & 0xFFFFFFF) + b);
-            outp[11] = (int)((uint)((w4 >> 52 | w5 << 12) & 0xFFFFFFF) + b);
-            outp[12] = (int)((uint)((w5 >> 16) & 0xFFFFFFF) + b);
-            outp[13] = (int)((uint)((w5 >> 44 | w6 << 20) & 0xFFFFFFF) + b);
-            outp[14] = (int)((uint)((w6 >> 8) & 0xFFFFFFF) + b);
-            outp[15] = (int)((uint)((w6 >> 36) & 0xFFFFFFF) + b);
-            outp[16] = (int)((uint)(w7 & 0xFFFFFFF) + b);
-            outp[17] = (int)((uint)((w7 >> 28) & 0xFFFFFFF) + b);
-            outp[18] = (int)((uint)((w7 >> 56 | w8 << 8) & 0xFFFFFFF) + b);
-            outp[19] = (int)((uint)((w8 >> 20) & 0xFFFFFFF) + b);
-            outp[20] = (int)((uint)((w8 >> 48 | w9 << 16) & 0xFFFFFFF) + b);
-            outp[21] = (int)((uint)((w9 >> 12) & 0xFFFFFFF) + b);
-            outp[22] = (int)((uint)((w9 >> 40 | w10 << 24) & 0xFFFFFFF) + b);
-            outp[23] = (int)((uint)((w10 >> 4) & 0xFFFFFFF) + b);
-            outp[24] = (int)((uint)((w10 >> 32) & 0xFFFFFFF) + b);
-            outp[25] = (int)((uint)((w10 >> 60 | w11 << 4) & 0xFFFFFFF) + b);
-            outp[26] = (int)((uint)((w11 >> 24) & 0xFFFFFFF) + b);
-            outp[27] = (int)((uint)((w11 >> 52 | w12 << 12) & 0xFFFFFFF) + b);
-            outp[28] = (int)((uint)((w12 >> 16) & 0xFFFFFFF) + b);
-            outp[29] = (int)((uint)((w12 >> 44 | w13 << 20) & 0xFFFFFFF) + b);
-            outp[30] = (int)((uint)((w13 >> 8) & 0xFFFFFFF) + b);
-            outp[31] = (int)((uint)((w13 >> 36) & 0xFFFFFFF) + b);
-            outp[32] = (int)((uint)(w14 & 0xFFFFFFF) + b);
-            outp[33] = (int)((uint)((w14 >> 28) & 0xFFFFFFF) + b);
-            outp[34] = (int)((uint)((w14 >> 56 | w15 << 8) & 0xFFFFFFF) + b);
-            outp[35] = (int)((uint)((w15 >> 20) & 0xFFFFFFF) + b);
-            outp[36] = (int)((uint)((w15 >> 48 | w16 << 16) & 0xFFFFFFF) + b);
-            outp[37] = (int)((uint)((w16 >> 12) & 0xFFFFFFF) + b);
-            outp[38] = (int)((uint)((w16 >> 40 | w17 << 24) & 0xFFFFFFF) + b);
-            outp[39] = (int)((uint)((w17 >> 4) & 0xFFFFFFF) + b);
-            outp[40] = (int)((uint)((w17 >> 32) & 0xFFFFFFF) + b);
-            outp[41] = (int)((uint)((w17 >> 60 | w18 << 4) & 0xFFFFFFF) + b);
-            outp[42] = (int)((uint)((w18 >> 24) & 0xFFFFFFF) + b);
-            outp[43] = (int)((uint)((w18 >> 52 | w19 << 12) & 0xFFFFFFF) + b);
-            outp[44] = (int)((uint)((w19 >> 16) & 0xFFFFFFF) + b);
-            outp[45] = (int)((uint)((w19 >> 44 | w20 << 20) & 0xFFFFFFF) + b);
-            outp[46] = (int)((uint)((w20 >> 8) & 0xFFFFFFF) + b);
-            outp[47] = (int)((uint)((w20 >> 36) & 0xFFFFFFF) + b);
-            outp[48] = (int)((uint)(w21 & 0xFFFFFFF) + b);
-            outp[49] = (int)((uint)((w21 >> 28) & 0xFFFFFFF) + b);
-            outp[50] = (int)((uint)((w21 >> 56 | w22 << 8) & 0xFFFFFFF) + b);
-            outp[51] = (int)((uint)((w22 >> 20) & 0xFFFFFFF) + b);
-            outp[52] = (int)((uint)((w22 >> 48 | w23 << 16) & 0xFFFFFFF) + b);
-            outp[53] = (int)((uint)((w23 >> 12) & 0xFFFFFFF) + b);
-            outp[54] = (int)((uint)((w23 >> 40 | w24 << 24) & 0xFFFFFFF) + b);
-            outp[55] = (int)((uint)((w24 >> 4) & 0xFFFFFFF) + b);
-            outp[56] = (int)((uint)((w24 >> 32) & 0xFFFFFFF) + b);
-            outp[57] = (int)((uint)((w24 >> 60 | w25 << 4) & 0xFFFFFFF) + b);
-            outp[58] = (int)((uint)((w25 >> 24) & 0xFFFFFFF) + b);
-            outp[59] = (int)((uint)((w25 >> 52 | w26 << 12) & 0xFFFFFFF) + b);
-            outp[60] = (int)((uint)((w26 >> 16) & 0xFFFFFFF) + b);
-            outp[61] = (int)((uint)((w26 >> 44 | w27 << 20) & 0xFFFFFFF) + b);
-            outp[62] = (int)((uint)((w27 >> 8) & 0xFFFFFFF) + b);
-            outp[63] = (int)((uint)((w27 >> 36) & 0xFFFFFFF) + b);
+            { ulong x = w0; o[0] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w0 >> 56 | w1 << 8); o[1] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w1 >> 48 | w2 << 16); o[2] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w2 >> 40 | w3 << 24); o[3] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w3 >> 32 | w4 << 32); o[4] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w4 >> 24 | w5 << 40); o[5] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w5 >> 16 | w6 << 48); o[6] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w6 >> 8); o[7] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = w7; o[8] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w7 >> 56 | w8 << 8); o[9] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w8 >> 48 | w9 << 16); o[10] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w9 >> 40 | w10 << 24); o[11] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w10 >> 32 | w11 << 32); o[12] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w11 >> 24 | w12 << 40); o[13] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w12 >> 16 | w13 << 48); o[14] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w13 >> 8); o[15] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = w14; o[16] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w14 >> 56 | w15 << 8); o[17] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w15 >> 48 | w16 << 16); o[18] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w16 >> 40 | w17 << 24); o[19] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w17 >> 32 | w18 << 32); o[20] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w18 >> 24 | w19 << 40); o[21] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w19 >> 16 | w20 << 48); o[22] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w20 >> 8); o[23] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = w21; o[24] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w21 >> 56 | w22 << 8); o[25] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w22 >> 48 | w23 << 16); o[26] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w23 >> 40 | w24 << 24); o[27] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w24 >> 32 | w25 << 32); o[28] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w25 >> 24 | w26 << 40); o[29] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w26 >> 16 | w27 << 48); o[30] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
+            { ulong x = (w27 >> 8); o[31] = (x & 0xFFFFFFF | x << 4 & 0xFFFFFFF00000000) + bb; }
         }
     }
-    static void Unpack29(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 29, outp += 64) {
+    static void Unpack29(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 29) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16], w17 = inp[17], w18 = inp[18], w19 = inp[19], w20 = inp[20], w21 = inp[21], w22 = inp[22], w23 = inp[23], w24 = inp[24], w25 = inp[25], w26 = inp[26], w27 = inp[27], w28 = inp[28];
-            outp[0] = (int)((uint)(w0 & 0x1FFFFFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 29) & 0x1FFFFFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 58 | w1 << 6) & 0x1FFFFFFF) + b);
-            outp[3] = (int)((uint)((w1 >> 23) & 0x1FFFFFFF) + b);
-            outp[4] = (int)((uint)((w1 >> 52 | w2 << 12) & 0x1FFFFFFF) + b);
-            outp[5] = (int)((uint)((w2 >> 17) & 0x1FFFFFFF) + b);
-            outp[6] = (int)((uint)((w2 >> 46 | w3 << 18) & 0x1FFFFFFF) + b);
-            outp[7] = (int)((uint)((w3 >> 11) & 0x1FFFFFFF) + b);
-            outp[8] = (int)((uint)((w3 >> 40 | w4 << 24) & 0x1FFFFFFF) + b);
-            outp[9] = (int)((uint)((w4 >> 5) & 0x1FFFFFFF) + b);
-            outp[10] = (int)((uint)((w4 >> 34) & 0x1FFFFFFF) + b);
-            outp[11] = (int)((uint)((w4 >> 63 | w5 << 1) & 0x1FFFFFFF) + b);
-            outp[12] = (int)((uint)((w5 >> 28) & 0x1FFFFFFF) + b);
-            outp[13] = (int)((uint)((w5 >> 57 | w6 << 7) & 0x1FFFFFFF) + b);
-            outp[14] = (int)((uint)((w6 >> 22) & 0x1FFFFFFF) + b);
-            outp[15] = (int)((uint)((w6 >> 51 | w7 << 13) & 0x1FFFFFFF) + b);
-            outp[16] = (int)((uint)((w7 >> 16) & 0x1FFFFFFF) + b);
-            outp[17] = (int)((uint)((w7 >> 45 | w8 << 19) & 0x1FFFFFFF) + b);
-            outp[18] = (int)((uint)((w8 >> 10) & 0x1FFFFFFF) + b);
-            outp[19] = (int)((uint)((w8 >> 39 | w9 << 25) & 0x1FFFFFFF) + b);
-            outp[20] = (int)((uint)((w9 >> 4) & 0x1FFFFFFF) + b);
-            outp[21] = (int)((uint)((w9 >> 33) & 0x1FFFFFFF) + b);
-            outp[22] = (int)((uint)((w9 >> 62 | w10 << 2) & 0x1FFFFFFF) + b);
-            outp[23] = (int)((uint)((w10 >> 27) & 0x1FFFFFFF) + b);
-            outp[24] = (int)((uint)((w10 >> 56 | w11 << 8) & 0x1FFFFFFF) + b);
-            outp[25] = (int)((uint)((w11 >> 21) & 0x1FFFFFFF) + b);
-            outp[26] = (int)((uint)((w11 >> 50 | w12 << 14) & 0x1FFFFFFF) + b);
-            outp[27] = (int)((uint)((w12 >> 15) & 0x1FFFFFFF) + b);
-            outp[28] = (int)((uint)((w12 >> 44 | w13 << 20) & 0x1FFFFFFF) + b);
-            outp[29] = (int)((uint)((w13 >> 9) & 0x1FFFFFFF) + b);
-            outp[30] = (int)((uint)((w13 >> 38 | w14 << 26) & 0x1FFFFFFF) + b);
-            outp[31] = (int)((uint)((w14 >> 3) & 0x1FFFFFFF) + b);
-            outp[32] = (int)((uint)((w14 >> 32) & 0x1FFFFFFF) + b);
-            outp[33] = (int)((uint)((w14 >> 61 | w15 << 3) & 0x1FFFFFFF) + b);
-            outp[34] = (int)((uint)((w15 >> 26) & 0x1FFFFFFF) + b);
-            outp[35] = (int)((uint)((w15 >> 55 | w16 << 9) & 0x1FFFFFFF) + b);
-            outp[36] = (int)((uint)((w16 >> 20) & 0x1FFFFFFF) + b);
-            outp[37] = (int)((uint)((w16 >> 49 | w17 << 15) & 0x1FFFFFFF) + b);
-            outp[38] = (int)((uint)((w17 >> 14) & 0x1FFFFFFF) + b);
-            outp[39] = (int)((uint)((w17 >> 43 | w18 << 21) & 0x1FFFFFFF) + b);
-            outp[40] = (int)((uint)((w18 >> 8) & 0x1FFFFFFF) + b);
-            outp[41] = (int)((uint)((w18 >> 37 | w19 << 27) & 0x1FFFFFFF) + b);
-            outp[42] = (int)((uint)((w19 >> 2) & 0x1FFFFFFF) + b);
-            outp[43] = (int)((uint)((w19 >> 31) & 0x1FFFFFFF) + b);
-            outp[44] = (int)((uint)((w19 >> 60 | w20 << 4) & 0x1FFFFFFF) + b);
-            outp[45] = (int)((uint)((w20 >> 25) & 0x1FFFFFFF) + b);
-            outp[46] = (int)((uint)((w20 >> 54 | w21 << 10) & 0x1FFFFFFF) + b);
-            outp[47] = (int)((uint)((w21 >> 19) & 0x1FFFFFFF) + b);
-            outp[48] = (int)((uint)((w21 >> 48 | w22 << 16) & 0x1FFFFFFF) + b);
-            outp[49] = (int)((uint)((w22 >> 13) & 0x1FFFFFFF) + b);
-            outp[50] = (int)((uint)((w22 >> 42 | w23 << 22) & 0x1FFFFFFF) + b);
-            outp[51] = (int)((uint)((w23 >> 7) & 0x1FFFFFFF) + b);
-            outp[52] = (int)((uint)((w23 >> 36 | w24 << 28) & 0x1FFFFFFF) + b);
-            outp[53] = (int)((uint)((w24 >> 1) & 0x1FFFFFFF) + b);
-            outp[54] = (int)((uint)((w24 >> 30) & 0x1FFFFFFF) + b);
-            outp[55] = (int)((uint)((w24 >> 59 | w25 << 5) & 0x1FFFFFFF) + b);
-            outp[56] = (int)((uint)((w25 >> 24) & 0x1FFFFFFF) + b);
-            outp[57] = (int)((uint)((w25 >> 53 | w26 << 11) & 0x1FFFFFFF) + b);
-            outp[58] = (int)((uint)((w26 >> 18) & 0x1FFFFFFF) + b);
-            outp[59] = (int)((uint)((w26 >> 47 | w27 << 17) & 0x1FFFFFFF) + b);
-            outp[60] = (int)((uint)((w27 >> 12) & 0x1FFFFFFF) + b);
-            outp[61] = (int)((uint)((w27 >> 41 | w28 << 23) & 0x1FFFFFFF) + b);
-            outp[62] = (int)((uint)((w28 >> 6) & 0x1FFFFFFF) + b);
-            outp[63] = (int)((uint)((w28 >> 35) & 0x1FFFFFFF) + b);
+            { ulong x = w0; o[0] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w0 >> 58 | w1 << 6); o[1] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w1 >> 52 | w2 << 12); o[2] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w2 >> 46 | w3 << 18); o[3] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w3 >> 40 | w4 << 24); o[4] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w4 >> 34 | w5 << 30); o[5] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w5 >> 28 | w6 << 36); o[6] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w6 >> 22 | w7 << 42); o[7] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w7 >> 16 | w8 << 48); o[8] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w8 >> 10 | w9 << 54); o[9] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w9 >> 4); o[10] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w9 >> 62 | w10 << 2); o[11] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w10 >> 56 | w11 << 8); o[12] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w11 >> 50 | w12 << 14); o[13] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w12 >> 44 | w13 << 20); o[14] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w13 >> 38 | w14 << 26); o[15] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w14 >> 32 | w15 << 32); o[16] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w15 >> 26 | w16 << 38); o[17] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w16 >> 20 | w17 << 44); o[18] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w17 >> 14 | w18 << 50); o[19] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w18 >> 8 | w19 << 56); o[20] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w19 >> 2); o[21] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w19 >> 60 | w20 << 4); o[22] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w20 >> 54 | w21 << 10); o[23] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w21 >> 48 | w22 << 16); o[24] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w22 >> 42 | w23 << 22); o[25] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w23 >> 36 | w24 << 28); o[26] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w24 >> 30 | w25 << 34); o[27] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w25 >> 24 | w26 << 40); o[28] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w26 >> 18 | w27 << 46); o[29] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w27 >> 12 | w28 << 52); o[30] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
+            { ulong x = (w28 >> 6); o[31] = (x & 0x1FFFFFFF | x << 3 & 0x1FFFFFFF00000000) + bb; }
         }
     }
-    static void Unpack30(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 30, outp += 64) {
+    static void Unpack30(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 30) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16], w17 = inp[17], w18 = inp[18], w19 = inp[19], w20 = inp[20], w21 = inp[21], w22 = inp[22], w23 = inp[23], w24 = inp[24], w25 = inp[25], w26 = inp[26], w27 = inp[27], w28 = inp[28], w29 = inp[29];
-            outp[0] = (int)((uint)(w0 & 0x3FFFFFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 30) & 0x3FFFFFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 60 | w1 << 4) & 0x3FFFFFFF) + b);
-            outp[3] = (int)((uint)((w1 >> 26) & 0x3FFFFFFF) + b);
-            outp[4] = (int)((uint)((w1 >> 56 | w2 << 8) & 0x3FFFFFFF) + b);
-            outp[5] = (int)((uint)((w2 >> 22) & 0x3FFFFFFF) + b);
-            outp[6] = (int)((uint)((w2 >> 52 | w3 << 12) & 0x3FFFFFFF) + b);
-            outp[7] = (int)((uint)((w3 >> 18) & 0x3FFFFFFF) + b);
-            outp[8] = (int)((uint)((w3 >> 48 | w4 << 16) & 0x3FFFFFFF) + b);
-            outp[9] = (int)((uint)((w4 >> 14) & 0x3FFFFFFF) + b);
-            outp[10] = (int)((uint)((w4 >> 44 | w5 << 20) & 0x3FFFFFFF) + b);
-            outp[11] = (int)((uint)((w5 >> 10) & 0x3FFFFFFF) + b);
-            outp[12] = (int)((uint)((w5 >> 40 | w6 << 24) & 0x3FFFFFFF) + b);
-            outp[13] = (int)((uint)((w6 >> 6) & 0x3FFFFFFF) + b);
-            outp[14] = (int)((uint)((w6 >> 36 | w7 << 28) & 0x3FFFFFFF) + b);
-            outp[15] = (int)((uint)((w7 >> 2) & 0x3FFFFFFF) + b);
-            outp[16] = (int)((uint)((w7 >> 32) & 0x3FFFFFFF) + b);
-            outp[17] = (int)((uint)((w7 >> 62 | w8 << 2) & 0x3FFFFFFF) + b);
-            outp[18] = (int)((uint)((w8 >> 28) & 0x3FFFFFFF) + b);
-            outp[19] = (int)((uint)((w8 >> 58 | w9 << 6) & 0x3FFFFFFF) + b);
-            outp[20] = (int)((uint)((w9 >> 24) & 0x3FFFFFFF) + b);
-            outp[21] = (int)((uint)((w9 >> 54 | w10 << 10) & 0x3FFFFFFF) + b);
-            outp[22] = (int)((uint)((w10 >> 20) & 0x3FFFFFFF) + b);
-            outp[23] = (int)((uint)((w10 >> 50 | w11 << 14) & 0x3FFFFFFF) + b);
-            outp[24] = (int)((uint)((w11 >> 16) & 0x3FFFFFFF) + b);
-            outp[25] = (int)((uint)((w11 >> 46 | w12 << 18) & 0x3FFFFFFF) + b);
-            outp[26] = (int)((uint)((w12 >> 12) & 0x3FFFFFFF) + b);
-            outp[27] = (int)((uint)((w12 >> 42 | w13 << 22) & 0x3FFFFFFF) + b);
-            outp[28] = (int)((uint)((w13 >> 8) & 0x3FFFFFFF) + b);
-            outp[29] = (int)((uint)((w13 >> 38 | w14 << 26) & 0x3FFFFFFF) + b);
-            outp[30] = (int)((uint)((w14 >> 4) & 0x3FFFFFFF) + b);
-            outp[31] = (int)((uint)((w14 >> 34) & 0x3FFFFFFF) + b);
-            outp[32] = (int)((uint)(w15 & 0x3FFFFFFF) + b);
-            outp[33] = (int)((uint)((w15 >> 30) & 0x3FFFFFFF) + b);
-            outp[34] = (int)((uint)((w15 >> 60 | w16 << 4) & 0x3FFFFFFF) + b);
-            outp[35] = (int)((uint)((w16 >> 26) & 0x3FFFFFFF) + b);
-            outp[36] = (int)((uint)((w16 >> 56 | w17 << 8) & 0x3FFFFFFF) + b);
-            outp[37] = (int)((uint)((w17 >> 22) & 0x3FFFFFFF) + b);
-            outp[38] = (int)((uint)((w17 >> 52 | w18 << 12) & 0x3FFFFFFF) + b);
-            outp[39] = (int)((uint)((w18 >> 18) & 0x3FFFFFFF) + b);
-            outp[40] = (int)((uint)((w18 >> 48 | w19 << 16) & 0x3FFFFFFF) + b);
-            outp[41] = (int)((uint)((w19 >> 14) & 0x3FFFFFFF) + b);
-            outp[42] = (int)((uint)((w19 >> 44 | w20 << 20) & 0x3FFFFFFF) + b);
-            outp[43] = (int)((uint)((w20 >> 10) & 0x3FFFFFFF) + b);
-            outp[44] = (int)((uint)((w20 >> 40 | w21 << 24) & 0x3FFFFFFF) + b);
-            outp[45] = (int)((uint)((w21 >> 6) & 0x3FFFFFFF) + b);
-            outp[46] = (int)((uint)((w21 >> 36 | w22 << 28) & 0x3FFFFFFF) + b);
-            outp[47] = (int)((uint)((w22 >> 2) & 0x3FFFFFFF) + b);
-            outp[48] = (int)((uint)((w22 >> 32) & 0x3FFFFFFF) + b);
-            outp[49] = (int)((uint)((w22 >> 62 | w23 << 2) & 0x3FFFFFFF) + b);
-            outp[50] = (int)((uint)((w23 >> 28) & 0x3FFFFFFF) + b);
-            outp[51] = (int)((uint)((w23 >> 58 | w24 << 6) & 0x3FFFFFFF) + b);
-            outp[52] = (int)((uint)((w24 >> 24) & 0x3FFFFFFF) + b);
-            outp[53] = (int)((uint)((w24 >> 54 | w25 << 10) & 0x3FFFFFFF) + b);
-            outp[54] = (int)((uint)((w25 >> 20) & 0x3FFFFFFF) + b);
-            outp[55] = (int)((uint)((w25 >> 50 | w26 << 14) & 0x3FFFFFFF) + b);
-            outp[56] = (int)((uint)((w26 >> 16) & 0x3FFFFFFF) + b);
-            outp[57] = (int)((uint)((w26 >> 46 | w27 << 18) & 0x3FFFFFFF) + b);
-            outp[58] = (int)((uint)((w27 >> 12) & 0x3FFFFFFF) + b);
-            outp[59] = (int)((uint)((w27 >> 42 | w28 << 22) & 0x3FFFFFFF) + b);
-            outp[60] = (int)((uint)((w28 >> 8) & 0x3FFFFFFF) + b);
-            outp[61] = (int)((uint)((w28 >> 38 | w29 << 26) & 0x3FFFFFFF) + b);
-            outp[62] = (int)((uint)((w29 >> 4) & 0x3FFFFFFF) + b);
-            outp[63] = (int)((uint)((w29 >> 34) & 0x3FFFFFFF) + b);
+            { ulong x = w0; o[0] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w0 >> 60 | w1 << 4); o[1] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w1 >> 56 | w2 << 8); o[2] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w2 >> 52 | w3 << 12); o[3] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w3 >> 48 | w4 << 16); o[4] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w4 >> 44 | w5 << 20); o[5] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w5 >> 40 | w6 << 24); o[6] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w6 >> 36 | w7 << 28); o[7] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w7 >> 32 | w8 << 32); o[8] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w8 >> 28 | w9 << 36); o[9] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w9 >> 24 | w10 << 40); o[10] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w10 >> 20 | w11 << 44); o[11] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w11 >> 16 | w12 << 48); o[12] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w12 >> 12 | w13 << 52); o[13] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w13 >> 8 | w14 << 56); o[14] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w14 >> 4); o[15] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = w15; o[16] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w15 >> 60 | w16 << 4); o[17] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w16 >> 56 | w17 << 8); o[18] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w17 >> 52 | w18 << 12); o[19] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w18 >> 48 | w19 << 16); o[20] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w19 >> 44 | w20 << 20); o[21] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w20 >> 40 | w21 << 24); o[22] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w21 >> 36 | w22 << 28); o[23] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w22 >> 32 | w23 << 32); o[24] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w23 >> 28 | w24 << 36); o[25] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w24 >> 24 | w25 << 40); o[26] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w25 >> 20 | w26 << 44); o[27] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w26 >> 16 | w27 << 48); o[28] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w27 >> 12 | w28 << 52); o[29] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w28 >> 8 | w29 << 56); o[30] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
+            { ulong x = (w29 >> 4); o[31] = (x & 0x3FFFFFFF | x << 2 & 0x3FFFFFFF00000000) + bb; }
         }
     }
-    static void Unpack31(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 31, outp += 64) {
+    static void Unpack31(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 31) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16], w17 = inp[17], w18 = inp[18], w19 = inp[19], w20 = inp[20], w21 = inp[21], w22 = inp[22], w23 = inp[23], w24 = inp[24], w25 = inp[25], w26 = inp[26], w27 = inp[27], w28 = inp[28], w29 = inp[29], w30 = inp[30];
-            outp[0] = (int)((uint)(w0 & 0x7FFFFFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 31) & 0x7FFFFFFF) + b);
-            outp[2] = (int)((uint)((w0 >> 62 | w1 << 2) & 0x7FFFFFFF) + b);
-            outp[3] = (int)((uint)((w1 >> 29) & 0x7FFFFFFF) + b);
-            outp[4] = (int)((uint)((w1 >> 60 | w2 << 4) & 0x7FFFFFFF) + b);
-            outp[5] = (int)((uint)((w2 >> 27) & 0x7FFFFFFF) + b);
-            outp[6] = (int)((uint)((w2 >> 58 | w3 << 6) & 0x7FFFFFFF) + b);
-            outp[7] = (int)((uint)((w3 >> 25) & 0x7FFFFFFF) + b);
-            outp[8] = (int)((uint)((w3 >> 56 | w4 << 8) & 0x7FFFFFFF) + b);
-            outp[9] = (int)((uint)((w4 >> 23) & 0x7FFFFFFF) + b);
-            outp[10] = (int)((uint)((w4 >> 54 | w5 << 10) & 0x7FFFFFFF) + b);
-            outp[11] = (int)((uint)((w5 >> 21) & 0x7FFFFFFF) + b);
-            outp[12] = (int)((uint)((w5 >> 52 | w6 << 12) & 0x7FFFFFFF) + b);
-            outp[13] = (int)((uint)((w6 >> 19) & 0x7FFFFFFF) + b);
-            outp[14] = (int)((uint)((w6 >> 50 | w7 << 14) & 0x7FFFFFFF) + b);
-            outp[15] = (int)((uint)((w7 >> 17) & 0x7FFFFFFF) + b);
-            outp[16] = (int)((uint)((w7 >> 48 | w8 << 16) & 0x7FFFFFFF) + b);
-            outp[17] = (int)((uint)((w8 >> 15) & 0x7FFFFFFF) + b);
-            outp[18] = (int)((uint)((w8 >> 46 | w9 << 18) & 0x7FFFFFFF) + b);
-            outp[19] = (int)((uint)((w9 >> 13) & 0x7FFFFFFF) + b);
-            outp[20] = (int)((uint)((w9 >> 44 | w10 << 20) & 0x7FFFFFFF) + b);
-            outp[21] = (int)((uint)((w10 >> 11) & 0x7FFFFFFF) + b);
-            outp[22] = (int)((uint)((w10 >> 42 | w11 << 22) & 0x7FFFFFFF) + b);
-            outp[23] = (int)((uint)((w11 >> 9) & 0x7FFFFFFF) + b);
-            outp[24] = (int)((uint)((w11 >> 40 | w12 << 24) & 0x7FFFFFFF) + b);
-            outp[25] = (int)((uint)((w12 >> 7) & 0x7FFFFFFF) + b);
-            outp[26] = (int)((uint)((w12 >> 38 | w13 << 26) & 0x7FFFFFFF) + b);
-            outp[27] = (int)((uint)((w13 >> 5) & 0x7FFFFFFF) + b);
-            outp[28] = (int)((uint)((w13 >> 36 | w14 << 28) & 0x7FFFFFFF) + b);
-            outp[29] = (int)((uint)((w14 >> 3) & 0x7FFFFFFF) + b);
-            outp[30] = (int)((uint)((w14 >> 34 | w15 << 30) & 0x7FFFFFFF) + b);
-            outp[31] = (int)((uint)((w15 >> 1) & 0x7FFFFFFF) + b);
-            outp[32] = (int)((uint)((w15 >> 32) & 0x7FFFFFFF) + b);
-            outp[33] = (int)((uint)((w15 >> 63 | w16 << 1) & 0x7FFFFFFF) + b);
-            outp[34] = (int)((uint)((w16 >> 30) & 0x7FFFFFFF) + b);
-            outp[35] = (int)((uint)((w16 >> 61 | w17 << 3) & 0x7FFFFFFF) + b);
-            outp[36] = (int)((uint)((w17 >> 28) & 0x7FFFFFFF) + b);
-            outp[37] = (int)((uint)((w17 >> 59 | w18 << 5) & 0x7FFFFFFF) + b);
-            outp[38] = (int)((uint)((w18 >> 26) & 0x7FFFFFFF) + b);
-            outp[39] = (int)((uint)((w18 >> 57 | w19 << 7) & 0x7FFFFFFF) + b);
-            outp[40] = (int)((uint)((w19 >> 24) & 0x7FFFFFFF) + b);
-            outp[41] = (int)((uint)((w19 >> 55 | w20 << 9) & 0x7FFFFFFF) + b);
-            outp[42] = (int)((uint)((w20 >> 22) & 0x7FFFFFFF) + b);
-            outp[43] = (int)((uint)((w20 >> 53 | w21 << 11) & 0x7FFFFFFF) + b);
-            outp[44] = (int)((uint)((w21 >> 20) & 0x7FFFFFFF) + b);
-            outp[45] = (int)((uint)((w21 >> 51 | w22 << 13) & 0x7FFFFFFF) + b);
-            outp[46] = (int)((uint)((w22 >> 18) & 0x7FFFFFFF) + b);
-            outp[47] = (int)((uint)((w22 >> 49 | w23 << 15) & 0x7FFFFFFF) + b);
-            outp[48] = (int)((uint)((w23 >> 16) & 0x7FFFFFFF) + b);
-            outp[49] = (int)((uint)((w23 >> 47 | w24 << 17) & 0x7FFFFFFF) + b);
-            outp[50] = (int)((uint)((w24 >> 14) & 0x7FFFFFFF) + b);
-            outp[51] = (int)((uint)((w24 >> 45 | w25 << 19) & 0x7FFFFFFF) + b);
-            outp[52] = (int)((uint)((w25 >> 12) & 0x7FFFFFFF) + b);
-            outp[53] = (int)((uint)((w25 >> 43 | w26 << 21) & 0x7FFFFFFF) + b);
-            outp[54] = (int)((uint)((w26 >> 10) & 0x7FFFFFFF) + b);
-            outp[55] = (int)((uint)((w26 >> 41 | w27 << 23) & 0x7FFFFFFF) + b);
-            outp[56] = (int)((uint)((w27 >> 8) & 0x7FFFFFFF) + b);
-            outp[57] = (int)((uint)((w27 >> 39 | w28 << 25) & 0x7FFFFFFF) + b);
-            outp[58] = (int)((uint)((w28 >> 6) & 0x7FFFFFFF) + b);
-            outp[59] = (int)((uint)((w28 >> 37 | w29 << 27) & 0x7FFFFFFF) + b);
-            outp[60] = (int)((uint)((w29 >> 4) & 0x7FFFFFFF) + b);
-            outp[61] = (int)((uint)((w29 >> 35 | w30 << 29) & 0x7FFFFFFF) + b);
-            outp[62] = (int)((uint)((w30 >> 2) & 0x7FFFFFFF) + b);
-            outp[63] = (int)((uint)((w30 >> 33) & 0x7FFFFFFF) + b);
+            { ulong x = w0; o[0] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w0 >> 62 | w1 << 2); o[1] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w1 >> 60 | w2 << 4); o[2] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w2 >> 58 | w3 << 6); o[3] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w3 >> 56 | w4 << 8); o[4] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w4 >> 54 | w5 << 10); o[5] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w5 >> 52 | w6 << 12); o[6] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w6 >> 50 | w7 << 14); o[7] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w7 >> 48 | w8 << 16); o[8] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w8 >> 46 | w9 << 18); o[9] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w9 >> 44 | w10 << 20); o[10] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w10 >> 42 | w11 << 22); o[11] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w11 >> 40 | w12 << 24); o[12] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w12 >> 38 | w13 << 26); o[13] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w13 >> 36 | w14 << 28); o[14] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w14 >> 34 | w15 << 30); o[15] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w15 >> 32 | w16 << 32); o[16] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w16 >> 30 | w17 << 34); o[17] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w17 >> 28 | w18 << 36); o[18] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w18 >> 26 | w19 << 38); o[19] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w19 >> 24 | w20 << 40); o[20] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w20 >> 22 | w21 << 42); o[21] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w21 >> 20 | w22 << 44); o[22] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w22 >> 18 | w23 << 46); o[23] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w23 >> 16 | w24 << 48); o[24] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w24 >> 14 | w25 << 50); o[25] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w25 >> 12 | w26 << 52); o[26] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w26 >> 10 | w27 << 54); o[27] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w27 >> 8 | w28 << 56); o[28] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w28 >> 6 | w29 << 58); o[29] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w29 >> 4 | w30 << 60); o[30] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
+            { ulong x = (w30 >> 2); o[31] = (x & 0x7FFFFFFF | x << 1 & 0x7FFFFFFF00000000) + bb; }
         }
     }
-    static void Unpack32(ulong* inp, int* outp, int n, uint b) {
-        for (int o = 0; o < n; o += 64, inp += 32, outp += 64) {
+    static void Unpack32(ulong* inp, int* outp, int n, ulong bb) {
+        ulong* o = (ulong*)outp;
+        for (ulong* end = o + (n + 1) / 2; o < end; o += 32, inp += 32) {
             ulong w0 = inp[0], w1 = inp[1], w2 = inp[2], w3 = inp[3], w4 = inp[4], w5 = inp[5], w6 = inp[6], w7 = inp[7], w8 = inp[8], w9 = inp[9], w10 = inp[10], w11 = inp[11], w12 = inp[12], w13 = inp[13], w14 = inp[14], w15 = inp[15], w16 = inp[16], w17 = inp[17], w18 = inp[18], w19 = inp[19], w20 = inp[20], w21 = inp[21], w22 = inp[22], w23 = inp[23], w24 = inp[24], w25 = inp[25], w26 = inp[26], w27 = inp[27], w28 = inp[28], w29 = inp[29], w30 = inp[30], w31 = inp[31];
-            outp[0] = (int)((uint)(w0 & 0xFFFFFFFF) + b);
-            outp[1] = (int)((uint)((w0 >> 32) & 0xFFFFFFFF) + b);
-            outp[2] = (int)((uint)(w1 & 0xFFFFFFFF) + b);
-            outp[3] = (int)((uint)((w1 >> 32) & 0xFFFFFFFF) + b);
-            outp[4] = (int)((uint)(w2 & 0xFFFFFFFF) + b);
-            outp[5] = (int)((uint)((w2 >> 32) & 0xFFFFFFFF) + b);
-            outp[6] = (int)((uint)(w3 & 0xFFFFFFFF) + b);
-            outp[7] = (int)((uint)((w3 >> 32) & 0xFFFFFFFF) + b);
-            outp[8] = (int)((uint)(w4 & 0xFFFFFFFF) + b);
-            outp[9] = (int)((uint)((w4 >> 32) & 0xFFFFFFFF) + b);
-            outp[10] = (int)((uint)(w5 & 0xFFFFFFFF) + b);
-            outp[11] = (int)((uint)((w5 >> 32) & 0xFFFFFFFF) + b);
-            outp[12] = (int)((uint)(w6 & 0xFFFFFFFF) + b);
-            outp[13] = (int)((uint)((w6 >> 32) & 0xFFFFFFFF) + b);
-            outp[14] = (int)((uint)(w7 & 0xFFFFFFFF) + b);
-            outp[15] = (int)((uint)((w7 >> 32) & 0xFFFFFFFF) + b);
-            outp[16] = (int)((uint)(w8 & 0xFFFFFFFF) + b);
-            outp[17] = (int)((uint)((w8 >> 32) & 0xFFFFFFFF) + b);
-            outp[18] = (int)((uint)(w9 & 0xFFFFFFFF) + b);
-            outp[19] = (int)((uint)((w9 >> 32) & 0xFFFFFFFF) + b);
-            outp[20] = (int)((uint)(w10 & 0xFFFFFFFF) + b);
-            outp[21] = (int)((uint)((w10 >> 32) & 0xFFFFFFFF) + b);
-            outp[22] = (int)((uint)(w11 & 0xFFFFFFFF) + b);
-            outp[23] = (int)((uint)((w11 >> 32) & 0xFFFFFFFF) + b);
-            outp[24] = (int)((uint)(w12 & 0xFFFFFFFF) + b);
-            outp[25] = (int)((uint)((w12 >> 32) & 0xFFFFFFFF) + b);
-            outp[26] = (int)((uint)(w13 & 0xFFFFFFFF) + b);
-            outp[27] = (int)((uint)((w13 >> 32) & 0xFFFFFFFF) + b);
-            outp[28] = (int)((uint)(w14 & 0xFFFFFFFF) + b);
-            outp[29] = (int)((uint)((w14 >> 32) & 0xFFFFFFFF) + b);
-            outp[30] = (int)((uint)(w15 & 0xFFFFFFFF) + b);
-            outp[31] = (int)((uint)((w15 >> 32) & 0xFFFFFFFF) + b);
-            outp[32] = (int)((uint)(w16 & 0xFFFFFFFF) + b);
-            outp[33] = (int)((uint)((w16 >> 32) & 0xFFFFFFFF) + b);
-            outp[34] = (int)((uint)(w17 & 0xFFFFFFFF) + b);
-            outp[35] = (int)((uint)((w17 >> 32) & 0xFFFFFFFF) + b);
-            outp[36] = (int)((uint)(w18 & 0xFFFFFFFF) + b);
-            outp[37] = (int)((uint)((w18 >> 32) & 0xFFFFFFFF) + b);
-            outp[38] = (int)((uint)(w19 & 0xFFFFFFFF) + b);
-            outp[39] = (int)((uint)((w19 >> 32) & 0xFFFFFFFF) + b);
-            outp[40] = (int)((uint)(w20 & 0xFFFFFFFF) + b);
-            outp[41] = (int)((uint)((w20 >> 32) & 0xFFFFFFFF) + b);
-            outp[42] = (int)((uint)(w21 & 0xFFFFFFFF) + b);
-            outp[43] = (int)((uint)((w21 >> 32) & 0xFFFFFFFF) + b);
-            outp[44] = (int)((uint)(w22 & 0xFFFFFFFF) + b);
-            outp[45] = (int)((uint)((w22 >> 32) & 0xFFFFFFFF) + b);
-            outp[46] = (int)((uint)(w23 & 0xFFFFFFFF) + b);
-            outp[47] = (int)((uint)((w23 >> 32) & 0xFFFFFFFF) + b);
-            outp[48] = (int)((uint)(w24 & 0xFFFFFFFF) + b);
-            outp[49] = (int)((uint)((w24 >> 32) & 0xFFFFFFFF) + b);
-            outp[50] = (int)((uint)(w25 & 0xFFFFFFFF) + b);
-            outp[51] = (int)((uint)((w25 >> 32) & 0xFFFFFFFF) + b);
-            outp[52] = (int)((uint)(w26 & 0xFFFFFFFF) + b);
-            outp[53] = (int)((uint)((w26 >> 32) & 0xFFFFFFFF) + b);
-            outp[54] = (int)((uint)(w27 & 0xFFFFFFFF) + b);
-            outp[55] = (int)((uint)((w27 >> 32) & 0xFFFFFFFF) + b);
-            outp[56] = (int)((uint)(w28 & 0xFFFFFFFF) + b);
-            outp[57] = (int)((uint)((w28 >> 32) & 0xFFFFFFFF) + b);
-            outp[58] = (int)((uint)(w29 & 0xFFFFFFFF) + b);
-            outp[59] = (int)((uint)((w29 >> 32) & 0xFFFFFFFF) + b);
-            outp[60] = (int)((uint)(w30 & 0xFFFFFFFF) + b);
-            outp[61] = (int)((uint)((w30 >> 32) & 0xFFFFFFFF) + b);
-            outp[62] = (int)((uint)(w31 & 0xFFFFFFFF) + b);
-            outp[63] = (int)((uint)((w31 >> 32) & 0xFFFFFFFF) + b);
+            o[0] = w0 + bb;
+            o[1] = w1 + bb;
+            o[2] = w2 + bb;
+            o[3] = w3 + bb;
+            o[4] = w4 + bb;
+            o[5] = w5 + bb;
+            o[6] = w6 + bb;
+            o[7] = w7 + bb;
+            o[8] = w8 + bb;
+            o[9] = w9 + bb;
+            o[10] = w10 + bb;
+            o[11] = w11 + bb;
+            o[12] = w12 + bb;
+            o[13] = w13 + bb;
+            o[14] = w14 + bb;
+            o[15] = w15 + bb;
+            o[16] = w16 + bb;
+            o[17] = w17 + bb;
+            o[18] = w18 + bb;
+            o[19] = w19 + bb;
+            o[20] = w20 + bb;
+            o[21] = w21 + bb;
+            o[22] = w22 + bb;
+            o[23] = w23 + bb;
+            o[24] = w24 + bb;
+            o[25] = w25 + bb;
+            o[26] = w26 + bb;
+            o[27] = w27 + bb;
+            o[28] = w28 + bb;
+            o[29] = w29 + bb;
+            o[30] = w30 + bb;
+            o[31] = w31 + bb;
         }
     }
-    static readonly delegate*<ulong*, int*, int, uint, void>[] UnpackFn = {
+    static readonly delegate*<ulong*, int*, int, ulong, void>[] UnpackFn = {
         null, &Unpack1, &Unpack2, &Unpack3, &Unpack4, &Unpack5, &Unpack6, &Unpack7, &Unpack8, &Unpack9, &Unpack10, &Unpack11, &Unpack12, &Unpack13, &Unpack14, &Unpack15, &Unpack16, &Unpack17, &Unpack18, &Unpack19, &Unpack20, &Unpack21, &Unpack22, &Unpack23, &Unpack24, &Unpack25, &Unpack26, &Unpack27, &Unpack28, &Unpack29, &Unpack30, &Unpack31, &Unpack32,
     };
 }

@@ -5,19 +5,21 @@
   en incubation).
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable et spécialisé, ce dernier incomplet (voir les manques).
-* **Échappatoires** : mémoire hors tas, lue et écrite champ par champ par `sun.misc.Unsafe`, par adresse brute (accès
-  en voie de retrait du JDK, gardé par l'option ci-dessus) ; opérations par blocs et vecteurs par l'API FFM
-  (`java.lang.foreign`), sur un segment qui couvre tout l'espace d'adressage (`MemorySegment.NULL.reinterpret`) ;
-  trois fonctions de la bibliothèque C appelées par `Linker` (`aligned_alloc`, `madvise`, `memcmp`).
+* **Échappatoires** : mémoire hors tas, lue et écrite champ par champ par `sun.misc.Unsafe`, par adresse brute (accès en
+  voie de retrait du JDK, gardé par l'option ci-dessus) ; le même `Unsafe` sur les tableaux du tas, sans vérification de
+  bornes, là où le rang vient des données (agrégation de T1, positions retenues, décodage) ; opérations par blocs et
+  vecteurs par l'API FFM (`java.lang.foreign`), sur un segment qui couvre tout l'espace d'adressage
+  (`MemorySegment.NULL.reinterpret`) ; trois fonctions de la bibliothèque C appelées par `Linker` (`aligned_alloc`,
+  `madvise`, `memcmp`).
 
 | Famille | Point | Ici |
 |---|---|---|
-| Calcul d'expressions | décodage par routines spécialisées par largeur | routines engendrées par un programme (`GenUnpack.java` écrit `UnpackGen.java`), comme dans les moteurs écrits en Java : le langage n'a ni généricité sur les constantes ni macros, et son compilateur à la volée ne déroule pas la boucle générale (mesuré : T1 portable de 1 055 à 783 ms à un fil) |
-| Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | décodage par routines spécialisées par largeur | routines engendrées par un programme (`GenUnpack.java` écrit `UnpackGen.java`), comme dans les moteurs écrits en Java : le langage n'a ni généricité sur les constantes ni macros, et son compilateur à la volée ne déroule pas la boucle générale (mesuré : T1 portable de 1 055 à 783 ms à un fil). Le code étant scalaire, chaque routine sort deux valeurs par écriture de 64 bits (la paire est prise d'un seul décalage, ses deux valeurs écartées à 32 bits l'une de l'autre), et les largeurs 1, 2 et 4 lisent dans une table les 8, 4 ou 2 valeurs d'un octet ; la base est ajoutée ensuite, par un parcours que le compilateur vectorise. Jusqu'au 6 décembre : les 64 affectations d'un groupe, une valeur à la fois |
+| Calcul d'expressions | décodage aux seules positions retenues | une seule lecture de huit octets à l'octet où commence la valeur, au lieu des deux mots que combine la référence ([`SPEC.md`](../SPEC.md), 4.1) |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; les routines engendrées écrivent à partir d'un rang du tableau de sortie ; au niveau spécialisé, somme préfixe par l'API vectorielle (`rearrange` sous masque) |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires, lus par `Unsafe` : le compilateur à la volée ne vectorise pas une somme flottante, et des accumulateurs en tableau sont plus lents (essayé : 100 ns par produit contre 41) ; VK portable à 6,4 × C ; au niveau spécialisé, API vectorielle (`fma`, `reduceLanes`), par tranche |
 | Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | la primitive par tranche du niveau spécialisé (`Level.dots`) charge déjà la requête une fois dans huit registres. Au niveau portable le code est scalaire : pas de registres où garder 128 composantes |
-| Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence, sur des tableaux du tas |
+| Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence, sur des tableaux du tas. Là où le rang vient des données (positions écrites par la sélection, lignes prises par le vecteur de sélection dans l'agrégation de T1), les tableaux sont lus et écrits sans vérification de bornes, par `Unsafe` : le compilateur à la volée ne retire la vérification que des parcours réguliers. Les boucles de sélection ont un compteur de 64 bits et un test d'intervalle par le signe d'une soustraction |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |
 | Localité | colonnes sur 64 bits lues sans copie ; chaînes lues en place | comme la référence, par adresses |

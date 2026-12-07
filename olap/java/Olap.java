@@ -62,6 +62,18 @@ public final class Olap {
     @SuppressWarnings("removal") static float getFloat(long a) { return U.getFloat(a); }
     @SuppressWarnings("removal") static void putLong(long a, long v) { U.putLong(a, v); }
     @SuppressWarnings("removal") static void putInt(long a, int v) { U.putInt(a, v); }
+    // Tableaux du tas lus et écrits sans vérification de bornes, là où le rang vient des données (positions retenues,
+    // groupes) : le compilateur à la volée ne retire la vérification que des parcours réguliers.
+    @SuppressWarnings("removal") static final long AI = sun.misc.Unsafe.ARRAY_INT_BASE_OFFSET;
+    @SuppressWarnings("removal") static final long AL = sun.misc.Unsafe.ARRAY_LONG_BASE_OFFSET;
+    @SuppressWarnings("removal") static int at(int[] a, long i) { return U.getInt(a, AI + (i << 2)); }
+    @SuppressWarnings("removal") static long at(long[] a, long i) { return U.getLong(a, AL + (i << 3)); }
+    @SuppressWarnings("removal") static void set(int[] a, long i, int v) { U.putInt(a, AI + (i << 2), v); }
+    @SuppressWarnings("removal") static void set(long[] a, long i, long v) { U.putLong(a, AL + (i << 3), v); }
+    /** Deux entiers voisins écrits d'un mot de 64 bits, à l'octet off du tableau (AI + 4 fois le rang). */
+    @SuppressWarnings("removal") static void setPair(int[] a, long off, long v) { U.putLong(a, off, v); }
+    /** Mot de 64 bits d'une table, à l'octet off de ses valeurs. */
+    @SuppressWarnings("removal") static long word(long[] a, long off) { return U.getLong(a, AL + off); }
     static void fill(long a, long n, byte v) { MEM.asSlice(a, n).fill(v); }
     /** Octets égaux. À partir de 32 octets : la fonction de la bibliothèque C, comme la référence (appel sans changement
      *  d'état du fil) ; en dessous, où l'appel coûterait plus que la comparaison, celle de MemorySegment. */
@@ -269,11 +281,12 @@ public final class Olap {
             Arrays.fill(out, 0, n, base);
             return;
         }
+        // Une seule lecture de huit octets, à l'octet où commence la valeur : après un décalage de 7 bits au plus, il
+        // en reste 57, plus que la plus grande largeur. La lecture ne dépasse pas les deux mots que lit la référence.
         final long mask = (1L << w) - 1;
         for (int i = 0; i < n; i++) {
-            final long bit = (long) pos[from + i] * w, a = in + (bit >>> 6 << 3);
-            final int sh = (int) bit & 63;
-            out[i] = (int) (((getLong(a) >>> sh) | (getLong(a + 8) << 1 << (63 - sh))) & mask) + base;
+            final long bit = (long) pos[from + i] * w;
+            out[i] = (int) ((getLong(in + (bit >>> 3)) >>> (bit & 7)) & mask) + base;
         }
     }
     /** Dictionnaire : chaque code devient sa valeur. */

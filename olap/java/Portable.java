@@ -56,30 +56,30 @@ final class Level {
         for (int i = 0; i < n; i++) h[i] = Olap.hash64(Olap.getLong(v + 8L * i));
     }
 
-    /** 1 si x est entre lo et lo + span, 0 sinon ; sans branchement : la retenue d'une soustraction non signée. */
-    private static int inRange(int x, int lo, long span) {
-        return (int) (1 - ((span - ((x - lo) & 0xFFFFFFFFL)) >>> 63));
+    /** 1 si x est entre lo et lo + lim - 1, 0 sinon ; sans branchement : le signe d'une soustraction sur 64 bits. */
+    private static long inRange(int x, int lo, long lim) {
+        return (((x - lo) & 0xFFFFFFFFL) - lim) >>> 63;
     }
     /** Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises. */
     static int selBetween(int[] v, int n, int lo, int hi, int base, int[] pos) {
-        final long span = (hi - lo) & 0xFFFFFFFFL;
-        int k = 0;
+        final long lim = ((hi - lo) & 0xFFFFFFFFL) + 1;
+        long k = 0;
         for (int i = 0; i < n; i++) {
-            pos[k] = base + i;
-            k += inRange(v[i], lo, span);
+            Olap.set(pos, k, base + i);
+            k += inRange(v[i], lo, lim);
         }
-        return k;
+        return (int) k;
     }
     /** Parmi n entrées (position, charge) : garde celles dont la valeur v[i] est entre lo et hi. */
     static int keepBetween(int[] v, int[] posIn, int[] payIn, int n, int lo, int hi, int[] posOut, int[] payOut) {
-        final long span = (hi - lo) & 0xFFFFFFFFL;
-        int k = 0;
+        final long lim = ((hi - lo) & 0xFFFFFFFFL) + 1;
+        long k = 0;
         for (int i = 0; i < n; i++) {
-            posOut[k] = posIn[i];
-            payOut[k] = payIn[i];
-            k += inRange(v[i], lo, span);
+            Olap.set(posOut, k, posIn[i]);
+            Olap.set(payOut, k, payIn[i]);
+            k += inRange(v[i], lo, lim);
         }
-        return k;
+        return (int) k;
     }
 
     /**
@@ -93,8 +93,13 @@ final class Level {
         } else {
             final int k = selBetween(ship, n, Integer.MIN_VALUE, cut, 0, sel);
             for (int j = 0; j < k; j++) {
-                final int i = sel[j];
-                add(agg, grp[i] * 8, qty[i], ext[i], dp[i], ch[i], disc[i]);
+                final long i = sel[j], g = (long) Olap.at(grp, i) << 3;
+                Olap.set(agg, g, Olap.at(agg, g) + Olap.at(qty, i));
+                Olap.set(agg, g + 1, Olap.at(agg, g + 1) + Olap.at(ext, i));
+                Olap.set(agg, g + 2, Olap.at(agg, g + 2) + Olap.at(dp, i));
+                Olap.set(agg, g + 3, Olap.at(agg, g + 3) + Olap.at(ch, i));
+                Olap.set(agg, g + 4, Olap.at(agg, g + 4) + Olap.at(disc, i));
+                Olap.set(agg, g + 5, Olap.at(agg, g + 5) + 1);
             }
         }
     }
