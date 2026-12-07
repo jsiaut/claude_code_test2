@@ -20,7 +20,8 @@ retard de C#, Go, Pascal, Java et OxCaml. Il fait l'essentiel de leur écart sur
 et le produit scalaire, et presque rien sur les dix autres, où ils restent de 16 à 41 % derrière C. Le ramasse-miettes,
 lui, n'entre pas en jeu : toute la mémoire des données est hors du tas. Et l'un des six n'y était pour rien : compilé
 par la version de développement de Free Pascal et par LLVM, puis profilé et réglé pour eux, Pascal est mesuré à part au
-temps de C. Sa 18e place était celle d'un compilateur de 2021.
+temps de C. Sa 18e place était celle d'un compilateur de 2021. Java et C#, profilés à leur tour et réglés, gagnent 9 et
+7 %, mesurés à part, et pas une place : leur écart est d'abord celui de leur compilateur.
 
 **Depuis la publication du 1er décembre** ([`docs/V7.md`](docs/V7.md), 30). Une relecture extérieure, vérifiée
 point par point (31 et 32), a trouvé cinq affirmations fausses ou trop larges, deux défauts du protocole et trois
@@ -59,8 +60,16 @@ montraient pas. Réglé, et compilé par le clang du banc, il prend 0,87 fois so
 temps de C ; sa note transposée le mettrait à la 5e place. Les binaires de Go et de C# n'embarquent plus l'identifiant
 du commit. Java par GraalVM ne gagne rien (1,01 au niveau portable, 1,95 au niveau spécialisé), et l'OpenJDK 25 est à
 0,98 fois le temps du 27 que le banc emploie. **Le classement publié n'est toujours pas retouché**, mais il ne dit plus
-la place de Pascal. Des cinq portages restés derrière, deux n'ont jamais été profilés (Java, C#) et trois ne l'ont été
-que sur une à trois requêtes, pendant leur écriture : leur ordre peut encore tenir, pour une part, au réglage.
+la place de Pascal. Des cinq portages restés derrière, deux n'avaient jamais été profilés, Java et C# : c'est l'objet du
+lendemain.
+
+**Java et C# profilés, 7 décembre** ([`docs/V7.md`](docs/V7.md), 40 et 41). À la demande de l'auteur, qui garde
+l'OpenJDK 27 pour Java. Le profil trouve en Java des vérifications de bornes et des registres débordés dans deux
+boucles, en C# des écritures que son compilateur à la volée compile mal, et dans les deux un décodage scalaire qui sort
+une valeur à la fois. Réglés, Java prend 0,91 fois son temps de la veille et C# 0,93, mesurés à part ; sur le filtre
+sélectif, les deux rejoignent C. Aucun ne change de place : sans le produit scalaire, que leurs compilateurs ne
+vectorisent pas, ils sont à 1,26 et 1,17 fois le temps de C. Le décodage qu'ils ont reçu, Go et OxCaml ne l'ont pas
+encore. **Le classement publié n'est toujours pas retouché.**
 
 ## Le classement
 
@@ -101,9 +110,10 @@ que sur une à trois requêtes, pendant leur écriture : leur ordre peut encore 
   passes et le choix des poids. Il ne dit rien de la qualité d'un portage ni du choix d'une chaîne de compilation, qui
   déplacent davantage : un choix d'interface a fait passer Java de 1,65 à 1,37 fois le temps de C
   ([`docs/V7.md`](docs/V7.md), 24) ; trois appels intégrés en ligne rendent 7 % à Go, qui passerait devant C# ; un autre
-  compilateur, puis un profil, mettent Pascal au temps de C : il passerait de la 18e à la 5e place (mesures à part :
-  « Seconde relecture », « Free Pascal de développement » et « Pascal au temps de C », plus bas). « 15 à 15 » dit que
-  les passes ne déplacent pas Haskell, pas que sa place est sûre.
+  compilateur, puis un profil, mettent Pascal au temps de C : il passerait de la 18e à la 5e place ; un profil rend 9 %
+  à Java et 7 % à C#, sans les déplacer (mesures à part : « Seconde relecture », « Free Pascal de développement »,
+  « Pascal au temps de C » et « Java et C# après un profil », plus bas). « 15 à 15 » dit que les passes ne déplacent pas
+  Haskell, pas que sa place est sûre.
 * **Devance le suivant** : la part des variantes où le langage a une meilleure note que celui de la ligne suivante.
 * **Étage** : deux étages ne sont séparés que si chaque langage du premier devance chaque langage du second dans
   95 % des variantes au moins. Seul l'ordre des étages est établi.
@@ -228,10 +238,13 @@ plus rapide que C.
   vectorise pas ces boucles. C lui-même, privé de ses vectoriseurs, y est à 1,80 (« Les témoins »). « Ne vectorise pas
   ces boucles » ne veut pas dire « ne vectorise rien » : HotSpot a un vectoriseur, et le couper coûte encore 14 % à Java
   sur T1 ; il ne prend ni le produit scalaire de VK, ni le décodage. Pascal n'est de ces six que par le générateur natif
-  de Free Pascal : compilé par LLVM puis réglé, mesuré à part, il est sur T1 à 0,98 fois le temps de C.
-* **T6, le filtre sélectif, tient au décodage.** De 0,94 (C3) à 1,33 (Ada) dans le premier étage ; 0,97 pour
-  Haskell, dont les routines engendrées, en ligne droite, sont vectorisées par LLVM ; 1,25 pour Go, 1,34 pour C#,
-  1,41 pour Pascal, 1,62 pour Java, 1,73 pour OxCaml.
+  de Free Pascal : compilé par LLVM puis réglé, mesuré à part, il est sur T1 à 0,98 fois le temps de C. Java et C#,
+  réglés et mesurés à part, y passent de 2,33 et 1,76 fois le temps de C à 1,55 et 1,63 : plus de la moitié du retard de
+  Java sur T1 tenait à l'écriture de son portage.
+* **T6, le filtre sélectif, tient au décodage.** De 0,94 (C3) à 1,33 (Ada) dans le premier étage ; 0,97 pour Haskell,
+  dont les routines engendrées, en ligne droite, sont vectorisées par LLVM ; 1,25 pour Go, 1,34 pour C#, 1,41 pour
+  Pascal, 1,62 pour Java, 1,73 pour OxCaml. Réglés et mesurés à part, C# et Java y sont au temps de C (1,01 et 1,04),
+  comme Pascal (0,94).
 * **Les tables et les partitions départagent peu** les quatorze premiers (T9, T18, C4, C16 : de 0,88 à 1,11). Elles
   coûtent de 1,08 à 1,47 à Go, de 1,15 à 1,34 à Pascal, de 1,28 à 1,42 à OxCaml, de 1,13 à 1,40 à Java. Pour Go, une
   part tenait au portage : ses insertions n'étaient pas intégrées en ligne, et la correction lui rend 17 % sur T18 et
@@ -541,9 +554,67 @@ Niveau spécialisé, pour les deux témoins de Java :
   Pascal et les 4 % de LLVM 23 sont au-dessus du seuil (1 %) ; les 2 % de l'OpenJDK 25 le passent de peu, et une passe
   sur trois le met à 1,00.
 * **Ce que cela change.** Rien au classement publié. Le portage Pascal est réglé et se compile par LLVM 23 ; les chaînes
-  d'avant restent mesurables par des témoins. La machine virtuelle de Java n'est pas changée : le choix revient à
-  l'auteur ; la règle dite d'avance donne l'OpenJDK 25, de peu, et écarte GraalVM. La correction des options Java de
-  l'environnement, annoncée pour la prochaine campagne, reste à faire ([`docs/V7.md`](docs/V7.md), 38).
+  d'avant restent mesurables par des témoins. La machine virtuelle de Java n'est pas changée : la règle dite d'avance
+  donnait l'OpenJDK 25, de peu, et écartait GraalVM ; l'auteur a gardé le 27 le 7 décembre, le 25 sera mesuré à côté
+  dans la campagne complète. La correction des options Java de l'environnement est retirée du plan le même jour : elles
+  ne touchent pas le code du banc ([`docs/V7.md`](docs/V7.md), 40).
+
+### Java et C# après un profil
+
+Les deux portages des cinq derniers qui n'avaient jamais eu de profil, le 7 décembre
+([`results/witness6`](results/witness6), avec les temps en millisecondes ; [`docs/V7.md`](docs/V7.md), 40 et 41).
+L'outil du noyau manque toujours : le débogueur relève les adresses, que la carte du code écrite par chaque machine
+virtuelle rapporte aux méthodes. Même mesure à part : quatre fils, douze requêtes, trois passes, sur le processeur de la
+campagne publiée. La machine était plus bruyante encore que la veille (14,5 % d'écart médian entre passes) : une requête
+ne se lit qu'à 10 % près, les moyennes tiennent d'une passe à l'autre. « Java du 6 décembre » et « C# du 6 décembre »
+sont les portages d'avant. Au-dessous de 1,00, la première colonne gagne. Niveau portable :
+
+| Implémentation | Rapportée à | T1 | T6 | T9 | T18 | TS | C4 | C12 | C16 | C20 | C33 | C36 | VK | Moyenne géométrique | Étendue des passes |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| C, copie 1 | C | 1,02 | 0,98 | 1,06 | 1,02 | 0,96 | 1,01 | 0,98 | 1,03 | 0,94 | 1,09 | 1,01 | 0,93 | 1,00 | 0,98 à 1,00 |
+| C, copie 2 | C | 0,98 | 1,02 | 1,01 | 0,97 | 1,00 | 1,00 | 1,00 | 1,03 | 0,89 | 1,09 | 1,01 | 0,98 | 1,00 | 0,97 à 1,03 |
+| Java | Java du 6 décembre | 0,66 | 0,62 | 1,00 | 1,00 | 0,99 | 1,04 | 0,90 | 1,03 | 0,98 | 0,96 | 0,88 | 1,03 | 0,91 | 0,91 à 0,95 |
+| C# | C# du 6 décembre | 0,96 | 0,69 | 0,98 | 0,96 | 0,98 | 0,99 | 0,94 | 0,93 | 1,06 | 0,96 | 1,03 | 0,73 | 0,93 | 0,90 à 0,94 |
+
+* **Java : 0,91 fois son temps.** T1 à 0,66 et T6 à 0,62, sur les trois passes. L'agrégation de T1 prenait la moitié du
+  temps de la requête, plus que toute la tâche de C : 52 instructions par ligne, dont huit vérifications de bornes,
+  parce que le rang vient du vecteur de sélection et que sept tableaux débordent des registres. Sans vérification, 24.
+  La boucle de sélection en faisait une vingtaine pour 11 en C.
+* **C# : 0,93 fois son temps.** T6 à 0,69 et VK à 0,73, sur les trois passes. Son compilateur à la volée étendait à
+  chaque accès le rang du produit scalaire, calculait à part l'adresse des champs de l'agrégation, et parcourait trois
+  fois le vecteur pour trois expressions : compteurs de la taille d'un pointeur, pointeurs qui avancent, une seule
+  boucle. T1 ne se lit pas dans cette campagne (0,79, 0,96 et 0,99 selon la passe) ; un essai de contrôle sur les mêmes
+  binaires donne 0,85.
+* **Le décodage scalaire, deux valeurs à la fois.** Ni HotSpot ni .NET ne vectorisent le décodage. Leurs routines
+  sortaient une valeur par écriture : elles en sortent deux, par un mot de 64 bits, et lisent dans une table les valeurs
+  des largeurs 1, 2 et 4. En Java, de 0,45 à 0,70 ns par valeur, le décodage passe à 0,15 à 0,45. C'est une écriture du
+  décodage scalaire, pas une propriété de ces deux langages : **Go et OxCaml, qui décodent de même, ne l'ont pas
+  encore**, et les quatre ne se comparent plus à réglage égal sur T1 et T6.
+* **Aucun ne change de place.** Rapportés à C : Java de 1,59 à 1,46, C# de 1,46 à 1,35 ; sur T6, les deux le rejoignent
+  (1,04 et 1,01). Leurs notes transposées, 216 et 244, laissent Java derrière Go et C# derrière Haskell. Ce qui reste
+  est surtout VK, à 7,3 et 6,7 fois le temps de C : sans elle, Java est à 1,26 et C# à 1,17. Leur place est d'abord
+  celle de leur compilateur ; le soupçon que l'ordre des derniers tienne au réglage n'est pas confirmé pour ces deux-là.
+* **Ce qui n'a rien donné.** Les boucles à partitions et à tables de hachage : écrites pour n'appeler rien et garder
+  leur état dans les registres, elles ont un code plus court d'un quart et prennent le même temps, parce qu'elles
+  attendent la mémoire. Le produit scalaire écrit pour le vectoriseur de HotSpot : il le prend, et ses boucles d'entrée
+  et de sortie, scalaires, reperdent le gain sur 128 composantes. Un relevé dit où passe le temps, pas ce qu'un
+  changement rendra : seul le chronomètre tranche.
+
+Niveau spécialisé, où seules deux primitives communes aux deux niveaux changent :
+
+| Implémentation | Rapportée à | T1 | T6 | T9 | T18 | TS | C4 | C12 | C16 | C20 | C33 | C36 | VK | Moyenne géométrique | Étendue des passes |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Java, spécialisé | Java du 6 décembre, spécialisé | 0,82 | 0,92 | 0,99 | 1,02 | 0,99 | 1,10 | 1,05 | 0,92 | 1,00 | 1,04 | 1,03 | 1,11 | 1,00 | 0,97 à 1,03 |
+| C#, spécialisé | C# du 6 décembre, spécialisé | 0,95 | 0,86 | 1,05 | 0,92 | 0,98 | 0,96 | 1,02 | 0,96 | 1,01 | 0,91 | 1,03 | 1,03 | 0,97 | 0,94 à 0,98 |
+
+* **Presque rien au niveau spécialisé** : 1,00 pour Java, 0,97 pour C#. T6, qui lit les valeurs aux positions retenues
+  d'une seule lecture au lieu de deux, est à 0,92 et 0,86. Les autres écarts sont le bruit du jour : VK et C4, à 1,11 et
+  1,10 en Java, exécutent le même code dans les deux constructions, et VK refaite sur quinze tours est à 0,97.
+* **Le plancher de cette mesure.** Les deux copies de C sont à 1,00 fois son temps, et de 0,89 à 1,09 sur une requête ;
+  d'une passe à l'autre, de 0,75 à 1,40. Les 9 % de Java et les 7 % de C# sont au-dessus du seuil (0,3 %) et tiennent
+  sur les trois passes ; un écart de moins de 10 % sur une seule requête ne se lit pas.
+* **Ce que cela change.** Rien au classement publié. Les deux portages sont réglés ; ceux du 6 décembre restent
+  mesurables par des témoins. Reste à décider, avant la campagne complète, si Go et OxCaml reçoivent le même décodage.
 
 ### Les manques qui ont coûté
 
@@ -553,7 +624,9 @@ rapportés à C, quatre fils ; le détail est dans la liste de contrôle de chaq
 
 | Langage | Manque | Ce qui est fait à la place | Coût mesuré |
 |---|---|---|---|
-| C#, Go, Pascal, OxCaml, Java | le compilateur ne vectorise pas ces boucles (HotSpot a un vectoriseur, qui ne prend ni le décodage ni le produit scalaire ; OxCaml en a un expérimental, qui ne prend pas ces boucles : 1,00 fois le temps, mesuré à part ; pour Pascal, c'est vrai du générateur natif de Free Pascal, pas de son générateur LLVM : portage réglé, T1 à 0,98 et VK à 1,14 fois le temps de C, mesuré à part) | routines de décodage engendrées, boucles scalaires | T1 : 1,80 (Go), 1,82 (Pascal), 1,90 (C#), 2,22 (OxCaml), 2,95 (Java) ; VK : 7,1 (Java), 8,2 (C#), 8,3 (Go), 9,1 (Pascal), 9,2 (OxCaml) ; C sans vectoriseur : 1,80 et 6,4 |
+| C#, Go, Pascal, OxCaml, Java | le compilateur ne vectorise pas ces boucles (HotSpot a un vectoriseur, qui ne prend ni le décodage ni le produit scalaire ; OxCaml en a un expérimental, qui ne prend pas ces boucles : 1,00 fois le temps, mesuré à part ; pour Pascal, c'est vrai du générateur natif de Free Pascal, pas de son générateur LLVM : portage réglé, T1 à 0,98 et VK à 1,14 fois le temps de C, mesuré à part) | routines de décodage engendrées, boucles scalaires ; en Java et en C#, depuis le 7 décembre, deux valeurs par écriture de 64 bits et des tables pour les largeurs 1, 2 et 4 | T1 : 1,80 (Go), 1,82 (Pascal), 1,90 (C#), 2,22 (OxCaml), 2,95 (Java) ; VK : 7,1 (Java), 8,2 (C#), 8,3 (Go), 9,1 (Pascal), 9,2 (OxCaml) ; C sans vectoriseur : 1,80 et 6,4 |
+| Java | les accès aux tableaux du tas sont vérifiés, et le compilateur à la volée ne retire la vérification que des parcours réguliers ; il déborde ses registres dans une boucle qui lit sept tableaux | accès sans vérification (`Unsafe`) dans l'agrégation de T1 et l'écriture des positions retenues, depuis le 7 décembre | mesuré à part, avec le décodage par paires : T1 0,66, T6 0,62 fois le temps d'avant |
+| C# | le compilateur à la volée calcule à part l'adresse d'un champ écrit par `+=`, étend à chaque accès un rang de 32 bits et ne déroule ni ne fusionne les boucles | compteurs de la taille d'un pointeur, pointeurs qui avancent, expressions de T1 en une boucle, depuis le 7 décembre | mesuré à part, avec le décodage par paires : T6 0,69, VK 0,73 fois le temps d'avant |
 | Haskell | boucles d'expressions non vectorisées, ou par registres de deux composantes ; pas de types valeur modifiables | décodage engendré, que LLVM vectorise ; structures en mémoire brute, relues à chaque opération | T1 : 1,82 dans la campagne, où LLVM compilait pour un processeur de base ; 0,87 fois ce temps une fois la construction corrigée, mesuré à part ; VK : 3,66 ; C12, C16, C33 : 1,22 à 1,41 |
 | Mojo | le compilateur ne déroule ni ne vectorise les boucles | blocs déroulés à la compilation, que son vectoriseur de code en ligne droite reprend | T1 : 1,09 ; T6 : 1,21 |
 | Java | ni types valeur ni pointeurs | mémoire hors tas lue par `sun.misc.Unsafe`, que le JDK annonce retirer | avec l'API qui le remplace : note de 168 le 29 novembre, puis de 210 avec `Unsafe` ; le tri à 2,5 fois le temps de C au lieu de 1,2 |
@@ -954,10 +1027,11 @@ compression de voies ou une écriture non temporelle pas toujours.
   Haskell ne visait pas le processeur de la machine, alors qu'un essai et un témoin disaient l'avoir vérifié. Et le
   choix d'un compilateur pesait plus que tout cela : celui de Pascal lui coûtait un quart de son temps. Son portage
   n'avait jamais été profilé : un profil de deux requêtes y a trouvé quatre causes qui, avec le produit scalaire repris,
-  lui coûtaient encore 13 %. Onze des dix-neuf portages l'avaient été pendant leur écriture, sur une à quatre requêtes ;
-  Java et C# ne l'ont jamais été, et l'ordre des cinq portages restés derrière peut encore tenir, pour une part, au
-  réglage. Des écarts restent sans cause établie : T1 en Chapel (1,28), en Julia (1,22), en Swift et en Nim (1,13) ; T6
-  en Ada (1,33) et en Julia (1,19).
+  lui coûtaient encore 13 %. Onze des dix-neuf portages l'avaient été pendant leur écriture, sur une à quatre requêtes.
+  Java et C#, qui ne l'avaient jamais été, l'ont été le 7 décembre : ils y gagnent 9 et 7 %, sans changer de place
+  (« Java et C# après un profil »). Le décodage par paires qu'ils ont reçu alors, Go et OxCaml ne l'ont pas : ces quatre
+  portages ne sont pas à réglage égal. Ada, D, Zig, Rust et C++ n'ont jamais eu de profil. Des écarts restent sans cause
+  établie : T1 en Chapel (1,28), en Julia (1,22), en Swift et en Nim (1,13) ; T6 en Ada (1,33) et en Julia (1,19).
 * **Le niveau portable note aussi le vectoriseur.** Sur VK, six langages y paient de 3,7 à 9,2 fois le temps de C ; le
   niveau spécialisé ramène cinq d'entre eux entre 1,1 et 1,6 ; Pascal n'en a pas, et ce sont son nouveau compilateur et
   l'opération fusionnée de sa bibliothèque qui le ramènent à 1,14, au niveau portable, mesuré à part. Un développeur de
@@ -971,12 +1045,16 @@ compression de voies ou une écriture non temporelle pas toujours.
   requêtes d'avant, et de 197 avec VK.
 * **Java est mesuré par l'OpenJDK 27**, la dernière version publiée. L'OpenJDK 25 est 2 % devant lui sur ce banc, et
   21 % sur T1 : les versions 26 et 27 y sont plus lentes, sans que la cause soit cherchée (« Pascal au temps de C »).
-  Les processus de Java reçoivent aussi de la machine des options de diagnostic (`_JAVA_OPTIONS`) que le lanceur
-  n'écarte pas ; elles ne touchent pas le code du banc.
+  L'auteur a gardé le 27 ; le 25 sera mesuré à côté dans la campagne complète. Les processus de Java reçoivent aussi de
+  la machine des options de diagnostic (`_JAVA_OPTIONS`) que le lanceur n'écarte pas ; elles ne touchent pas le code du
+  banc. Et les témoins de Java sont lancés sans retirer une variable d'environnement que le lanceur du portage retire :
+  sur quinze tours, cela ne change rien (1,00 fois le temps, quand le même lanceur lancé deux fois s'écarte de 2 %).
 * **Une machine partagée**, quatre cœurs, un seul constructeur, trois passes d'une traite, et un hôte qui change d'un
   démarrage à l'autre : voir « Ce qui est sûr ». Le 5 décembre, elle a redémarré sur un processeur d'une autre
   génération (famille 6, modèle 173) : les mesures à part de ce jour ne se rapprochent de la campagne que par leurs
-  rapports, jamais par leurs temps. Rien n'est dit du passage à des dizaines de cœurs ni de NUMA.
+  rapports, jamais par leurs temps. Rien n'est dit du passage à des dizaines de cœurs ni de NUMA. Le bruit de la mesure
+  change d'une machine à l'autre : 9,6 % d'écart médian entre passes le 2 décembre, de 4 à 5 % le 5, 12 % le 6, 14,5 %
+  le 7 ; ce dernier jour, deux copies du même binaire s'écartent de 0,75 à 1,40 sur une requête d'une passe.
 * **Un protocole qui avait deux défauts** dans la campagne publiée, et un outil qui en avait deux autres, trouvés le
   5 décembre : voir « Comment c'est mesuré ».
 * **Le niveau spécialisé n'est pas de la même étendue partout** : complet pour treize langages, partiel pour C3, Go,
@@ -1061,10 +1139,10 @@ Mesurer les témoins dans une campagne à part, puis en tirer le tableau ; réun
 | [`olap/SPEC.md`](olap/SPEC.md) | spécification commune : contrat d'une implémentation, format des colonnes, primitives, plans physiques, niveaux, liste de contrôle |
 | `olap/<langage>/` | les vingt implémentations, chacune avec son `build.sh`. [`olap/c`](olap/c) est la référence ; les dix-neuf portages tiennent une liste de contrôle (`CHECKLIST.md`) : ce qui est fait comme la référence, ce que le langage empêche, ce que le portage a appris |
 | `olap/queries/`, `olap/expected/` | les douze requêtes en SQL ; leurs résultats de référence, aux deux échelles |
-| `olap/witness/` | les témoins : des portages construits autrement (C en double, C sans vectoriseur, C par gcc, Zig stable, Go sans vérifications de bornes, Go avec profil, OxCaml avec son vectoriseur, Go, Haskell, Pascal et C# tels qu'ils étaient avant le 5 décembre, Pascal par le générateur natif de Free Pascal 3.3.1, Pascal du 5 décembre et Pascal par LLVM 18, Java par l'OpenJDK 25 et par GraalVM, un témoin de Haskell rétracté) ; hors classement |
+| `olap/witness/` | les témoins : des portages construits autrement (C en double, C sans vectoriseur, C par gcc, Zig stable, Go sans vérifications de bornes, Go avec profil, OxCaml avec son vectoriseur, Go, Haskell, Pascal et C# tels qu'ils étaient avant le 5 décembre, Pascal par le générateur natif de Free Pascal 3.3.1, Pascal du 5 décembre et Pascal par LLVM 18, Java par l'OpenJDK 25 et par GraalVM, Java et C# du 6 décembre, un témoin de Haskell rétracté) ; hors classement |
 | `olap/tools/` | données (`make_data.py`, `msc.py`), moteurs de référence (`engines.py`), validation (`check.py`), campagne (`campaign.py`), analyse (`analyze.py`), campagnes réunies (`pool.py`), témoins (`witness.py`), taille du code (`count.py`), essais de compilation pour ARM (`arm.py`) |
 | `results/olap_f/` | la campagne publiée : mesures brutes, étalonnage, empreintes des binaires, rapport, analyse, taille du code, relevé ARM |
-| `results/witness/` à `results/witness5/`, `results/pool.md` | les cinq campagnes à part des témoins, du 2 au 6 décembre ([`docs/V7.md`](docs/V7.md), 31 à 39) ; les quatre campagnes complètes réunies |
+| `results/witness/` à `results/witness6/`, `results/pool.md` | les six campagnes à part des témoins, du 2 au 7 décembre ([`docs/V7.md`](docs/V7.md), 31 à 41) ; les quatre campagnes complètes réunies |
 | `results/olap_e/`, `results/chapel_s/` | la campagne d'avant (v7.2, onze requêtes : [`docs/V7.md`](docs/V7.md), 26) et la mesure à part du niveau spécialisé de Chapel (28) |
 | `results/olap_d/`, `results/olap_c/` | plus anciennes : v7.1, douze niveaux spécialisés ([`docs/V7.md`](docs/V7.md), 24) ; v7, dix requêtes (21) |
 | `results/olap_a/`, `results/olap_b/` | mesures des étapes A (référence C et moteurs) et B (première vague) |

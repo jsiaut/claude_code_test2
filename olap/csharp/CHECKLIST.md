@@ -46,3 +46,25 @@ chaque requête, dans leur dernière version optimisée : aucun appel ne reste v
 l'attribut que porte celui du niveau spécialisé ; il l'a maintenant. Mesuré à part
 ([`results/witness4`](../../results/witness4)) : VK à 0,95 fois son temps, 1,00 sur les douze requêtes
 ([`docs/V7.md`](../../docs/V7.md), 35 à 37).
+
+**Ce que le profil a montré** (7 décembre 2026, v7.9 ; [`results/witness6`](../../results/witness6),
+[`docs/V7.md`](../../docs/V7.md), 40 et 41). Le portage n'avait jamais eu de profil. Le débogueur relève le compteur
+ordinal de chaque fil, et la carte que l'environnement d'exécution écrit (`DOTNET_PerfMapEnabled`) rapporte les adresses
+aux méthodes.
+
+* **Trouvé et repris** : des écritures que le compilateur à la volée compile mal. Le produit scalaire : six instructions
+  par composante, le rang de 32 bits étant étendu à chaque accès ; quatre avec deux pointeurs qui avancent. La
+  sélection : 16 instructions par ligne, 8 avec des compteurs de la taille d'un pointeur et le test par le signe.
+  L'agrégation de T1 : 29, l'adresse de chaque champ écrit par `+=` étant calculée à part ; 18 en écrivant
+  `g[k] = g[k] + v`. Les trois boucles d'expressions de T1 : 28 par ligne, 16 en une seule. Le décodage scalaire, par
+  paires et par tables, la base ajoutée dans la paire quand aucune retenue ne peut passer d'une valeur à sa voisine. Le
+  décodage aux positions retenues, en une lecture.
+* **Mesuré à part**, contre le portage du 6 décembre (témoin `csharp_v78`) : 0,93 fois son temps au niveau portable, T6
+  à 0,69 et VK à 0,73 sur les trois passes ; T1 ne s'y lit pas (0,79, 0,96 et 0,99 selon la passe ; 0,85 dans un essai
+  de contrôle) ; 0,97 au niveau spécialisé (T6 0,86). Rapporté à C : de 1,46 à 1,35 ; sans VK, 1,17. Aucune place n'en
+  dépend.
+* **Essayé, sans gain, et non gardé.** L'état de la table de hachage dans des variables locales et l'agrandissement
+  sorti de la boucle (C4 0,96 puis 1,02 d'un essai à l'autre) ; la répartition sans appel dans la boucle (C4 0,95, dans
+  le bruit).
+* La tâche de VK tourne d'un bout à l'autre dans du code de remplacement à la volée (OSR) : sans effet, son temps ne
+  change pas quand la méthode est recompilée.

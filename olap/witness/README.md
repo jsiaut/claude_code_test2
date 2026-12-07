@@ -5,7 +5,8 @@ Sa source est celle d'un portage (`olap/<langage>`), jamais une copie. Il dit ce
 il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`--impls`). Plans et résultats :
 [`docs/V7.md`](../../docs/V7.md), 31 à 41 ; mesures : [`results/witness`](../../results/witness) (2 décembre 2026),
 [`results/witness2`](../../results/witness2), [`results/witness3`](../../results/witness3) et
-[`results/witness4`](../../results/witness4) (5 décembre), [`results/witness5`](../../results/witness5) (6 décembre).
+[`results/witness4`](../../results/witness4) (5 décembre), [`results/witness5`](../../results/witness5) (6 décembre),
+[`results/witness6`](../../results/witness6) (7 décembre).
 
 | Témoin | Source | Ce qui change | Ce qu'il mesure |
 |---|---|---|---|
@@ -39,5 +40,6 @@ Un témoin s'appelle `<origine>_<variante>` : `campaign.py` l'étalonne et le me
 ([`docs/V7.md`](../../docs/V7.md), 36) : sa ligne y est écartée, et sa mesure valable est dans `results/witness4`.
 
 Les lanceurs des trois témoins de Java laissent l'environnement tel qu'il est ; celui du portage en retire
-`JAVA_TOOL_OPTIONS`, des propriétés de réseau propres à la machine des sessions. Mesuré, cela ne change rien
-([`docs/V7.md`](../../docs/V7.md), 38).
+`JAVA_TOOL_OPTIONS`, des propriétés de réseau propres à la machine des sessions. Mesuré le 6 décembre sur quatre
+requêtes, puis le 7 sur VK au niveau spécialisé, quinze tours : cela ne change rien (1,00 fois le temps, quand le même
+lanceur lancé deux fois s'écarte de 2 % ; [`docs/V7.md`](../../docs/V7.md), 38 et 41).

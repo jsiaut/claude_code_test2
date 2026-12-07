@@ -90,3 +90,29 @@ changée : le choix revient à l'auteur. Les lanceurs de ces deux témoins laiss
 du portage en retire `JAVA_TOOL_OPTIONS` (des propriétés de réseau de la machine des sessions), sans effet mesuré ; les
 options de diagnostic que la machine impose par `_JAVA_OPTIONS` ne sont pas écartées : elles coupent deux intrinsèques
 de base64, que le banc n'emploie pas.
+
+**Ce que le profil a montré** (7 décembre 2026, v7.9 ; [`results/witness6`](../../results/witness6),
+[`docs/V7.md`](../../docs/V7.md), 40 et 41). Le portage n'avait jamais eu de profil. Le débogueur relève le compteur
+ordinal de chaque fil, et la carte que la machine virtuelle écrit (`jcmd Compiler.perfmap`) rapporte les adresses aux
+méthodes ; les phases sont chronométrées à part.
+
+* **Trouvé et repris.** L'agrégation de T1 prenait la moitié du temps de la requête : 52 instructions par ligne, dont
+  huit vérifications de bornes, le rang venant du vecteur de sélection ; sept tableaux et leurs longueurs débordaient
+  des registres ; par `Unsafe`, 24. La boucle de sélection en faisait une vingtaine, pour 11 en C : écriture sans
+  vérification, compteur de 64 bits, test par le signe. Le décodage scalaire coûtait de 0,45 à 0,70 ns par valeur : par
+  paires, de 0,33 à 0,45 ; par tables pour les largeurs 1, 2 et 4, de 0,15 à 0,28. Le décodage aux positions retenues,
+  en une lecture : T6 à 0,90 de plus.
+* **Mesuré à part**, contre le portage du 6 décembre (témoin `java_v78`) : 0,91 fois son temps au niveau portable, T1 à
+  0,66 et T6 à 0,62 sur les trois passes ; 1,00 au niveau spécialisé, où seul le décodage aux positions retenues change.
+  Rapporté à C : de 1,59 à 1,46 ; sans VK, 1,26. Aucune place n'en dépend.
+* **Essayé, sans gain, et non gardé.** La répartition par partition avec ses adresses dans des variables locales, puis
+  sans aucun appel dans la boucle : un appel, même rare, fait sauver et recharger des registres à chaque tour ; le code
+  est plus court d'un quart, et la phase prend le même temps (31,6 puis 31,8 ms sur C4), parce qu'elle attend la
+  mémoire. Le produit scalaire à seize voies fusionnées (32,5 ns par produit pour 34,9). Ses écritures que le
+  vectoriseur prend, par tranches ou par replis (64 et 41 ns) : les boucles d'entrée et de sortie restent scalaires, et
+  sur 128 composantes elles coûtent ce que les registres rendent. La base ajoutée par paires dans le décodage : T1 y
+  perd 7 %, et elle reste ajoutée par un parcours à part, que le compilateur vectorise. La conversion en 32 bits avant
+  le masque.
+* **Décisions de l'auteur**, le 7 décembre : la machine virtuelle reste l'OpenJDK 27, le 25 sera mesuré à côté dans la
+  campagne complète ; les options de `_JAVA_OPTIONS` ne sont pas écartées. Le lanceur du témoin laisse
+  `JAVA_TOOL_OPTIONS` en place, celui du portage la retire : sur quinze tours de VK, cela ne change rien.
