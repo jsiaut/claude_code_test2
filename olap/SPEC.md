@@ -122,8 +122,9 @@ tranches de 16, 32 ou 64 vecteurs de base, même temps ; de 128 ou sans tranche,
   scalaire, une routine peut sortir deux valeurs par écriture de 64 bits (la paire est prise d'un seul décalage, ses
   deux valeurs écartées à 32 bits l'une de l'autre) et lire dans une table les valeurs des largeurs 1, 2 et 4, un octet
   d'entrée à la fois. Depuis le 7 décembre 2026 : Java et C#, de 0,15 à 0,45 ns par valeur au lieu de 0,45 à 0,7 ;
-  OxCaml, 0,30 ns en moyenne au lieu de 0,45 ; Go, pour les seules largeurs 1, 2, 4 et 32 (0,12 ns au lieu de 0,23 à
-  0,27), l'écriture par paires n'y gagnant rien aux autres largeurs.
+  OxCaml, 0,30 ns en moyenne au lieu de 0,45. En Go, dont le code scalaire est déjà court, les paires ne gagnent rien et
+  les tables n'ont pas montré de gain établi sur une requête : la forme d'avant y reste ([`docs/V7.md`](../docs/V7.md),
+  43).
 * `unpack(colonne, bloc, début, n)` : n valeurs de 32 bits à partir de la ligne `début` du bloc, multiple de 64, et de
   2 048 si le bloc est en plages ou en deltas. Selon l'encodage du bloc :
   * autour du minimum : `unpack_bits`, la base étant le minimum ;

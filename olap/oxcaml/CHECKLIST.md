@@ -103,3 +103,19 @@
 * Mesuré hors campagne, moyenne géométrique des onze requêtes : 1,47 fois le temps du niveau spécialisé de C à un
   fil, 1,48 à quatre (de 1,25 pour C4 à 1,99 pour T1) ; ce niveau va 1,34 fois plus vite que le niveau portable,
   qui est à 1,97.
+
+**Le décodage de Java et de C#, porté ici** (7 décembre 2026, v7.10 ; [`results/witness7`](../../results/witness7),
+[`docs/V7.md`](../../docs/V7.md), 42 et 43). À la demande de l'auteur.
+
+* **Trouvé et repris.** Les routines d'avant faisaient onze instructions par valeur, dont cinq accès à la pile ; par
+  paires, onze pour deux valeurs, sans accès à la pile. À un fil, à part : 0,30 ns par valeur en moyenne au lieu de
+  0,45, de 0,13 à 0,18 aux largeurs 1, 2 et 4, lues dans une table ; aux positions retenues, 1,60 ns par position au
+  lieu de 2,50.
+* **Mesuré à part**, contre le portage du 6 décembre (témoin `oxcaml_v78`) : T1 à 0,90 et T6 à 0,88, sur les trois
+  passes ; 0,98 sur les douze requêtes. Rapporté à C : de 1,80 à 1,77. Le niveau spécialisé ne change pas. Aucune place
+  n'en dépend.
+* **Essayé, sans gain, et non gardé.** L'écriture par l'adresse du tableau plutôt que par sa vue de 64 bits : rien de
+  plus, et l'adresse d'un tableau du tas ne vaut que tant que le ramasse-miettes ne le déplace pas. Une valeur par
+  écriture avec les mots du groupe lus à la demande : 0,92 fois le temps, pour 0,66 par paires.
+* **Non fait** : le reste de ce que le profil montre, l'agrégation et les expressions de T1 (65 % de ses relevés) et la
+  boucle de la tâche de T6. L'auteur a demandé le décodage seul.

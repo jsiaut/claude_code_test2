@@ -3,10 +3,10 @@
 Un témoin est une implémentation du banc construite autrement : un autre nom, d'autres options, un autre compilateur.
 Sa source est celle d'un portage (`olap/<langage>`), jamais une copie. Il dit ce qu'une chose pèse dans une mesure ;
 il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`--impls`). Plans et résultats :
-[`docs/V7.md`](../../docs/V7.md), 31 à 42 ; mesures : [`results/witness`](../../results/witness) (2 décembre 2026),
+[`docs/V7.md`](../../docs/V7.md), 31 à 43 ; mesures : [`results/witness`](../../results/witness) (2 décembre 2026),
 [`results/witness2`](../../results/witness2), [`results/witness3`](../../results/witness3) et
 [`results/witness4`](../../results/witness4) (5 décembre), [`results/witness5`](../../results/witness5) (6 décembre),
-[`results/witness6`](../../results/witness6) (7 décembre).
+[`results/witness6`](../../results/witness6) et [`results/witness7`](../../results/witness7) (7 décembre).
 
 | Témoin | Source | Ce qui change | Ce qu'il mesure |
 |---|---|---|---|
@@ -29,7 +29,7 @@ il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande 
 | `java_graal` | `olap/java` | compilé et exécuté par Oracle GraalVM 25.6.5.1 (JDK 25.0.5.1), dont le compilateur de dernier niveau est Graal ; deux niveaux | ce que donne un autre compilateur à la volée |
 | `java_v78` | `olap/java` au commit `d7552e7` | le portage du 6 décembre, d'avant le profil : agrégation de T1 et boucles de sélection à vérifications de bornes, décodage valeur par valeur ; deux niveaux | ce que rendent ensemble les accès sans vérification, le décodage par paires et par tables, et le décodage aux positions retenues en une lecture |
 | `csharp_v78` | `olap/csharp` au commit `d7552e7` | le portage du 6 décembre, d'avant le profil : compteurs de 32 bits, trois boucles d'expressions, décodage valeur par valeur, produit scalaire à rangs entiers ; deux niveaux | ce que rend le réglage du portage pour son compilateur à la volée |
-| `go_v78` | `olap/go` au commit `d7552e7` | le portage du 6 décembre, d'avant le décodage par tables : une valeur par écriture à toutes les largeurs, deux mots combinés aux positions retenues ; deux niveaux | ce que rendent les tables des largeurs 1, 2 et 4, le mot repris tel quel à la largeur 32 et le décodage aux positions retenues en une lecture |
+| `go_v78` | `olap/go` au commit `d7552e7` | le portage du 6 décembre, resté celui du dépôt ; deux niveaux | ce que rendaient les tables des largeurs 1, 2 et 4, le mot repris tel quel à la largeur 32 et le décodage aux positions retenues en une lecture : dans `results/witness7`, la ligne « Go » est le portage qui les avait (commit `882bd0b`), retiré depuis |
 | `oxcaml_v78` | `olap/oxcaml` au commit `d7552e7` | le niveau portable du portage du 6 décembre, d'avant le décodage par paires : une valeur par écriture, deux mots combinés aux positions retenues | ce que rendent le décodage par paires et par tables et le décodage aux positions retenues en une lecture |
 
 Chaque `build.sh` écrit `olap_p` dans son répertoire ; `go_before`, `haskell_before`, `java_v78`, `csharp_v78` et

@@ -2,130 +2,149 @@
 
 package main
 
-import "unsafe"
-
-// Tables des petites largeurs : pour chaque octet, ses valeurs, une par entier de 32 bits, deux par mot.
-var tab1, tab2, tab4 = func() (t1 [256][4]uint64, t2 [256][2]uint64, t4 [256]uint64) {
-	for v := uint64(0); v < 256; v++ {
-		for j := 0; j < 4; j++ {
-			t1[v][j] = v>>(2*j)&1 | v>>(2*j+1)&1<<32
-		}
-		for j := 0; j < 2; j++ {
-			t2[v][j] = v>>(4*j)&3 | v>>(4*j+2)&3<<32
-		}
-		t4[v] = v&15 | v>>4<<32
-	}
-	return
-}()
-
-func unpack1(in []uint64, out []int32, bb uint64) {
+func unpack1(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
-		_ = in[0]
-		o := (*[32]uint64)(unsafe.Pointer(&out[0]))
-		b := (*[8]uint8)(unsafe.Pointer(&in[0]))
-		t := &tab1[b[0]]
-		o[0] = t[0] + bb
-		o[1] = t[1] + bb
-		o[2] = t[2] + bb
-		o[3] = t[3] + bb
-		t = &tab1[b[1]]
-		o[4] = t[0] + bb
-		o[5] = t[1] + bb
-		o[6] = t[2] + bb
-		o[7] = t[3] + bb
-		t = &tab1[b[2]]
-		o[8] = t[0] + bb
-		o[9] = t[1] + bb
-		o[10] = t[2] + bb
-		o[11] = t[3] + bb
-		t = &tab1[b[3]]
-		o[12] = t[0] + bb
-		o[13] = t[1] + bb
-		o[14] = t[2] + bb
-		o[15] = t[3] + bb
-		t = &tab1[b[4]]
-		o[16] = t[0] + bb
-		o[17] = t[1] + bb
-		o[18] = t[2] + bb
-		o[19] = t[3] + bb
-		t = &tab1[b[5]]
-		o[20] = t[0] + bb
-		o[21] = t[1] + bb
-		o[22] = t[2] + bb
-		o[23] = t[3] + bb
-		t = &tab1[b[6]]
-		o[24] = t[0] + bb
-		o[25] = t[1] + bb
-		o[26] = t[2] + bb
-		o[27] = t[3] + bb
-		t = &tab1[b[7]]
-		o[28] = t[0] + bb
-		o[29] = t[1] + bb
-		o[30] = t[2] + bb
-		o[31] = t[3] + bb
+		_, _ = in[0], out[63]
+		out[0] = int32(uint32(in[0]>>0&0x1) + base)
+		out[1] = int32(uint32(in[0]>>1&0x1) + base)
+		out[2] = int32(uint32(in[0]>>2&0x1) + base)
+		out[3] = int32(uint32(in[0]>>3&0x1) + base)
+		out[4] = int32(uint32(in[0]>>4&0x1) + base)
+		out[5] = int32(uint32(in[0]>>5&0x1) + base)
+		out[6] = int32(uint32(in[0]>>6&0x1) + base)
+		out[7] = int32(uint32(in[0]>>7&0x1) + base)
+		out[8] = int32(uint32(in[0]>>8&0x1) + base)
+		out[9] = int32(uint32(in[0]>>9&0x1) + base)
+		out[10] = int32(uint32(in[0]>>10&0x1) + base)
+		out[11] = int32(uint32(in[0]>>11&0x1) + base)
+		out[12] = int32(uint32(in[0]>>12&0x1) + base)
+		out[13] = int32(uint32(in[0]>>13&0x1) + base)
+		out[14] = int32(uint32(in[0]>>14&0x1) + base)
+		out[15] = int32(uint32(in[0]>>15&0x1) + base)
+		out[16] = int32(uint32(in[0]>>16&0x1) + base)
+		out[17] = int32(uint32(in[0]>>17&0x1) + base)
+		out[18] = int32(uint32(in[0]>>18&0x1) + base)
+		out[19] = int32(uint32(in[0]>>19&0x1) + base)
+		out[20] = int32(uint32(in[0]>>20&0x1) + base)
+		out[21] = int32(uint32(in[0]>>21&0x1) + base)
+		out[22] = int32(uint32(in[0]>>22&0x1) + base)
+		out[23] = int32(uint32(in[0]>>23&0x1) + base)
+		out[24] = int32(uint32(in[0]>>24&0x1) + base)
+		out[25] = int32(uint32(in[0]>>25&0x1) + base)
+		out[26] = int32(uint32(in[0]>>26&0x1) + base)
+		out[27] = int32(uint32(in[0]>>27&0x1) + base)
+		out[28] = int32(uint32(in[0]>>28&0x1) + base)
+		out[29] = int32(uint32(in[0]>>29&0x1) + base)
+		out[30] = int32(uint32(in[0]>>30&0x1) + base)
+		out[31] = int32(uint32(in[0]>>31&0x1) + base)
+		out[32] = int32(uint32(in[0]>>32&0x1) + base)
+		out[33] = int32(uint32(in[0]>>33&0x1) + base)
+		out[34] = int32(uint32(in[0]>>34&0x1) + base)
+		out[35] = int32(uint32(in[0]>>35&0x1) + base)
+		out[36] = int32(uint32(in[0]>>36&0x1) + base)
+		out[37] = int32(uint32(in[0]>>37&0x1) + base)
+		out[38] = int32(uint32(in[0]>>38&0x1) + base)
+		out[39] = int32(uint32(in[0]>>39&0x1) + base)
+		out[40] = int32(uint32(in[0]>>40&0x1) + base)
+		out[41] = int32(uint32(in[0]>>41&0x1) + base)
+		out[42] = int32(uint32(in[0]>>42&0x1) + base)
+		out[43] = int32(uint32(in[0]>>43&0x1) + base)
+		out[44] = int32(uint32(in[0]>>44&0x1) + base)
+		out[45] = int32(uint32(in[0]>>45&0x1) + base)
+		out[46] = int32(uint32(in[0]>>46&0x1) + base)
+		out[47] = int32(uint32(in[0]>>47&0x1) + base)
+		out[48] = int32(uint32(in[0]>>48&0x1) + base)
+		out[49] = int32(uint32(in[0]>>49&0x1) + base)
+		out[50] = int32(uint32(in[0]>>50&0x1) + base)
+		out[51] = int32(uint32(in[0]>>51&0x1) + base)
+		out[52] = int32(uint32(in[0]>>52&0x1) + base)
+		out[53] = int32(uint32(in[0]>>53&0x1) + base)
+		out[54] = int32(uint32(in[0]>>54&0x1) + base)
+		out[55] = int32(uint32(in[0]>>55&0x1) + base)
+		out[56] = int32(uint32(in[0]>>56&0x1) + base)
+		out[57] = int32(uint32(in[0]>>57&0x1) + base)
+		out[58] = int32(uint32(in[0]>>58&0x1) + base)
+		out[59] = int32(uint32(in[0]>>59&0x1) + base)
+		out[60] = int32(uint32(in[0]>>60&0x1) + base)
+		out[61] = int32(uint32(in[0]>>61&0x1) + base)
+		out[62] = int32(uint32(in[0]>>62&0x1) + base)
+		out[63] = int32(uint32(in[0]>>63&0x1) + base)
 		in, out = in[1:], out[64:]
 	}
 }
 
-func unpack2(in []uint64, out []int32, bb uint64) {
+func unpack2(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
-		_ = in[1]
-		o := (*[32]uint64)(unsafe.Pointer(&out[0]))
-		b := (*[16]uint8)(unsafe.Pointer(&in[0]))
-		t := &tab2[b[0]]
-		o[0] = t[0] + bb
-		o[1] = t[1] + bb
-		t = &tab2[b[1]]
-		o[2] = t[0] + bb
-		o[3] = t[1] + bb
-		t = &tab2[b[2]]
-		o[4] = t[0] + bb
-		o[5] = t[1] + bb
-		t = &tab2[b[3]]
-		o[6] = t[0] + bb
-		o[7] = t[1] + bb
-		t = &tab2[b[4]]
-		o[8] = t[0] + bb
-		o[9] = t[1] + bb
-		t = &tab2[b[5]]
-		o[10] = t[0] + bb
-		o[11] = t[1] + bb
-		t = &tab2[b[6]]
-		o[12] = t[0] + bb
-		o[13] = t[1] + bb
-		t = &tab2[b[7]]
-		o[14] = t[0] + bb
-		o[15] = t[1] + bb
-		t = &tab2[b[8]]
-		o[16] = t[0] + bb
-		o[17] = t[1] + bb
-		t = &tab2[b[9]]
-		o[18] = t[0] + bb
-		o[19] = t[1] + bb
-		t = &tab2[b[10]]
-		o[20] = t[0] + bb
-		o[21] = t[1] + bb
-		t = &tab2[b[11]]
-		o[22] = t[0] + bb
-		o[23] = t[1] + bb
-		t = &tab2[b[12]]
-		o[24] = t[0] + bb
-		o[25] = t[1] + bb
-		t = &tab2[b[13]]
-		o[26] = t[0] + bb
-		o[27] = t[1] + bb
-		t = &tab2[b[14]]
-		o[28] = t[0] + bb
-		o[29] = t[1] + bb
-		t = &tab2[b[15]]
-		o[30] = t[0] + bb
-		o[31] = t[1] + bb
+		_, _ = in[1], out[63]
+		out[0] = int32(uint32(in[0]>>0&0x3) + base)
+		out[1] = int32(uint32(in[0]>>2&0x3) + base)
+		out[2] = int32(uint32(in[0]>>4&0x3) + base)
+		out[3] = int32(uint32(in[0]>>6&0x3) + base)
+		out[4] = int32(uint32(in[0]>>8&0x3) + base)
+		out[5] = int32(uint32(in[0]>>10&0x3) + base)
+		out[6] = int32(uint32(in[0]>>12&0x3) + base)
+		out[7] = int32(uint32(in[0]>>14&0x3) + base)
+		out[8] = int32(uint32(in[0]>>16&0x3) + base)
+		out[9] = int32(uint32(in[0]>>18&0x3) + base)
+		out[10] = int32(uint32(in[0]>>20&0x3) + base)
+		out[11] = int32(uint32(in[0]>>22&0x3) + base)
+		out[12] = int32(uint32(in[0]>>24&0x3) + base)
+		out[13] = int32(uint32(in[0]>>26&0x3) + base)
+		out[14] = int32(uint32(in[0]>>28&0x3) + base)
+		out[15] = int32(uint32(in[0]>>30&0x3) + base)
+		out[16] = int32(uint32(in[0]>>32&0x3) + base)
+		out[17] = int32(uint32(in[0]>>34&0x3) + base)
+		out[18] = int32(uint32(in[0]>>36&0x3) + base)
+		out[19] = int32(uint32(in[0]>>38&0x3) + base)
+		out[20] = int32(uint32(in[0]>>40&0x3) + base)
+		out[21] = int32(uint32(in[0]>>42&0x3) + base)
+		out[22] = int32(uint32(in[0]>>44&0x3) + base)
+		out[23] = int32(uint32(in[0]>>46&0x3) + base)
+		out[24] = int32(uint32(in[0]>>48&0x3) + base)
+		out[25] = int32(uint32(in[0]>>50&0x3) + base)
+		out[26] = int32(uint32(in[0]>>52&0x3) + base)
+		out[27] = int32(uint32(in[0]>>54&0x3) + base)
+		out[28] = int32(uint32(in[0]>>56&0x3) + base)
+		out[29] = int32(uint32(in[0]>>58&0x3) + base)
+		out[30] = int32(uint32(in[0]>>60&0x3) + base)
+		out[31] = int32(uint32(in[0]>>62&0x3) + base)
+		out[32] = int32(uint32(in[1]>>0&0x3) + base)
+		out[33] = int32(uint32(in[1]>>2&0x3) + base)
+		out[34] = int32(uint32(in[1]>>4&0x3) + base)
+		out[35] = int32(uint32(in[1]>>6&0x3) + base)
+		out[36] = int32(uint32(in[1]>>8&0x3) + base)
+		out[37] = int32(uint32(in[1]>>10&0x3) + base)
+		out[38] = int32(uint32(in[1]>>12&0x3) + base)
+		out[39] = int32(uint32(in[1]>>14&0x3) + base)
+		out[40] = int32(uint32(in[1]>>16&0x3) + base)
+		out[41] = int32(uint32(in[1]>>18&0x3) + base)
+		out[42] = int32(uint32(in[1]>>20&0x3) + base)
+		out[43] = int32(uint32(in[1]>>22&0x3) + base)
+		out[44] = int32(uint32(in[1]>>24&0x3) + base)
+		out[45] = int32(uint32(in[1]>>26&0x3) + base)
+		out[46] = int32(uint32(in[1]>>28&0x3) + base)
+		out[47] = int32(uint32(in[1]>>30&0x3) + base)
+		out[48] = int32(uint32(in[1]>>32&0x3) + base)
+		out[49] = int32(uint32(in[1]>>34&0x3) + base)
+		out[50] = int32(uint32(in[1]>>36&0x3) + base)
+		out[51] = int32(uint32(in[1]>>38&0x3) + base)
+		out[52] = int32(uint32(in[1]>>40&0x3) + base)
+		out[53] = int32(uint32(in[1]>>42&0x3) + base)
+		out[54] = int32(uint32(in[1]>>44&0x3) + base)
+		out[55] = int32(uint32(in[1]>>46&0x3) + base)
+		out[56] = int32(uint32(in[1]>>48&0x3) + base)
+		out[57] = int32(uint32(in[1]>>50&0x3) + base)
+		out[58] = int32(uint32(in[1]>>52&0x3) + base)
+		out[59] = int32(uint32(in[1]>>54&0x3) + base)
+		out[60] = int32(uint32(in[1]>>56&0x3) + base)
+		out[61] = int32(uint32(in[1]>>58&0x3) + base)
+		out[62] = int32(uint32(in[1]>>60&0x3) + base)
+		out[63] = int32(uint32(in[1]>>62&0x3) + base)
 		in, out = in[2:], out[64:]
 	}
 }
 
-func unpack3(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack3(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[2], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x7) + base)
@@ -196,49 +215,78 @@ func unpack3(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack4(in []uint64, out []int32, bb uint64) {
+func unpack4(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
-		_ = in[3]
-		o := (*[32]uint64)(unsafe.Pointer(&out[0]))
-		b := (*[32]uint8)(unsafe.Pointer(&in[0]))
-		o[0] = tab4[b[0]] + bb
-		o[1] = tab4[b[1]] + bb
-		o[2] = tab4[b[2]] + bb
-		o[3] = tab4[b[3]] + bb
-		o[4] = tab4[b[4]] + bb
-		o[5] = tab4[b[5]] + bb
-		o[6] = tab4[b[6]] + bb
-		o[7] = tab4[b[7]] + bb
-		o[8] = tab4[b[8]] + bb
-		o[9] = tab4[b[9]] + bb
-		o[10] = tab4[b[10]] + bb
-		o[11] = tab4[b[11]] + bb
-		o[12] = tab4[b[12]] + bb
-		o[13] = tab4[b[13]] + bb
-		o[14] = tab4[b[14]] + bb
-		o[15] = tab4[b[15]] + bb
-		o[16] = tab4[b[16]] + bb
-		o[17] = tab4[b[17]] + bb
-		o[18] = tab4[b[18]] + bb
-		o[19] = tab4[b[19]] + bb
-		o[20] = tab4[b[20]] + bb
-		o[21] = tab4[b[21]] + bb
-		o[22] = tab4[b[22]] + bb
-		o[23] = tab4[b[23]] + bb
-		o[24] = tab4[b[24]] + bb
-		o[25] = tab4[b[25]] + bb
-		o[26] = tab4[b[26]] + bb
-		o[27] = tab4[b[27]] + bb
-		o[28] = tab4[b[28]] + bb
-		o[29] = tab4[b[29]] + bb
-		o[30] = tab4[b[30]] + bb
-		o[31] = tab4[b[31]] + bb
+		_, _ = in[3], out[63]
+		out[0] = int32(uint32(in[0]>>0&0xf) + base)
+		out[1] = int32(uint32(in[0]>>4&0xf) + base)
+		out[2] = int32(uint32(in[0]>>8&0xf) + base)
+		out[3] = int32(uint32(in[0]>>12&0xf) + base)
+		out[4] = int32(uint32(in[0]>>16&0xf) + base)
+		out[5] = int32(uint32(in[0]>>20&0xf) + base)
+		out[6] = int32(uint32(in[0]>>24&0xf) + base)
+		out[7] = int32(uint32(in[0]>>28&0xf) + base)
+		out[8] = int32(uint32(in[0]>>32&0xf) + base)
+		out[9] = int32(uint32(in[0]>>36&0xf) + base)
+		out[10] = int32(uint32(in[0]>>40&0xf) + base)
+		out[11] = int32(uint32(in[0]>>44&0xf) + base)
+		out[12] = int32(uint32(in[0]>>48&0xf) + base)
+		out[13] = int32(uint32(in[0]>>52&0xf) + base)
+		out[14] = int32(uint32(in[0]>>56&0xf) + base)
+		out[15] = int32(uint32(in[0]>>60&0xf) + base)
+		out[16] = int32(uint32(in[1]>>0&0xf) + base)
+		out[17] = int32(uint32(in[1]>>4&0xf) + base)
+		out[18] = int32(uint32(in[1]>>8&0xf) + base)
+		out[19] = int32(uint32(in[1]>>12&0xf) + base)
+		out[20] = int32(uint32(in[1]>>16&0xf) + base)
+		out[21] = int32(uint32(in[1]>>20&0xf) + base)
+		out[22] = int32(uint32(in[1]>>24&0xf) + base)
+		out[23] = int32(uint32(in[1]>>28&0xf) + base)
+		out[24] = int32(uint32(in[1]>>32&0xf) + base)
+		out[25] = int32(uint32(in[1]>>36&0xf) + base)
+		out[26] = int32(uint32(in[1]>>40&0xf) + base)
+		out[27] = int32(uint32(in[1]>>44&0xf) + base)
+		out[28] = int32(uint32(in[1]>>48&0xf) + base)
+		out[29] = int32(uint32(in[1]>>52&0xf) + base)
+		out[30] = int32(uint32(in[1]>>56&0xf) + base)
+		out[31] = int32(uint32(in[1]>>60&0xf) + base)
+		out[32] = int32(uint32(in[2]>>0&0xf) + base)
+		out[33] = int32(uint32(in[2]>>4&0xf) + base)
+		out[34] = int32(uint32(in[2]>>8&0xf) + base)
+		out[35] = int32(uint32(in[2]>>12&0xf) + base)
+		out[36] = int32(uint32(in[2]>>16&0xf) + base)
+		out[37] = int32(uint32(in[2]>>20&0xf) + base)
+		out[38] = int32(uint32(in[2]>>24&0xf) + base)
+		out[39] = int32(uint32(in[2]>>28&0xf) + base)
+		out[40] = int32(uint32(in[2]>>32&0xf) + base)
+		out[41] = int32(uint32(in[2]>>36&0xf) + base)
+		out[42] = int32(uint32(in[2]>>40&0xf) + base)
+		out[43] = int32(uint32(in[2]>>44&0xf) + base)
+		out[44] = int32(uint32(in[2]>>48&0xf) + base)
+		out[45] = int32(uint32(in[2]>>52&0xf) + base)
+		out[46] = int32(uint32(in[2]>>56&0xf) + base)
+		out[47] = int32(uint32(in[2]>>60&0xf) + base)
+		out[48] = int32(uint32(in[3]>>0&0xf) + base)
+		out[49] = int32(uint32(in[3]>>4&0xf) + base)
+		out[50] = int32(uint32(in[3]>>8&0xf) + base)
+		out[51] = int32(uint32(in[3]>>12&0xf) + base)
+		out[52] = int32(uint32(in[3]>>16&0xf) + base)
+		out[53] = int32(uint32(in[3]>>20&0xf) + base)
+		out[54] = int32(uint32(in[3]>>24&0xf) + base)
+		out[55] = int32(uint32(in[3]>>28&0xf) + base)
+		out[56] = int32(uint32(in[3]>>32&0xf) + base)
+		out[57] = int32(uint32(in[3]>>36&0xf) + base)
+		out[58] = int32(uint32(in[3]>>40&0xf) + base)
+		out[59] = int32(uint32(in[3]>>44&0xf) + base)
+		out[60] = int32(uint32(in[3]>>48&0xf) + base)
+		out[61] = int32(uint32(in[3]>>52&0xf) + base)
+		out[62] = int32(uint32(in[3]>>56&0xf) + base)
+		out[63] = int32(uint32(in[3]>>60&0xf) + base)
 		in, out = in[4:], out[64:]
 	}
 }
 
-func unpack5(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack5(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[4], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x1f) + base)
@@ -309,8 +357,7 @@ func unpack5(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack6(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack6(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[5], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x3f) + base)
@@ -381,8 +428,7 @@ func unpack6(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack7(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack7(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[6], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x7f) + base)
@@ -453,8 +499,7 @@ func unpack7(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack8(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack8(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[7], out[63]
 		out[0] = int32(uint32(in[0]>>0&0xff) + base)
@@ -525,8 +570,7 @@ func unpack8(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack9(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack9(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[8], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x1ff) + base)
@@ -597,8 +641,7 @@ func unpack9(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack10(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack10(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[9], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x3ff) + base)
@@ -669,8 +712,7 @@ func unpack10(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack11(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack11(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[10], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x7ff) + base)
@@ -741,8 +783,7 @@ func unpack11(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack12(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack12(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[11], out[63]
 		out[0] = int32(uint32(in[0]>>0&0xfff) + base)
@@ -813,8 +854,7 @@ func unpack12(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack13(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack13(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[12], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x1fff) + base)
@@ -885,8 +925,7 @@ func unpack13(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack14(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack14(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[13], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x3fff) + base)
@@ -957,8 +996,7 @@ func unpack14(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack15(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack15(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[14], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x7fff) + base)
@@ -1029,8 +1067,7 @@ func unpack15(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack16(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack16(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[15], out[63]
 		out[0] = int32(uint32(in[0]>>0&0xffff) + base)
@@ -1101,8 +1138,7 @@ func unpack16(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack17(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack17(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[16], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x1ffff) + base)
@@ -1173,8 +1209,7 @@ func unpack17(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack18(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack18(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[17], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x3ffff) + base)
@@ -1245,8 +1280,7 @@ func unpack18(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack19(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack19(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[18], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x7ffff) + base)
@@ -1317,8 +1351,7 @@ func unpack19(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack20(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack20(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[19], out[63]
 		out[0] = int32(uint32(in[0]>>0&0xfffff) + base)
@@ -1389,8 +1422,7 @@ func unpack20(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack21(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack21(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[20], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x1fffff) + base)
@@ -1461,8 +1493,7 @@ func unpack21(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack22(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack22(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[21], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x3fffff) + base)
@@ -1533,8 +1564,7 @@ func unpack22(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack23(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack23(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[22], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x7fffff) + base)
@@ -1605,8 +1635,7 @@ func unpack23(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack24(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack24(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[23], out[63]
 		out[0] = int32(uint32(in[0]>>0&0xffffff) + base)
@@ -1677,8 +1706,7 @@ func unpack24(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack25(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack25(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[24], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x1ffffff) + base)
@@ -1749,8 +1777,7 @@ func unpack25(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack26(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack26(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[25], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x3ffffff) + base)
@@ -1821,8 +1848,7 @@ func unpack26(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack27(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack27(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[26], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x7ffffff) + base)
@@ -1893,8 +1919,7 @@ func unpack27(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack28(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack28(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[27], out[63]
 		out[0] = int32(uint32(in[0]>>0&0xfffffff) + base)
@@ -1965,8 +1990,7 @@ func unpack28(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack29(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack29(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[28], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x1fffffff) + base)
@@ -2037,8 +2061,7 @@ func unpack29(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack30(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack30(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[29], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x3fffffff) + base)
@@ -2109,8 +2132,7 @@ func unpack30(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack31(in []uint64, out []int32, bb uint64) {
-	base := uint32(bb)
+func unpack31(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
 		_, _ = in[30], out[63]
 		out[0] = int32(uint32(in[0]>>0&0x7fffffff) + base)
@@ -2181,47 +2203,78 @@ func unpack31(in []uint64, out []int32, bb uint64) {
 	}
 }
 
-func unpack32(in []uint64, out []int32, bb uint64) {
+func unpack32(in []uint64, out []int32, base uint32) {
 	for len(out) >= 64 {
-		_ = in[31]
-		o := (*[32]uint64)(unsafe.Pointer(&out[0]))
-		o[0] = in[0] + bb
-		o[1] = in[1] + bb
-		o[2] = in[2] + bb
-		o[3] = in[3] + bb
-		o[4] = in[4] + bb
-		o[5] = in[5] + bb
-		o[6] = in[6] + bb
-		o[7] = in[7] + bb
-		o[8] = in[8] + bb
-		o[9] = in[9] + bb
-		o[10] = in[10] + bb
-		o[11] = in[11] + bb
-		o[12] = in[12] + bb
-		o[13] = in[13] + bb
-		o[14] = in[14] + bb
-		o[15] = in[15] + bb
-		o[16] = in[16] + bb
-		o[17] = in[17] + bb
-		o[18] = in[18] + bb
-		o[19] = in[19] + bb
-		o[20] = in[20] + bb
-		o[21] = in[21] + bb
-		o[22] = in[22] + bb
-		o[23] = in[23] + bb
-		o[24] = in[24] + bb
-		o[25] = in[25] + bb
-		o[26] = in[26] + bb
-		o[27] = in[27] + bb
-		o[28] = in[28] + bb
-		o[29] = in[29] + bb
-		o[30] = in[30] + bb
-		o[31] = in[31] + bb
+		_, _ = in[31], out[63]
+		out[0] = int32(uint32(in[0]>>0&0xffffffff) + base)
+		out[1] = int32(uint32(in[0]>>32&0xffffffff) + base)
+		out[2] = int32(uint32(in[1]>>0&0xffffffff) + base)
+		out[3] = int32(uint32(in[1]>>32&0xffffffff) + base)
+		out[4] = int32(uint32(in[2]>>0&0xffffffff) + base)
+		out[5] = int32(uint32(in[2]>>32&0xffffffff) + base)
+		out[6] = int32(uint32(in[3]>>0&0xffffffff) + base)
+		out[7] = int32(uint32(in[3]>>32&0xffffffff) + base)
+		out[8] = int32(uint32(in[4]>>0&0xffffffff) + base)
+		out[9] = int32(uint32(in[4]>>32&0xffffffff) + base)
+		out[10] = int32(uint32(in[5]>>0&0xffffffff) + base)
+		out[11] = int32(uint32(in[5]>>32&0xffffffff) + base)
+		out[12] = int32(uint32(in[6]>>0&0xffffffff) + base)
+		out[13] = int32(uint32(in[6]>>32&0xffffffff) + base)
+		out[14] = int32(uint32(in[7]>>0&0xffffffff) + base)
+		out[15] = int32(uint32(in[7]>>32&0xffffffff) + base)
+		out[16] = int32(uint32(in[8]>>0&0xffffffff) + base)
+		out[17] = int32(uint32(in[8]>>32&0xffffffff) + base)
+		out[18] = int32(uint32(in[9]>>0&0xffffffff) + base)
+		out[19] = int32(uint32(in[9]>>32&0xffffffff) + base)
+		out[20] = int32(uint32(in[10]>>0&0xffffffff) + base)
+		out[21] = int32(uint32(in[10]>>32&0xffffffff) + base)
+		out[22] = int32(uint32(in[11]>>0&0xffffffff) + base)
+		out[23] = int32(uint32(in[11]>>32&0xffffffff) + base)
+		out[24] = int32(uint32(in[12]>>0&0xffffffff) + base)
+		out[25] = int32(uint32(in[12]>>32&0xffffffff) + base)
+		out[26] = int32(uint32(in[13]>>0&0xffffffff) + base)
+		out[27] = int32(uint32(in[13]>>32&0xffffffff) + base)
+		out[28] = int32(uint32(in[14]>>0&0xffffffff) + base)
+		out[29] = int32(uint32(in[14]>>32&0xffffffff) + base)
+		out[30] = int32(uint32(in[15]>>0&0xffffffff) + base)
+		out[31] = int32(uint32(in[15]>>32&0xffffffff) + base)
+		out[32] = int32(uint32(in[16]>>0&0xffffffff) + base)
+		out[33] = int32(uint32(in[16]>>32&0xffffffff) + base)
+		out[34] = int32(uint32(in[17]>>0&0xffffffff) + base)
+		out[35] = int32(uint32(in[17]>>32&0xffffffff) + base)
+		out[36] = int32(uint32(in[18]>>0&0xffffffff) + base)
+		out[37] = int32(uint32(in[18]>>32&0xffffffff) + base)
+		out[38] = int32(uint32(in[19]>>0&0xffffffff) + base)
+		out[39] = int32(uint32(in[19]>>32&0xffffffff) + base)
+		out[40] = int32(uint32(in[20]>>0&0xffffffff) + base)
+		out[41] = int32(uint32(in[20]>>32&0xffffffff) + base)
+		out[42] = int32(uint32(in[21]>>0&0xffffffff) + base)
+		out[43] = int32(uint32(in[21]>>32&0xffffffff) + base)
+		out[44] = int32(uint32(in[22]>>0&0xffffffff) + base)
+		out[45] = int32(uint32(in[22]>>32&0xffffffff) + base)
+		out[46] = int32(uint32(in[23]>>0&0xffffffff) + base)
+		out[47] = int32(uint32(in[23]>>32&0xffffffff) + base)
+		out[48] = int32(uint32(in[24]>>0&0xffffffff) + base)
+		out[49] = int32(uint32(in[24]>>32&0xffffffff) + base)
+		out[50] = int32(uint32(in[25]>>0&0xffffffff) + base)
+		out[51] = int32(uint32(in[25]>>32&0xffffffff) + base)
+		out[52] = int32(uint32(in[26]>>0&0xffffffff) + base)
+		out[53] = int32(uint32(in[26]>>32&0xffffffff) + base)
+		out[54] = int32(uint32(in[27]>>0&0xffffffff) + base)
+		out[55] = int32(uint32(in[27]>>32&0xffffffff) + base)
+		out[56] = int32(uint32(in[28]>>0&0xffffffff) + base)
+		out[57] = int32(uint32(in[28]>>32&0xffffffff) + base)
+		out[58] = int32(uint32(in[29]>>0&0xffffffff) + base)
+		out[59] = int32(uint32(in[29]>>32&0xffffffff) + base)
+		out[60] = int32(uint32(in[30]>>0&0xffffffff) + base)
+		out[61] = int32(uint32(in[30]>>32&0xffffffff) + base)
+		out[62] = int32(uint32(in[31]>>0&0xffffffff) + base)
+		out[63] = int32(uint32(in[31]>>32&0xffffffff) + base)
 		in, out = in[32:], out[64:]
 	}
 }
 
-var unpackFn = [33]func(in []uint64, out []int32, bb uint64){
+var unpackFn = [33]func(in []uint64, out []int32, base uint32){
 	nil, unpack1, unpack2, unpack3, unpack4, unpack5, unpack6, unpack7, unpack8,
 	unpack9, unpack10, unpack11, unpack12, unpack13, unpack14, unpack15, unpack16,
 	unpack17, unpack18, unpack19, unpack20, unpack21, unpack22, unpack23, unpack24,

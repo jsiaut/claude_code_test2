@@ -8,19 +8,19 @@
   ([`docs/V7.md`](../../docs/V7.md), 38).
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable et spécialisé, ce dernier incomplet (voir les manques).
-* **Échappatoires** : `unsafe` (pointeurs et tranches sur la mémoire hors tas des colonnes, des arènes, des tables et
-  des tampons) ; mémoire hors tas par `syscall.Mmap` et `syscall.Madvise`. Les vérifications de bornes restent là où le
-  code passe par des tranches : le compilateur en garde 321 dans les trois fichiers du niveau portable (260 dans
-  `olap.go`, 29 dans `portable.go`, 32 dans `unpack_gen.go` ; 51 de plus dans le tri de la bibliothèque), comptées par
-  `-gcflags=-d=ssa/check_bce/debug=1`. Une option les retire toutes (`-gcflags=all=-B` : 0). Mesurée à part deux fois
-  (témoin `go_nobounds`), elle ne rend rien : 0,99 fois le temps le 2 décembre, 1,00 le 5 sur le portage récrit, en
-  moyenne géométrique des douze requêtes. Elle est écartée, et le portage garde ses vérifications
-  ([`docs/V7.md`](../../docs/V7.md), 32 et 34).
+* **Échappatoires** : `unsafe` (pointeurs et tranches sur la mémoire hors tas des colonnes, des arènes, des tables
+  et des tampons) ; mémoire hors tas par `syscall.Mmap` et `syscall.Madvise`. Les vérifications de bornes restent
+  là où le code passe par des tranches : le compilateur en garde 319 dans les trois fichiers du niveau portable
+  (258 dans `olap.go`, 29 dans `portable.go`, 32 dans `unpack_gen.go` ; 51 de plus dans le tri de la bibliothèque),
+  comptées par `-gcflags=-d=ssa/check_bce/debug=1`. Une option les retire toutes (`-gcflags=all=-B` : 0). Mesurée
+  à part deux fois (témoin `go_nobounds`), elle ne rend rien : 0,99 fois le temps le 2 décembre, 1,00 le 5 sur le
+  portage récrit, en moyenne géométrique des douze requêtes. Elle est écartée, et le portage garde ses
+  vérifications ([`docs/V7.md`](../../docs/V7.md), 32 et 34).
 
 | Famille | Point | Ici |
 |---|---|---|
-| Calcul d'expressions | décodage par routines spécialisées par largeur | routines engendrées par un programme (`gen_unpack.go` écrit `unpack_gen.go`) : le langage n'a pas de généricité sur les constantes ; chaque routine est la suite des 64 affectations d'un groupe, à positions constantes. Depuis le 7 décembre, aux largeurs 1, 2 et 4, les 8, 4 ou 2 valeurs d'un octet d'entrée sont lues toutes faites dans une table et écrites par mots de 64 bits, et à la largeur 32 un mot d'entrée est repris tel quel : 0,12 ns par valeur au lieu de 0,23 à 0,27. Aux autres largeurs, écrire deux valeurs par mot ne gagne rien (0,99 fois le temps) : la forme d'avant reste |
-| Calcul d'expressions | décodage aux seules positions retenues | une seule lecture de huit octets à l'octet où commence la valeur, au lieu des deux mots que combine la référence ([`SPEC.md`](../SPEC.md), 4.1) : 0,90 ns par position au lieu de 1,25 ; commun aux deux niveaux |
+| Calcul d'expressions | décodage par routines spécialisées par largeur | routines engendrées par un programme (`gen_unpack.go` écrit `unpack_gen.go`) : le langage n'a pas de généricité sur les constantes ; chaque routine est la suite des 64 affectations d'un groupe, à positions constantes |
+| Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par `archsimd` (`ConcatPermute`) |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires : le compilateur ne vectorise pas et ne fusionne pas la multiplication et l'addition en simple précision (VK portable à 7 × C) ; au niveau spécialisé, `archsimd`, par tranche : la réduction reste dans les registres, le code scalaire du compilateur (SSE) ne devant pas s'exécuter tant que les moitiés hautes des registres sont en usage |
 | Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | la primitive par tranche du niveau spécialisé (`dots`) charge déjà la requête une fois dans huit registres. Au niveau portable le code est scalaire, le compilateur ne vectorisant pas : pas de registres où garder 128 composantes |
@@ -68,3 +68,20 @@
   rendait sur C4 et T18, le portage l'a maintenant sans lui, et davantage. Ce qu'il rendait sur T1 et T6 ne se
   retrouve pas dans la seconde mesure (1,00 et 1,05 ; autre machine, autre profil) : la cause n'est pas cherchée.
   Le banc n'emploie de profil pour aucun portage : la mesure reste à côté.
+
+**Le décodage de Java et de C#, essayé et retiré** (7 décembre 2026, v7.10 ;
+[`results/witness7`](../../results/witness7), [`docs/V7.md`](../../docs/V7.md), 42 et 43). À la demande de l'auteur, le
+décodage que Java et C# avaient reçu le matin a été porté ici.
+
+* **Mesuré à part**, à un fil. Écrire deux valeurs par mot de 64 bits ne gagne rien (0,99 fois le temps) : le
+  compilateur fait déjà cinq instructions par valeur, il en fait neuf pour deux. Les largeurs 1, 2 et 4 lues dans une
+  table et la largeur 32 reprise mot à mot : 0,12 ns par valeur au lieu de 0,23 à 0,27. Le décodage aux positions
+  retenues en une lecture de huit octets : 0,90 ns par position au lieu de 1,25.
+* **Mesuré en campagne**, contre le portage du 6 décembre (témoin `go_v78` ; la ligne « Go » de cette campagne est le
+  portage avec ses tables, au commit `882bd0b`) : T1 à 0,92 (0,92, 0,97 et 0,86 selon la passe), T6 à 1,04, 0,99 sur les
+  douze requêtes ; au niveau spécialisé, où seule la lecture unique changeait, 0,99, T6 à 0,95.
+* **Retiré.** La règle fixée avant la mesure voulait, sur T1 et T6 ensemble, un gain plus grand que l'écart des deux
+  copies de C sur la même moyenne : 2,5 % pour 3,0 %. Le portage est revenu à son code du 6 décembre. Hors campagne, T1
+  gagne de 7 à 9 % dans trois essais ; T6 n'y gagne pas, la moitié des relevés de sa boucle des positions retenues étant
+  sur la lecture du mot, qu'elle attend. Trois passes ne départagent pas un gain de cette taille : c'est à l'auteur de
+  dire s'il faut le remesurer.

@@ -230,17 +230,7 @@ func unpackBitsPortable(in []uint64, w, n int, base uint32, out []int32) {
 		}
 		return
 	}
-	out = out[:(n+63)&^63]
-	// La base va dans les deux moitiés du mot si la plus grande valeur, augmentée de la base, tient sur 32 bits :
-	// aucune retenue ne passe alors d'une valeur à sa voisine.
-	if top := uint32(1)<<w - 1; base <= math.MaxUint32-top {
-		unpackFn[w](in, out, uint64(base)<<32|uint64(base))
-		return
-	}
-	unpackFn[w](in, out, 0)
-	for i := range out {
-		out[i] += int32(base)
-	}
+	unpackFn[w](in, out[:(n+63)&^63], base)
 }
 
 // Les mêmes valeurs aux positions pos (rangs à partir du mot in), dans l'ordre : out[i] est celle de pos[i].
@@ -253,9 +243,11 @@ func selBits(in unsafe.Pointer, w uint64, base uint32, pos []int32, out []int32)
 		return
 	}
 	mask := uint64(1)<<w - 1
-	for i, p := range pos { // une seule lecture de huit octets, à l'octet où commence la valeur
+	for i, p := range pos {
 		bit := uint64(p) * w
-		out[i] = int32(uint32(*(*uint64)(unsafe.Add(in, bit>>3))>>(bit&7)&mask) + base)
+		word := (*[2]uint64)(unsafe.Add(in, bit>>6<<3))
+		sh := bit & 63
+		out[i] = int32(uint32((word[0]>>sh|word[1]<<1<<(63-sh))&mask) + base)
 	}
 }
 
