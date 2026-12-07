@@ -27,9 +27,11 @@ WITNESSES = [("c_copy1", "C, copie 1", "c"), ("c_copy2", "C, copie 2", "c"), ("c
              ("csharp_before", "C# d'avant", "csharp"),
              ("pascal_v77", "Pascal du 5 décembre", "pascal"), ("pascal_llvm18", "Pascal par LLVM 18", "pascal"),
              ("java_jdk25", "Java par OpenJDK 25", "java"), ("java_graal", "Java par GraalVM", "java"),
-             ("java_v78", "Java du 6 décembre", "java"), ("csharp_v78", "C# du 6 décembre", "csharp")]
+             ("java_v78", "Java du 6 décembre", "java"), ("csharp_v78", "C# du 6 décembre", "csharp"),
+             ("go_v78", "Go du 6 décembre", "go"), ("oxcaml_v78", "OxCaml du 6 décembre", "oxcaml")]
 # le portage d'avant une correction : rapport pris dans l'autre sens
-BEFORE = ("go_before", "haskell_before", "pascal_before", "csharp_before", "pascal_v77", "java_v78", "csharp_v78")
+BEFORE = ("go_before", "haskell_before", "pascal_before", "csharp_before", "pascal_v77", "java_v78", "csharp_v78",
+          "go_v78", "oxcaml_v78")
 NAMES = {"c": "C", "zig": "Zig", "go": "Go", "haskell": "Haskell", "java": "Java", "csharp": "C#", "julia": "Julia",
          "oxcaml": "OxCaml", "pascal": "Pascal"}
 NAMES.update({w: label for w, label, _ in WITNESSES})

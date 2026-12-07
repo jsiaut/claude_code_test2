@@ -10,18 +10,19 @@
   les expressions de T1, la recherche de sous-chaîne (32 positions à la fois), la répartition (tampons et écriture
   non temporelle), le préchargement. **Non spécialisée : l'agrégation de T1**, dont les trente accumulateurs ne
   tiennent pas dans les seize registres d'AVX2.
-* **Échappatoires** : colonnes, arènes, tables et tampons sont de la mémoire du système, désignée par son adresse
-  et lue par les primitives d'adresse du compilateur (`caml_native_pointer_*`, `[@@builtin]` : une instruction
-  chacune ; `build.sh` donne leurs symboles à l'éditeur de liens) ; fonctions de la bibliothèque C appelées
-  directement, arguments en entiers de la machine (`aligned_alloc`, `madvise`, `memset`, `memcpy`, `memcmp`,
-  `pread`) ; `-unsafe` ; `Obj.magic` pour le descripteur de fichier. Au niveau spécialisé : les types vectoriels non
-  boxés du langage (`int64x4#`, `int64x2#`), cinq primitives de lecture et d'écriture vectorielles dans les
-  tableaux, et trente-neuf primitives du compilateur déclarées une à une (`[@@builtin]`), chacune une instruction.
+* **Échappatoires** : colonnes, arènes, tables et tampons sont de la mémoire du système, désignée par son adresse et lue
+  par les primitives d'adresse du compilateur (`caml_native_pointer_*`, `[@@builtin]` : une instruction chacune ;
+  `build.sh` donne leurs symboles à l'éditeur de liens) ; fonctions de la bibliothèque C appelées directement, arguments
+  en entiers de la machine (`aligned_alloc`, `madvise`, `memset`, `memcpy`, `memcmp`, `pread`) ; `-unsafe` ; `Obj.magic`
+  pour le descripteur de fichier et, au niveau portable, pour donner aux routines de décodage le vecteur de sortie vu
+  comme un tableau d'entiers de 64 bits. Au niveau spécialisé : les types vectoriels non boxés du langage (`int64x4#`,
+  `int64x2#`), cinq primitives de lecture et d'écriture vectorielles dans les tableaux, et trente-neuf primitives du
+  compilateur déclarées une à une (`[@@builtin]`), chacune une instruction.
 
 | Famille | Point | Ici |
 |---|---|---|
-| Calcul d'expressions | décodage par routines spécialisées par largeur | routines écrites par un programme (`gen_unpack.ml`), en code scalaire : les mots du groupe sont lus, puis ses 64 valeurs écrites ; 8, 16 et 32 bits lus tels quels |
-| Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | décodage par routines spécialisées par largeur | routines écrites par un programme (`gen_unpack.ml`), en code scalaire. Depuis le 7 décembre, chaque routine écrit deux valeurs par mot de 64 bits (la paire est prise d'un seul décalage, ses deux valeurs écartées à 32 bits l'une de l'autre), le vecteur de sortie lui étant donné vu comme un tableau d'entiers de 64 bits ; les largeurs 1, 2 et 4 lisent dans une table les 8, 4 ou 2 valeurs d'un octet : 0,30 ns par valeur en moyenne au lieu de 0,45. Jusque-là : les mots du groupe lus, puis ses 64 valeurs écrites une à une |
+| Calcul d'expressions | décodage aux seules positions retenues | au niveau portable, une seule lecture de huit octets à l'octet où commence la valeur, au lieu des deux mots que combine la référence ([`SPEC.md`](../SPEC.md), 4.1) : 1,60 ns par position au lieu de 2,50 ; au niveau spécialisé, quatre valeurs à la fois, leurs mots lus par rassemblement |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, la somme préfixe reste scalaire (à 256 bits, décaler les voies demande une permutation et un masque par addition) |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires : le compilateur ne vectorise pas (VK portable à 9 × C) ; au niveau spécialisé, AVX2 et FMA : deux registres de huit voies, les huit pas écrits, adresses de la machine (0,88 s à un fil ; C : 0,52 s) |
 | Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | sans objet au niveau portable (code scalaire). Au niveau spécialisé, le langage n'a que des registres de 256 bits : la requête en occuperait seize, tout ce que le processeur en offre à ce codage, et rien ne resterait pour le calcul ; elle est lue en mémoire à chaque produit |

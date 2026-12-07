@@ -11,11 +11,30 @@ let[@inline always] prefetch (_ : int) = ()
 
 (* ------------------------------------------------------------------------------------------------ décodage *)
 (* Les routines par largeur sont dans unpack_gen.ml. Décode n valeurs de w bits, compactées à partir de l'adresse
-   inp, vers out à partir du rang off, et leur ajoute base ; écrit des groupes entiers de 64. *)
+   inp, vers out à partir du rang off, pair, et leur ajoute base ; écrit des groupes entiers de 64. Les routines
+   écrivent deux valeurs par mot de 64 bits : le vecteur leur est donné vu comme un tableau d'entiers de 64 bits non
+   boxés, les deux sortes de tableaux rangeant leurs éléments nus à partir du même mot (Obj.magic ; l'identité opaque
+   empêche l'optimiseur de raisonner sur ce changement de type). La base va dans les deux moitiés du mot si la plus
+   grande valeur, augmentée de la base, tient sur 32 bits : aucune retenue ne passe alors d'une valeur à sa voisine ;
+   sinon elle est ajoutée ensuite. *)
 let unpack_bits inp w n base (out : int32_u array) off =
-  let base = I32.of_int base in
-  if w = 0 then for i = off to off + n - 1 do aset out i base done
-  else Unpack_gen.unpack w inp out off n base
+  if w = 0 then begin
+    let base = I32.of_int base in
+    for i = off to off + n - 1 do aset out i base done
+  end
+  else begin
+    let words : int64_u array = Obj.magic (Sys.opaque_identity out) in
+    let first = off lsr 1 and last = (off + n + 1) lsr 1 and ub = base land 0xFFFFFFFF in
+    if ub + (1 lsl w) - 1 <= 0xFFFFFFFF then begin
+      let b = I64.of_int ub in
+      Unpack_gen.unpack w inp words first last (I64.logor (I64.shift_left b 32) b)
+    end
+    else begin
+      Unpack_gen.unpack w inp words first last #0L;
+      let base = I32.of_int base in
+      for i = off to off + ((n + 63) land lnot 63) - 1 do aset out i (I32.add (aget out i) base) done
+    end
+  end
 
 (* Les mêmes valeurs aux positions pos (rangs à partir de l'adresse inp, lus à partir du rang p0 du vecteur), dans
    l'ordre : out[i] est celle de pos[p0 + i]. *)
@@ -26,8 +45,8 @@ let[@inline always] sel_bits inp w base (pos : int32_u array) p0 n (out : int32_
     let mask = I64.sub (I64.shift_left #1L w) #1L in
     for i = 0 to n - 1 do
       let bit = geta pos (p0 + i) * w in
-      let a = inp + 8 * (bit lsr 6) and sh = bit land 63 in
-      let v = I64.logor (I64.shift_right_logical (get64 a) sh) (I64.shift_left (I64.shift_left (get64 (a + 8)) 1) (63 - sh)) in
+      (* une seule lecture de huit octets, à l'octet où commence la valeur *)
+      let v = I64.shift_right_logical (get64 (inp + (bit lsr 3))) (bit land 7) in
       aset out i (I32.add (I64.to_int32_u (I64.logand v mask)) base)
     done
   end

@@ -8,19 +8,19 @@
   ([`docs/V7.md`](../../docs/V7.md), 38).
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable et spécialisé, ce dernier incomplet (voir les manques).
-* **Échappatoires** : `unsafe` (pointeurs et tranches sur la mémoire hors tas des colonnes, des arènes, des tables
-  et des tampons) ; mémoire hors tas par `syscall.Mmap` et `syscall.Madvise`. Les vérifications de bornes restent
-  là où le code passe par des tranches : le compilateur en garde 319 dans les trois fichiers du niveau portable
-  (258 dans `olap.go`, 29 dans `portable.go`, 32 dans `unpack_gen.go` ; 51 de plus dans le tri de la bibliothèque),
-  comptées par `-gcflags=-d=ssa/check_bce/debug=1`. Une option les retire toutes (`-gcflags=all=-B` : 0). Mesurée
-  à part deux fois (témoin `go_nobounds`), elle ne rend rien : 0,99 fois le temps le 2 décembre, 1,00 le 5 sur le
-  portage récrit, en moyenne géométrique des douze requêtes. Elle est écartée, et le portage garde ses
-  vérifications ([`docs/V7.md`](../../docs/V7.md), 32 et 34).
+* **Échappatoires** : `unsafe` (pointeurs et tranches sur la mémoire hors tas des colonnes, des arènes, des tables et
+  des tampons) ; mémoire hors tas par `syscall.Mmap` et `syscall.Madvise`. Les vérifications de bornes restent là où le
+  code passe par des tranches : le compilateur en garde 321 dans les trois fichiers du niveau portable (260 dans
+  `olap.go`, 29 dans `portable.go`, 32 dans `unpack_gen.go` ; 51 de plus dans le tri de la bibliothèque), comptées par
+  `-gcflags=-d=ssa/check_bce/debug=1`. Une option les retire toutes (`-gcflags=all=-B` : 0). Mesurée à part deux fois
+  (témoin `go_nobounds`), elle ne rend rien : 0,99 fois le temps le 2 décembre, 1,00 le 5 sur le portage récrit, en
+  moyenne géométrique des douze requêtes. Elle est écartée, et le portage garde ses vérifications
+  ([`docs/V7.md`](../../docs/V7.md), 32 et 34).
 
 | Famille | Point | Ici |
 |---|---|---|
-| Calcul d'expressions | décodage par routines spécialisées par largeur | routines engendrées par un programme (`gen_unpack.go` écrit `unpack_gen.go`) : le langage n'a pas de généricité sur les constantes ; chaque routine est la suite des 64 affectations d'un groupe, à positions constantes |
-| Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
+| Calcul d'expressions | décodage par routines spécialisées par largeur | routines engendrées par un programme (`gen_unpack.go` écrit `unpack_gen.go`) : le langage n'a pas de généricité sur les constantes ; chaque routine est la suite des 64 affectations d'un groupe, à positions constantes. Depuis le 7 décembre, aux largeurs 1, 2 et 4, les 8, 4 ou 2 valeurs d'un octet d'entrée sont lues toutes faites dans une table et écrites par mots de 64 bits, et à la largeur 32 un mot d'entrée est repris tel quel : 0,12 ns par valeur au lieu de 0,23 à 0,27. Aux autres largeurs, écrire deux valeurs par mot ne gagne rien (0,99 fois le temps) : la forme d'avant reste |
+| Calcul d'expressions | décodage aux seules positions retenues | une seule lecture de huit octets à l'octet où commence la valeur, au lieu des deux mots que combine la référence ([`SPEC.md`](../SPEC.md), 4.1) : 0,90 ns par position au lieu de 1,25 ; commun aux deux niveaux |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par `archsimd` (`ConcatPermute`) |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires : le compilateur ne vectorise pas et ne fusionne pas la multiplication et l'addition en simple précision (VK portable à 7 × C) ; au niveau spécialisé, `archsimd`, par tranche : la réduction reste dans les registres, le code scalaire du compilateur (SSE) ne devant pas s'exécuter tant que les moitiés hautes des registres sont en usage |
 | Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | la primitive par tranche du niveau spécialisé (`dots`) charge déjà la requête une fois dans huit registres. Au niveau portable le code est scalaire, le compilateur ne vectorisant pas : pas de registres où garder 128 composantes |
