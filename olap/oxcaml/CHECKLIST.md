@@ -118,5 +118,33 @@
 * **Essayé, sans gain, et non gardé.** L'écriture par l'adresse du tableau plutôt que par sa vue de 64 bits : rien de
   plus, et l'adresse d'un tableau du tas ne vaut que tant que le ramasse-miettes ne le déplace pas. Une valeur par
   écriture avec les mots du groupe lus à la demande : 0,92 fois le temps, pour 0,66 par paires.
-* **Non fait** : le reste de ce que le profil montre, l'agrégation et les expressions de T1 (65 % de ses relevés) et la
-  boucle de la tâche de T6. L'auteur a demandé le décodage seul.
+* **Non fait alors** : le reste de ce que le profil montrait, l'agrégation et les expressions de T1 (65 % de ses
+  relevés) et la boucle de la tâche de T6. L'auteur avait demandé le décodage seul ; il a demandé le reste ensuite :
+  paragraphe suivant.
+
+**Le profil entier** (7 décembre 2026, v7.11 ; [`results/witness8`](../../results/witness8),
+[`docs/V7.md`](../../docs/V7.md), 44 et 45). À la demande de l'auteur, les douze requêtes ont été profilées, à côté de
+C.
+
+* **La sélection.** Deux comparaisons rendues en booléens, en entiers étiquetés : 24 instructions par ligne. Par le
+  signe d'une soustraction sur 64 bits, en entiers non boxés : 17. À part : de 1,0 ns par ligne à 0,7 ou 0,8.
+* **Les expressions de T1.** Trois boucles, 43 instructions par ligne ; une seule, en arithmétique non boxée : 23. À
+  part : de 1,9 ou 2,0 ns par ligne à 1,4 ou 1,5.
+* **Les adresses.** Une adresse tenue dans un entier du langage perd sa marque à chaque accès : deux à trois
+  instructions de plus qu'une lecture. Dans les boucles qui marchent sur des adresses — le tri de TS, le hachage des
+  chaînes, la boucle serrée de la recherche de sous-chaîne — elles sont des entiers non boxés (`nativeint_u`). Hors
+  campagne : TS à 0,89 ; C20 à 0,98 ; les quatre agrégations par chaîne à 0,97 ensemble, dans deux essais.
+* **Mesuré à part**, en cinq passes, contre le portage d'avant (témoin `oxcaml_v710`) : T1 à 0,93, T6 à 0,93, TS à
+  0,94 ; ensemble 0,93, avec un gain à chaque passe, pour un seuil de 2,3 % donné par deux copies de C ; 0,98 sur les
+  douze requêtes ; rapporté à C, de 1,74 à 1,68. Niveau spécialisé : 0,99, TS à 0,93. Repris après la campagne, dix
+  processus de chaque : T1 à 0,83, T6 à 0,82, TS à 0,92. Le réglage reste, et le portage reste dernier.
+* **Essayé, sans gain, et non gardé.** L'agrégation de T1 par l'adresse du groupe : un tiers de temps en moins sur un
+  banc à part, aux groupes tirés au hasard, et rien dans la requête, où un groupe se répète d'une ligne à l'autre. Des
+  options du compilateur : sans points d'arrêt dans les boucles (`-disable-poll-insertion`), T1 à 0,93 et TS à 1,07,
+  1,01 en moyenne sur quatre requêtes ; d'autres allocateurs de registres (`-regalloc`), 0,98, 1,07 et 1,10. Le produit
+  scalaire : six instructions par composante quelle que soit l'écriture, et l'opération fusionnée de la bibliothèque est
+  un appel, cinq fois plus lent.
+* **Non essayé** : le générateur de code par LLVM que porte le compilateur (`-llvm-backend`). Ce serait changer de
+  chaîne, comme pour Pascal : à l'auteur d'en décider.
+* **Ce qui reste.** L'agrégation de T1 fait 42 instructions par ligne pour 17 en C ; le décodage et les expressions sont
+  scalaires ; VK est à 10 fois le temps de C.

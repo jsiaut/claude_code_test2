@@ -86,3 +86,28 @@ décodage que Java et C# avaient reçu le matin a été porté ici.
   gagne de 7 à 9 % dans trois essais ; T6 n'y gagne pas, la moitié des relevés de sa boucle des positions retenues étant
   sur la lecture du mot, qu'elle attend. Trois passes ne départagent pas un gain de cette taille : c'est à l'auteur de
   dire s'il faut le remesurer.
+
+**Le profil entier** (7 décembre 2026, v7.11 ; [`results/witness8`](../../results/witness8),
+[`docs/V7.md`](../../docs/V7.md), 44 et 45). À la demande de l'auteur, les douze requêtes ont été profilées, à côté de
+C.
+
+* **Trouvé et repris : l'agrégation de T1.** Le rang d'une ligne y vient du vecteur de sélection ; par tranches, la
+  boucle gardait deux vérifications de bornes, un test de pointeur, une adresse relue de la pile et deux instructions
+  par lecture : 30 instructions par ligne, 19 par adresse (`unsafe`) ; à part, de 2,57 à 2,02 ns par ligne. Les trois
+  expressions de T1, en une seule boucle : de 1,06 à 1,00 ns.
+* **Mesuré à part**, en cinq passes, contre le portage du 6 décembre (témoin `go_v78`) : T1 à 0,87 (0,83, 0,91, 0,80,
+  0,88 et 0,87 selon la passe), pour un seuil de 4,6 % donné par deux copies de C ; 1,00 sur les douze requêtes, et
+  1,39 fois le temps de C après comme avant. Repris après la campagne, dix processus de chaque : 0,89. Le réglage reste.
+* **Le placement du code compte autant.** L'option qui retire toutes les vérifications (`-B`), remise dans un essai de
+  T1 : 1,05 fois le temps sur le portage d'avant, 0,96 sur celui-ci, dont la boucle n'avait plus de vérification à
+  perdre. Elle déplace tout le code, et le compilateur n'aligne pas les boucles : sur T1, 4 à 5 % dans un sens ou dans
+  l'autre. Sans vérifications des deux côtés, l'agrégation par adresse reste à 0,87 de l'autre.
+* **Essayé, sans gain, et non gardé.** La sélection écrite par adresse, sans la vérification qui lui reste à chaque
+  ligne : T6 à 0,97, quand le même binaire lancé deux fois est à 0,99.
+* **Rien d'autre de propre au portage.** Le décodage aux positions retenues de T6 et la sonde de T9 attendent la
+  mémoire ; les requêtes de chaînes passent leur temps dans la comparaison d'octets de la bibliothèque et dans le
+  hachage, comme C ; le tri fait les trois quarts de TS, la recherche presque tout C20. Le reste de l'écart est du code
+  scalaire : le décodage, les expressions, et le produit scalaire de VK (8,2 fois le temps de C).
+* **Le niveau spécialisé n'a pas changé** : son binaire est le même, à l'octet près. Dans la campagne, lui et son
+  témoin, deux constructions de la même source, s'écartent pourtant de 17 % sur T18, à chacune des cinq passes ; l'écart
+  ne se retrouve pas ensuite, et sa cause n'est pas trouvée.

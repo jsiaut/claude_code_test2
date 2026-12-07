@@ -1,12 +1,13 @@
 # Témoins
 
-Un témoin est une implémentation du banc construite autrement : un autre nom, d'autres options, un autre compilateur.
-Sa source est celle d'un portage (`olap/<langage>`), jamais une copie. Il dit ce qu'une chose pèse dans une mesure ;
-il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`--impls`). Plans et résultats :
-[`docs/V7.md`](../../docs/V7.md), 31 à 43 ; mesures : [`results/witness`](../../results/witness) (2 décembre 2026),
+Un témoin est une implémentation du banc construite autrement : un autre nom, d'autres options, un autre compilateur. Sa
+source est celle d'un portage (`olap/<langage>`), jamais une copie. Il dit ce qu'une chose pèse dans une mesure ; il
+n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`--impls`). Plans et résultats :
+[`docs/V7.md`](../../docs/V7.md), 31 à 45 ; mesures : [`results/witness`](../../results/witness) (2 décembre 2026),
 [`results/witness2`](../../results/witness2), [`results/witness3`](../../results/witness3) et
 [`results/witness4`](../../results/witness4) (5 décembre), [`results/witness5`](../../results/witness5) (6 décembre),
-[`results/witness6`](../../results/witness6) et [`results/witness7`](../../results/witness7) (7 décembre).
+[`results/witness6`](../../results/witness6), [`results/witness7`](../../results/witness7) et
+[`results/witness8`](../../results/witness8) (7 décembre).
 
 | Témoin | Source | Ce qui change | Ce qu'il mesure |
 |---|---|---|---|
@@ -29,9 +30,9 @@ il n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande 
 | `java_graal` | `olap/java` | compilé et exécuté par Oracle GraalVM 25.6.5.1 (JDK 25.0.5.1), dont le compilateur de dernier niveau est Graal ; deux niveaux | ce que donne un autre compilateur à la volée |
 | `java_v78` | `olap/java` au commit `d7552e7` | le portage du 6 décembre, d'avant le profil : agrégation de T1 et boucles de sélection à vérifications de bornes, décodage valeur par valeur ; deux niveaux | ce que rendent ensemble les accès sans vérification, le décodage par paires et par tables, et le décodage aux positions retenues en une lecture |
 | `csharp_v78` | `olap/csharp` au commit `d7552e7` | le portage du 6 décembre, d'avant le profil : compteurs de 32 bits, trois boucles d'expressions, décodage valeur par valeur, produit scalaire à rangs entiers ; deux niveaux | ce que rend le réglage du portage pour son compilateur à la volée |
-| `go_v78` | `olap/go` au commit `d7552e7` | le portage du 6 décembre : agrégation de T1 par tranches, trois boucles d'expressions ; deux niveaux | dans `results/witness7`, ce que rendaient les tables des largeurs 1, 2 et 4, le mot repris tel quel à la largeur 32 et le décodage aux positions retenues en une lecture : la ligne « Go » y est le portage qui les avait (commit `882bd0b`), retiré depuis ; ensuite, ce que rendent l'agrégation de T1 lue par adresse et ses expressions en une boucle (v7.11) |
+| `go_v78` | `olap/go` au commit `d7552e7` | le portage du 6 décembre : agrégation de T1 par tranches, trois boucles d'expressions ; deux niveaux | dans `results/witness7`, ce que rendaient les tables des largeurs 1, 2 et 4, le mot repris tel quel à la largeur 32 et le décodage aux positions retenues en une lecture : la ligne « Go » y est le portage qui les avait (commit `882bd0b`), retiré depuis ; dans `results/witness8`, ce que rendent l'agrégation de T1 lue par adresse et ses expressions en une boucle : 0,87 fois le temps sur T1, rien sur les douze requêtes ; au niveau spécialisé, il y est le même code que le portage |
 | `oxcaml_v78` | `olap/oxcaml` au commit `d7552e7` | le niveau portable du portage du 6 décembre, d'avant le décodage par paires : une valeur par écriture, deux mots combinés aux positions retenues | ce que rendent le décodage par paires et par tables et le décodage aux positions retenues en une lecture |
-| `oxcaml_v710` | `olap/oxcaml` au commit `883e9d0` | le portage d'avant le profil du 7 décembre, avec son décodage par paires : sélection par deux comparaisons, trois boucles d'expressions, tri, hachage et recherche de sous-chaîne par adresses étiquetées ; deux niveaux | ce que rendent la sélection par le signe, les expressions de T1 en une boucle, et le tri, le hachage et la recherche par adresses non boxées (v7.11) |
+| `oxcaml_v710` | `olap/oxcaml` au commit `883e9d0` | le portage d'avant le profil du 7 décembre, avec son décodage par paires : sélection par deux comparaisons, trois boucles d'expressions, tri, hachage et recherche de sous-chaîne par adresses étiquetées ; deux niveaux | ce que rendent la sélection par le signe, les expressions de T1 en une boucle, et le tri, le hachage et la recherche par adresses non boxées : dans `results/witness8`, 0,93 fois le temps sur T1, T6 et TS ensemble, 0,98 sur les douze requêtes |
 
 Chaque `build.sh` écrit `olap_p` dans son répertoire ; `go_before`, `haskell_before`, `java_v78`, `csharp_v78`,
 `go_v78` et `oxcaml_v710`, qui sont des portages tels qu'ils étaient, et les deux autres témoins de Java écrivent

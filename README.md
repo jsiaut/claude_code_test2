@@ -23,7 +23,8 @@ par la version de développement de Free Pascal et par LLVM, puis profilé et r�
 temps de C. Sa 18e place était celle d'un compilateur de 2021. Java et C#, profilés à leur tour et réglés, gagnent 9 et
 7 %, mesurés à part, et pas une place : leur écart est d'abord celui de leur compilateur. Le décodage qu'ils y ont reçu,
 porté le même jour en OxCaml, lui rend de 10 à 12 % sur deux requêtes et le laisse dernier ; en Go, il ne passe pas le
-seuil fixé d'avance, et il en est retiré.
+seuil fixé d'avance, et il en est retiré. Profilés en entier à leur tour, Go gagne 13 % sur une requête et OxCaml 7 %
+sur trois, mesurés à part : pas une place non plus.
 
 **Depuis la publication du 1er décembre** ([`docs/V7.md`](docs/V7.md), 30). Une relecture extérieure, vérifiée
 point par point (31 et 32), a trouvé cinq affirmations fausses ou trop larges, deux défauts du protocole et trois
@@ -78,6 +79,14 @@ temps et T6 à 0,88, mesurés à part, 0,98 sur les douze requêtes ; il reste d
 ne gagne rien, et des tables rendent 8 % sur T1 : sur T1 et T6 ensemble, 2,5 %, moins que l'écart de deux copies de C
 (3,0 %). La règle fixée avant la mesure retire ce réglage, et le portage de Go est revenu à son code. **Le classement
 publié n'est toujours pas retouché.**
+
+**Go et OxCaml profilés en entier, 7 décembre** ([`docs/V7.md`](docs/V7.md), 44 et 45). À la demande de l'auteur : c'est
+ce qui manquait à ces deux portages pour être à réglage égal avec Java et C#. Le profil des douze requêtes trouve peu.
+En Go, une boucle : l'agrégation de T1, lue par adresse, rend 13 % sur cette requête, mesurée à part, et rien sur la
+note. En OxCaml, cinq écritures : T1, T6 et le tri y gagnent 6 à 7 % chacun, les douze requêtes 2 % ; il reste dernier.
+Les deux réglages passent la règle fixée avant la mesure, et restent. Les cinq derniers du classement publié ont
+maintenant tous eu leur profil : Pascal en est sorti par son compilateur, et ce qui sépare encore de C les quatre autres
+est ce que le leur ne fait pas. **Le classement publié n'est toujours pas retouché.**
 
 ## Le classement
 
@@ -248,7 +257,8 @@ plus rapide que C.
   sur T1 ; il ne prend ni le produit scalaire de VK, ni le décodage. Pascal n'est de ces six que par le générateur natif
   de Free Pascal : compilé par LLVM puis réglé, mesuré à part, il est sur T1 à 0,98 fois le temps de C. Java et C#,
   réglés et mesurés à part, y passent de 2,33 et 1,76 fois le temps de C à 1,55 et 1,63 : plus de la moitié du retard de
-  Java sur T1 tenait à l'écriture de son portage.
+  Java sur T1 tenait à l'écriture de son portage. Go et OxCaml, profilés ensuite et mesurés à part eux aussi, y passent
+  de 1,66 et 1,83 à 1,45 et 1,61.
 * **T6, le filtre sélectif, tient au décodage.** De 0,94 (C3) à 1,33 (Ada) dans le premier étage ; 0,97 pour Haskell,
   dont les routines engendrées, en ligne droite, sont vectorisées par LLVM ; 1,25 pour Go, 1,34 pour C#, 1,41 pour
   Pascal, 1,62 pour Java, 1,73 pour OxCaml. Réglés et mesurés à part, C# et Java y sont au temps de C (1,01 et 1,04),
@@ -653,8 +663,8 @@ gagne. Niveau portable :
   6 décembre. Cela ne dit pas que les tables ne servent pas : une mesure à trois passes, où une cellule bouge de 10 %
   d'une passe à l'autre, ne sait pas établir un gain de quelques pour cent.
 * **Ce que cela change.** Rien au classement publié. Java, C#, OxCaml et Go, dont le décodage est scalaire, ont essayé
-  la même écriture, et chacun garde ce que la mesure établit. Sur le reste, non : Java et C# ont eu un profil entier, Go
-  et OxCaml le décodage seul.
+  la même écriture, et chacun garde ce que la mesure établit. Sur le reste, pas encore : Java et C# avaient eu un profil
+  entier, Go et OxCaml le décodage seul. C'est l'objet de la section suivante.
 
 Niveau spécialisé de Go, où seule changeait la lecture des valeurs aux positions retenues ; celui d'OxCaml n'a pas
 changé, son binaire est le même :
@@ -665,6 +675,58 @@ changé, son binaire est le même :
 
 * **0,99 sur les douze requêtes, T6 à 0,95 sur les trois passes.** Retirée avec le reste : la règle jugeait le réglage
   entier, au niveau portable.
+
+### Go et OxCaml profilés en entier
+
+Le profil entier que Java et C# avaient eu, donné le 7 décembre à Go et à OxCaml, à la demande de l'auteur
+([`results/witness8`](results/witness8), avec les temps en millisecondes ; [`docs/V7.md`](docs/V7.md), 44 et 45). Même
+mesure à part, avec cinq passes au lieu de trois : quatre fils, douze requêtes, sur le processeur de la campagne
+publiée ; la machine était agitée, 16 % d'écart médian entre passes. « Go du 6 décembre » et « OxCaml d'avant le
+profil » sont les portages d'avant. Au-dessous de 1,00, la première colonne gagne. Niveau portable :
+
+| Implémentation | Rapportée à | T1 | T6 | T9 | T18 | TS | C4 | C12 | C16 | C20 | C33 | C36 | VK | Moyenne géométrique | Étendue des passes |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| C, copie 1 | C | 0,95 | 0,93 | 1,02 | 1,02 | 1,05 | 0,94 | 0,98 | 1,04 | 1,03 | 0,94 | 0,94 | 1,08 | 0,99 | 0,94 à 1,05 |
+| C, copie 2 | C | 0,97 | 1,04 | 1,00 | 1,01 | 1,00 | 0,97 | 0,95 | 1,09 | 1,08 | 1,03 | 0,97 | 1,05 | 1,01 | 0,97 à 1,04 |
+| Go | Go du 6 décembre | 0,87 | 1,00 | 1,00 | 0,97 | 1,00 | 0,98 | 0,95 | 1,04 | 1,04 | 1,11 | 1,04 | 1,00 | 1,00 | 0,96 à 1,04 |
+| OxCaml | OxCaml d'avant le profil | 0,93 | 0,93 | 1,00 | 1,00 | 0,94 | 0,98 | 0,96 | 0,96 | 0,96 | 1,02 | 1,04 | 1,09 | 0,98 | 0,92 à 1,00 |
+
+* **Go : une boucle, 13 % sur T1.** Le profil des douze requêtes ne trouve qu'un coût propre au portage. Dans la boucle
+  d'agrégation de T1, le rang d'une ligne vient du vecteur de sélection : le compilateur y gardait deux vérifications de
+  bornes et y relisait la pile, 30 instructions par ligne. Lue par adresse, 19. T1 est à 0,87 fois son temps, sur les
+  cinq passes, et à 0,89 dans un contrôle après la campagne. Sur la note, rien : 1,00 sur les douze requêtes, 1,39 fois
+  le temps de C après comme avant.
+* **OxCaml : cinq écritures, 7 % sur trois requêtes.** Ses entiers portent une marque : une adresse tenue dans un entier
+  la perd à chaque accès, et une comparaison rendue en booléen coûte plusieurs instructions. La sélection passe par le
+  signe d'une soustraction, les trois expressions de T1 par une seule boucle, et le tri, le hachage des chaînes et la
+  recherche par des adresses non boxées. T1 et T6 à 0,93, TS à 0,94 ; hors campagne, 0,83, 0,82 et 0,92. Sur les douze
+  requêtes, 0,98 ; rapporté à C, de 1,74 à 1,68. Il reste dernier.
+* **Les deux réglages restent.** La règle écrite avant la mesure voulait, sur les requêtes visées, un gain plus grand
+  que l'écart des deux copies de C : 12,6 % pour 4,6 % en Go, 6,7 % pour 2,3 % en OxCaml. Deux requêtes dont le code n'a
+  pas changé perdaient plus qu'une copie de C ne s'écarte, C33 en Go (1,11) et VK en OxCaml (1,09) : reprises après la
+  campagne, elles sont à 0,91 et 0,99. C'était du bruit.
+* **Ce que le profil n'a pas trouvé.** Ailleurs, Go, OxCaml et C passent leur temps aux mêmes endroits : le tri, la
+  recherche, la comparaison d'octets, le produit scalaire. Ce qui les sépare y est ce que ces deux compilateurs ne font
+  pas : vectoriser le décodage, les expressions et le produit scalaire. Sans VK, Go est à 1,18 fois le temps de C et
+  OxCaml à 1,42 ; sur VK, à 8,2 et 10,4.
+* **Ce que cela change.** Rien au classement publié. Mais les cinq derniers portages ont maintenant tous eu leur profil,
+  et chacun garde ce que la mesure établit : le bas du tableau ne tient plus à un réglage oublié. Pascal en est sorti
+  par son compilateur ; Java, C#, Go et OxCaml y restent par le leur.
+
+Niveau spécialisé. Celui de Go n'a pas changé : ses deux lignes mesurent le même code, construit deux fois. Celui
+d'OxCaml change par le tri, le hachage et la recherche, communs aux deux niveaux :
+
+| Implémentation | Rapportée à | T1 | T6 | T9 | T18 | TS | C4 | C12 | C16 | C20 | C33 | C36 | VK | Moyenne géométrique | Étendue des passes |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Go, spécialisé | Go du 6 décembre, spécialisé | 1,04 | 0,94 | 1,02 | 0,83 | 0,97 | 0,97 | 0,92 | 0,93 | 1,01 | 0,94 | 1,03 | 1,07 | 0,97 | 0,94 à 1,01 |
+| OxCaml, spécialisé | OxCaml d'avant le profil, spécialisé | 0,95 | 0,93 | 0,92 | 1,07 | 0,93 | 0,99 | 1,04 | 0,93 | 1,04 | 0,99 | 0,97 | 1,07 | 0,99 | 0,96 à 1,02 |
+
+* **OxCaml : 0,99 sur les douze requêtes, TS à 0,93.**
+* **Go : le même code, et 0,83 sur T18.** Deux constructions de la même source, aux fonctions placées aux mêmes
+  adresses, s'écartent de 17 % sur une requête, à chacune des cinq passes. Après la campagne, l'écart ne se retrouve pas
+  (0,92 et 1,02 dans deux essais ; 432 et 424 ms processus par processus), et sa cause n'est pas trouvée. Les deux
+  copies de C, elles, ne s'écartent que de 9 % au plus : dans une mesure à part, une requête isolée ne se lit qu'à 20 %
+  près, et un écart n'y vaut que par sa cause dans le code et sa reprise hors campagne.
 
 ### Les manques qui ont coûté
 
@@ -677,6 +739,8 @@ rapportés à C, quatre fils ; le détail est dans la liste de contrôle de chaq
 | C#, Go, Pascal, OxCaml, Java | le compilateur ne vectorise pas ces boucles (HotSpot a un vectoriseur, qui ne prend ni le décodage ni le produit scalaire ; OxCaml en a un expérimental, qui ne prend pas ces boucles : 1,00 fois le temps, mesuré à part ; pour Pascal, c'est vrai du générateur natif de Free Pascal, pas de son générateur LLVM : portage réglé, T1 à 0,98 et VK à 1,14 fois le temps de C, mesuré à part) | routines de décodage engendrées, boucles scalaires ; en Java, en C# et en OxCaml, depuis le 7 décembre, deux valeurs par écriture de 64 bits et des tables pour les largeurs 1, 2 et 4 (essayé en Go, sans gain établi) | T1 : 1,80 (Go), 1,82 (Pascal), 1,90 (C#), 2,22 (OxCaml), 2,95 (Java) ; VK : 7,1 (Java), 8,2 (C#), 8,3 (Go), 9,1 (Pascal), 9,2 (OxCaml) ; C sans vectoriseur : 1,80 et 6,4 |
 | Java | les accès aux tableaux du tas sont vérifiés, et le compilateur à la volée ne retire la vérification que des parcours réguliers ; il déborde ses registres dans une boucle qui lit sept tableaux | accès sans vérification (`Unsafe`) dans l'agrégation de T1 et l'écriture des positions retenues, depuis le 7 décembre | mesuré à part, avec le décodage par paires : T1 0,66, T6 0,62 fois le temps d'avant |
 | C# | le compilateur à la volée calcule à part l'adresse d'un champ écrit par `+=`, étend à chaque accès un rang de 32 bits et ne déroule ni ne fusionne les boucles | compteurs de la taille d'un pointeur, pointeurs qui avancent, expressions de T1 en une boucle, depuis le 7 décembre | mesuré à part, avec le décodage par paires : T6 0,69, VK 0,73 fois le temps d'avant |
+| Go | les accès aux tranches sont vérifiés, et le compilateur garde la vérification quand le rang vient des données ; il ne fusionne pas les boucles et ne les aligne pas | depuis le 7 décembre, l'agrégation de T1 lit ses vecteurs par adresse (`unsafe`), et ses trois expressions sont calculées en une boucle | mesuré à part : T1 0,87 fois le temps d'avant ; rien sur les douze requêtes (1,00) |
+| OxCaml | les entiers du langage portent une marque : une adresse tenue dans un entier la perd à chaque accès, et une comparaison rendue en booléen coûte plusieurs instructions ; le compilateur ne fusionne pas les boucles | depuis le 7 décembre : sélection par le signe d'une soustraction, expressions de T1 en une boucle, adresses non boxées dans le tri, le hachage des chaînes et la recherche | mesuré à part : T1 0,93, T6 0,93, TS 0,94 fois le temps d'avant ; 0,98 sur les douze requêtes |
 | Haskell | boucles d'expressions non vectorisées, ou par registres de deux composantes ; pas de types valeur modifiables | décodage engendré, que LLVM vectorise ; structures en mémoire brute, relues à chaque opération | T1 : 1,82 dans la campagne, où LLVM compilait pour un processeur de base ; 0,87 fois ce temps une fois la construction corrigée, mesuré à part ; VK : 3,66 ; C12, C16, C33 : 1,22 à 1,41 |
 | Mojo | le compilateur ne déroule ni ne vectorise les boucles | blocs déroulés à la compilation, que son vectoriseur de code en ligne droite reprend | T1 : 1,09 ; T6 : 1,21 |
 | Java | ni types valeur ni pointeurs | mémoire hors tas lue par `sun.misc.Unsafe`, que le JDK annonce retirer | avec l'API qui le remplace : note de 168 le 29 novembre, puis de 210 avec `Unsafe` ; le tri à 2,5 fois le temps de C au lieu de 1,2 |
@@ -1080,10 +1144,11 @@ compression de voies ou une écriture non temporelle pas toujours.
   lui coûtaient encore 13 %. Onze des dix-neuf portages l'avaient été pendant leur écriture, sur une à quatre requêtes.
   Java et C#, qui ne l'avaient jamais été, l'ont été le 7 décembre : ils y gagnent 9 et 7 %, sans changer de place
   (« Java et C# après un profil »). Le décodage qu'ils ont reçu alors a été porté en OxCaml, qui le garde, et en Go, qui
-  ne le garde pas (« Le même décodage en OxCaml et en Go ») ; mais ces deux-là n'ont pas eu le profil entier :
-  l'agrégation et les expressions de T1, près des deux tiers de ses relevés, n'y ont pas été regardées. Ada, D, Zig,
-  Rust et C++ n'ont jamais eu de profil. Des écarts restent sans cause établie : T1 en Chapel (1,28), en Julia (1,22),
-  en Swift et en Nim (1,13) ; T6 en Ada (1,33) et en Julia (1,19).
+  ne le garde pas (« Le même décodage en OxCaml et en Go ») ; ces deux-là ont eu ensuite leur profil entier, qui trouve
+  peu : 13 % sur T1 en Go, 7 % sur trois requêtes en OxCaml, et pas une place (« Go et OxCaml profilés en entier »). Les
+  cinq derniers du classement publié ont ainsi tous été profilés. Ada, D, Zig, Rust et C++ n'ont jamais eu de profil.
+  Des écarts restent sans cause établie : T1 en Chapel (1,28), en Julia (1,22), en Swift et en Nim (1,13) ; T6 en Ada
+  (1,33) et en Julia (1,19).
 * **Le niveau portable note aussi le vectoriseur.** Sur VK, six langages y paient de 3,7 à 9,2 fois le temps de C ; le
   niveau spécialisé ramène cinq d'entre eux entre 1,1 et 1,6 ; Pascal n'en a pas, et ce sont son nouveau compilateur et
   l'opération fusionnée de sa bibliothèque qui le ramènent à 1,14, au niveau portable, mesuré à part. Un développeur de
@@ -1105,8 +1170,10 @@ compression de voies ou une écriture non temporelle pas toujours.
   démarrage à l'autre : voir « Ce qui est sûr ». Le 5 décembre, elle a redémarré sur un processeur d'une autre
   génération (famille 6, modèle 173) : les mesures à part de ce jour ne se rapprochent de la campagne que par leurs
   rapports, jamais par leurs temps. Rien n'est dit du passage à des dizaines de cœurs ni de NUMA. Le bruit de la mesure
-  change d'une machine à l'autre : 9,6 % d'écart médian entre passes le 2 décembre, de 4 à 5 % le 5, 12 % le 6, 14,5 %
-  le 7 ; ce dernier jour, deux copies du même binaire s'écartent de 0,75 à 1,40 sur une requête d'une passe.
+  change d'une machine à l'autre : 9,6 % d'écart médian entre passes le 2 décembre, de 4 à 5 % le 5, 12 % le 6, puis
+  14,5 %, 10 % et 16 % dans les trois mesures du 7 ; ce dernier jour, deux copies du même binaire s'écartent de 0,75 à
+  1,40 sur une requête d'une passe, et deux constructions du même code de 17 % sur une requête, à chacune des cinq
+  passes, sans que rien ne s'en retrouve hors campagne (« Go et OxCaml profilés en entier »).
 * **Un protocole qui avait deux défauts** dans la campagne publiée, et un outil qui en avait deux autres, trouvés le
   5 décembre : voir « Comment c'est mesuré ».
 * **Le niveau spécialisé n'est pas de la même étendue partout** : complet pour treize langages, partiel pour C3, Go,
@@ -1191,10 +1258,10 @@ Mesurer les témoins dans une campagne à part, puis en tirer le tableau ; réun
 | [`olap/SPEC.md`](olap/SPEC.md) | spécification commune : contrat d'une implémentation, format des colonnes, primitives, plans physiques, niveaux, liste de contrôle |
 | `olap/<langage>/` | les vingt implémentations, chacune avec son `build.sh`. [`olap/c`](olap/c) est la référence ; les dix-neuf portages tiennent une liste de contrôle (`CHECKLIST.md`) : ce qui est fait comme la référence, ce que le langage empêche, ce que le portage a appris |
 | `olap/queries/`, `olap/expected/` | les douze requêtes en SQL ; leurs résultats de référence, aux deux échelles |
-| `olap/witness/` | les témoins : des portages construits autrement (C en double, C sans vectoriseur, C par gcc, Zig stable, Go sans vérifications de bornes, Go avec profil, OxCaml avec son vectoriseur, Go, Haskell, Pascal et C# tels qu'ils étaient avant le 5 décembre, Pascal par le générateur natif de Free Pascal 3.3.1, Pascal du 5 décembre et Pascal par LLVM 18, Java par l'OpenJDK 25 et par GraalVM, Java, C#, Go et OxCaml du 6 décembre, un témoin de Haskell rétracté) ; hors classement |
+| `olap/witness/` | les témoins : des portages construits autrement (C en double, C sans vectoriseur, C par gcc, Zig stable, Go sans vérifications de bornes, Go avec profil, OxCaml avec son vectoriseur, Go, Haskell, Pascal et C# tels qu'ils étaient avant le 5 décembre, Pascal par le générateur natif de Free Pascal 3.3.1, Pascal du 5 décembre et Pascal par LLVM 18, Java par l'OpenJDK 25 et par GraalVM, Java, C#, Go et OxCaml du 6 décembre, OxCaml d'avant son profil, un témoin de Haskell rétracté) ; hors classement |
 | `olap/tools/` | données (`make_data.py`, `msc.py`), moteurs de référence (`engines.py`), validation (`check.py`), campagne (`campaign.py`), analyse (`analyze.py`), campagnes réunies (`pool.py`), témoins (`witness.py`), taille du code (`count.py`), essais de compilation pour ARM (`arm.py`) |
 | `results/olap_f/` | la campagne publiée : mesures brutes, étalonnage, empreintes des binaires, rapport, analyse, taille du code, relevé ARM |
-| `results/witness/` à `results/witness7/`, `results/pool.md` | les sept campagnes à part des témoins, du 2 au 7 décembre ([`docs/V7.md`](docs/V7.md), 31 à 43) ; les quatre campagnes complètes réunies |
+| `results/witness/` à `results/witness8/`, `results/pool.md` | les huit campagnes à part des témoins, du 2 au 7 décembre ([`docs/V7.md`](docs/V7.md), 31 à 45) ; les quatre campagnes complètes réunies |
 | `results/olap_e/`, `results/chapel_s/` | la campagne d'avant (v7.2, onze requêtes : [`docs/V7.md`](docs/V7.md), 26) et la mesure à part du niveau spécialisé de Chapel (28) |
 | `results/olap_d/`, `results/olap_c/` | plus anciennes : v7.1, douze niveaux spécialisés ([`docs/V7.md`](docs/V7.md), 24) ; v7, dix requêtes (21) |
 | `results/olap_a/`, `results/olap_b/` | mesures des étapes A (référence C et moteurs) et B (première vague) |

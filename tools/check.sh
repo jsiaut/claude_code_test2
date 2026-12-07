@@ -5,14 +5,14 @@
 #   1. analyse : olap/tools/analyze.py recalcule le rapport et l'analyse de la campagne publiée (results/olap_f) ; ils
 #      doivent être identiques, à l'octet près, à ceux du dépôt ;
 #   2. résultats : chaque processus retenu de la campagne publiée et des sept campagnes de témoins (results/witness
-#      à results/witness7) a rendu, à chaque exécution, l'empreinte du résultat de référence de sa requête
+#      à results/witness8) a rendu, à chaque exécution, l'empreinte du résultat de référence de sa requête
 #      (olap/expected/full) ;
 #   3. implémentations : chaque répertoire de olap/ qui a un build.sh a sa liste de contrôle (sauf la référence C, que
 #      décrit la spécification) ; le relevé de la taille du code (results/olap_f/code.md) est celui que redonne
 #      olap/tools/count.py, hors la colonne des octets compressés, qui dépend de la bibliothèque zlib que Python lie ;
 #      le relevé ARM (results/olap_f/arm.md), que le garde-fou ne refait pas puisqu'il compile, porte les mêmes comptes
 #      de primitives ;
-#   4. à côté : les tableaux des témoins (witness.md dans results/witness à results/witness7) et celui des campagnes
+#   4. à côté : les tableaux des témoins (witness.md dans results/witness à results/witness8) et celui des campagnes
 #      réunies (results/pool.md) sont ceux que redonnent olap/tools/witness.py et olap/tools/pool.py ;
 #   5. README : chaque ligne du classement du rapport, du classement au meilleur niveau, des deux relevés, des
 #      tableaux des témoins et de celui des campagnes réunies s'y retrouve telle quelle.
@@ -24,7 +24,7 @@ cd "$(dirname "$0")/.."
 export PYTHONDONTWRITEBYTECODE=1
 PY=${OLAP_PYTHON:-/opt/olap-venv/bin/python}
 C=results/olap_f
-WITNESS="results/witness results/witness2 results/witness3 results/witness4 results/witness5 results/witness6 results/witness7"
+WITNESS="results/witness results/witness2 results/witness3 results/witness4 results/witness5 results/witness6 results/witness7 results/witness8"
 POOL="results/olap_c results/olap_d results/olap_e results/olap_f"
 QUERIES=12
 fail=0
