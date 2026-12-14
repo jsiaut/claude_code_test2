@@ -1,5 +1,5 @@
 #!/bin/sh
-# Témoin (docs/V7.md, 35) : le portage Pascal d'avant le 5 décembre, celui de la campagne publiée. Sa source est celle
+# Témoin (docs/V7.md, 35) : le portage Pascal d'avant le 5 décembre, celui du 1er décembre. Sa source est celle
 # du commit 9a8f6ea, reprise par git ; elle est compilée par Free Pascal 3.2.2, avec ses options d'alors.
 set -e
 cd "$(dirname "$0")"

@@ -64,7 +64,7 @@
   [`results/witness2`](../../results/witness2)) : 0,93 fois le temps d'avant en moyenne géométrique des douze
   requêtes, aux deux niveaux. Niveau portable : T18 de 395 à 319 ms (0,83), C4 de 79,7 à 62,2 ms (0,78), C16 de
   237 à 205 ms (0,87), C12 de 76,9 à 71,1 ms, C33 de 531 à 484 ms et TS de 287 à 266 ms (0,92 à 0,93) ; T1, T6,
-  T9, C20, C36 et VK de 0,98 à 1,03. La campagne publiée mesure le portage d'avant.
+  T9, C20, C36 et VK de 0,98 à 1,03. La campagne du 1er décembre mesurait le portage d'avant.
 * Avec un profil des douze requêtes (`-pgo`, témoin `go_pgo`) : 0,94 fois le temps du portage d'avant, le
   2 décembre (C4 0,86, T1 0,87, T6 et T18 0,89) ; 1,01 le 5 décembre sur le portage récrit. Ce que le profil
   rendait sur C4 et T18, le portage l'a maintenant sans lui, et davantage. Ce qu'il rendait sur T1 et T6 ne se

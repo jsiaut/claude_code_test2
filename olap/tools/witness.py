@@ -14,6 +14,7 @@ ici."""
 import json, math, os, statistics, sys
 
 QUERIES = ["t1", "t6", "t9", "t18", "ts", "c4", "c12", "c16", "c20", "c33", "c36", "vk"]
+ROWS = {"t": 59986052, "c": 20000000, "v": 100000000}  # lignes de la table de faits ; VK : couples évalués
 JIT = ("java", "csharp", "julia")
 # témoin, ce qu'il est, implémentation d'origine
 WITNESSES = [("c_copy1", "C, copie 1", "c"), ("c_copy2", "C, copie 2", "c"), ("c_novec", "C sans vectoriseur", "c"),
@@ -54,11 +55,12 @@ def main():
     rows = [r for r in map(json.loads, open(os.path.join(out, "raw.jsonl"))) if r["ok"]]
     calib = json.load(open(os.path.join(out, "calib.json")))
     top = max(r["threads"] for r in rows)
+    full = any(r["threads"] != top for r in rows)  # une campagne complète : ses témoins sont au seul nombre de fils de la note
+    rows = [r for r in rows if r["threads"] == top]
     cells, procs = {}, {}
     for r in rows:
-        if r["threads"] == top:
-            cells.setdefault((r["impl"], r["level"], r["query"]), {})[r["pass"]] = r["median"]
-            procs.setdefault((r["impl"], r["level"], r["query"]), []).append(r)
+        cells.setdefault((r["impl"], r["level"], r["query"]), {})[r["pass"]] = r["median"]
+        procs.setdefault((r["impl"], r["level"], r["query"]), []).append(r)
     queries = [q for q in QUERIES if any(k[2] == q for k in cells)]
     passes = sorted({p for v in cells.values() for p in v})
 
@@ -117,12 +119,13 @@ def main():
     table(f"Témoins : niveau spécialisé, {top} fils",
           "Même lecture, pour les témoins construits aux deux niveaux.",
           [pair(w, src, "s") for w, _, src in witnesses])
-    others = sorted({k[0] for k in cells if k[0] != "c" and k[0] not in {w for w, _, _ in WITNESSES}})
+    # dans une campagne complète, le rapport de chaque langage à C est dans son rapport d'analyse (analyze.py)
+    others = [] if full else sorted({k[0] for k in cells if k[0] != "c" and k[0] not in {w for w, _, _ in WITNESSES}})
     table(f"Rapport à C dans cette campagne : {top} fils",
           "Temps de chaque implémentation rapporté à celui de C au même niveau, dans le même groupe de la même passe ; "
           "médiane des passes.",
           [(f"{NAMES.get(i, i)}, {LEVELS[lv]}", f"C, {LEVELS[lv]}", line(i, lv, "c", lv)) for lv in "ps" for i in others]
-          + [(NAMES[w], "C, portable", line(w, "p", "c", "p")) for w, _, src in witnesses if src != "c"])
+          + [(NAMES[w], "C, portable", line(w, "p", "c", "p")) for w, _, src in witnesses if src != "c" and not full])
 
     # les temps eux-mêmes : chaque implémentation d'origine avec ses témoins ; un témoin « d'avant » et ceux qui lui
     # sont rapportés sont au-dessus d'elle
@@ -139,13 +142,17 @@ def main():
                 times += [(NAMES[i] + ("" if lv == "p" else f", {LEVELS[lv]}"),
                            [statistics.median(cells[(i, lv, q)].values()) for q in queries]) for i in group]
     if times:
+        # dans une campagne complète, le débit de chaque ligne se compare à la note des langages (analyze.py)
         print(f"## Temps des témoins et de leurs origines : {top} fils\n")
         print("Millisecondes ; médiane des passes. Chaque implémentation d'origine est avec ses témoins ; un témoin "
-              "« d'avant » est au-dessus d'elle : l'avant, puis l'après.\n")
-        print("| Implémentation | " + " | ".join(q.upper() for q in queries) + " |")
-        print("|---|" + "---:|" * len(queries))
+              "« d'avant » est au-dessus d'elle : l'avant, puis l'après."
+              + (" Débit : millions de lignes par seconde, moyenne géométrique des requêtes, comme la note du classement."
+                 if full else "") + "\n")
+        print("| Implémentation | " + " | ".join(q.upper() for q in queries) + (" | Débit |" if full else " |"))
+        print("|---|" + "---:|" * (len(queries) + full))
         for label, t in times:
-            print(f"| {label} | " + " | ".join(fr(1e3 * x, 1 if x < 0.1 else 0) for x in t) + " |")
+            rate = f" {fr(geo([ROWS[q[0]] / x for q, x in zip(queries, t)]) / 1e6, 0)} |" if full else ""
+            print(f"| {label} | " + " | ".join(fr(1e3 * x, 1 if x < 0.1 else 0) for x in t) + " |" + rate)
         print("")
 
     origin = {w: src for w, _, src in WITNESSES}
@@ -182,7 +189,8 @@ def main():
     bad = sum(1 for r in map(json.loads, open(os.path.join(out, "raw.jsonl"))) if not r["ok"])
     stamps = sorted({(str(r["machine"]), r["cpu"], r["boot_id"][:8]) for r in rows})
     print("## Mesure\n")
-    print(f"{fr(len(rows), 0)} processus retenus sur {len(cells)} cellules, {len(passes)} passe(s) ; {bad} en échec ou refaits. "
+    print(f"{fr(len(rows), 0)} processus retenus sur {len(cells)} cellules" + (f" à {top} fils" if full else "")
+          + f", {len(passes)} passe(s) ; {bad} en échec ou refaits. "
           f"Écart entre passes d'une même cellule (étendue rapportée à la médiane) : médiane {fr(100 * statistics.median(spread), 1)} %, "
           f"maximum {fr(100 * max(spread), 1)} %. Machine(s) : "
           + ", ".join(f"{m} ({c}, démarrage {b})" for m, c, b in stamps) + ".")

@@ -15,14 +15,14 @@ import json, math, os, statistics, sys, warnings
 import numpy as np
 
 ALL_QUERIES = ["t1", "t6", "t9", "t18", "ts", "c4", "c12", "c16", "c20", "c33", "c36", "vk"]
-ENGINES = ("duckdb", "clickhouse", "faiss")
 NAMES = {"c": "C", "cpp": "C++", "rust": "Rust", "zig": "Zig", "go": "Go", "java": "Java", "csharp": "C#", "fortran": "Fortran",
          "ada": "Ada", "pascal": "Pascal", "d": "D", "nim": "Nim", "odin": "Odin", "c3": "C3", "swift": "Swift", "julia": "Julia",
          "oxcaml": "OxCaml", "haskell": "Haskell", "chapel": "Chapel", "mojo": "Mojo"}
 REF = "c"
-# un langage n'entre pas par une campagne où son portage n'était pas celui d'aujourd'hui : dans olap_c, Java lisait sa
-# mémoire hors tas par l'interface qui remplace sun.misc.Unsafe (docs/V7.md, 24)
-EXCLUDED = {("olap_c", "java")}
+# un langage n'entre que par les campagnes où son portage et sa chaîne de compilation étaient ceux d'aujourd'hui : entre
+# olap_f et olap_g, Pascal a changé de compilateur, et Go, Haskell, Java, C# et OxCaml ont été corrigés ou réglés
+# (docs/V7.md, 33 à 47) ; ils n'entrent donc que par la campagne nommée ici et les suivantes
+SINCE = {"pascal": "olap_g", "go": "olap_g", "haskell": "olap_g", "java": "olap_g", "csharp": "olap_g", "oxcaml": "olap_g"}
 
 
 def fr(x, nd=2):
@@ -42,7 +42,7 @@ def load(out):
     top = max(r["threads"] for r in rows)
     cells = {}
     for r in rows:
-        if r["threads"] == top and r["impl"] not in ENGINES:
+        if r["threads"] == top and r["impl"] in NAMES:  # ni les moteurs, ni les témoins mesurés dans la campagne
             cells.setdefault((r["impl"], r["query"]), {})[r["pass"]] = r["median"]
     return {k: [v[p] for p in sorted(v)] for k, v in cells.items()}, top
 
@@ -56,10 +56,11 @@ def main():
         cells, top = load(d)
         data.append(cells)
     queries = [q for q in ALL_QUERIES if all((REF, q) in c for c in data)]
-    langs = sorted({i for c in data for i, _ in c if i != REF})
-    # un langage entre par une campagne s'il y a toutes les requêtes communes
-    present = {(k, i): (names[k], i) not in EXCLUDED and all((i, q) in data[k] for q in queries)
-               for k in range(len(dirs)) for i in langs}
+    first = {i: names.index(SINCE[i]) if SINCE.get(i) in names else len(names) if i in SINCE else 0
+             for i in {i for c in data for i, _ in c if i in NAMES and i != REF}}
+    # un langage entre par une campagne s'il y a toutes les requêtes communes, avec son portage d'aujourd'hui
+    present = {(k, i): k >= first[i] and all((i, q) in data[k] for q in queries) for k in range(len(dirs)) for i in first}
+    langs = sorted(i for i in first if any(present[(k, i)] for k in range(len(dirs))))
 
     def ratio(k, i):
         """Moyenne géométrique, sur les requêtes, du temps rapporté à celui de C dans la campagne k."""
@@ -113,9 +114,13 @@ def main():
     same = [NAMES.get(i, i) for i in order if lo[langs.index(i)] <= 1.0 <= hi[langs.index(i)]]
     print(f"\nIntervalle qui contient 1,00 (langage que ces campagnes ne séparent pas de {NAMES[REF]}) : "
           + (", ".join(same) if same else "aucun") + ".")
-    missing = sorted(f"{NAMES.get(i, i)} dans `{names[k]}`" for (k, i), ok in present.items() if not ok)
+    late = [f"{NAMES[i]} (depuis `{names[first[i]]}`)" for i in order if first[i] > 0]
+    if late:
+        print("\nLangages qui n'entrent que par les campagnes où leur portage et leur chaîne de compilation étaient ceux "
+              "d'aujourd'hui : " + ", ".join(late) + ".")
+    missing = sorted(f"{NAMES[i]} dans `{names[k]}`" for (k, i), ok in present.items() if not ok and k >= first[i])
     if missing:
-        print("\nHors calcul : " + ", ".join(missing) + ".")
+        print("\nHors calcul, une requête commune y manquant : " + ", ".join(missing) + ".")
 
 
 if __name__ == "__main__":

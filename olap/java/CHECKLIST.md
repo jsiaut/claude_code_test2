@@ -113,10 +113,11 @@ méthodes ; les phases sont chronométrées à part.
   sur 128 composantes elles coûtent ce que les registres rendent. La base ajoutée par paires dans le décodage : T1 y
   perd 7 %, et elle reste ajoutée par un parcours à part, que le compilateur vectorise. La conversion en 32 bits avant
   le masque.
-* **Décisions de l'auteur**, le 7 décembre : la machine virtuelle reste l'OpenJDK 27, le 25 sera mesuré à côté dans la
-  campagne complète ; les options de `_JAVA_OPTIONS` ne sont pas écartées. Le lanceur du témoin laisse
-  `JAVA_TOOL_OPTIONS` en place ; celui du portage la retirait, ce qui ne changeait rien sur quinze tours de VK, et il la
-  laisse lui aussi depuis le 14 décembre ([`docs/V7.md`](../../docs/V7.md), 46).
+* **Décisions de l'auteur**, le 7 décembre : la machine virtuelle reste l'OpenJDK 27, le 25 est mesuré à côté dans la
+  campagne du 14 décembre, où il prend 1,01 fois le temps du 27 au niveau portable et 0,95 au niveau spécialisé (48) ;
+  les options de `_JAVA_OPTIONS` ne sont pas écartées. Le lanceur du témoin laisse `JAVA_TOOL_OPTIONS` en place ; celui
+  du portage la retirait, ce qui ne changeait rien sur quinze tours de VK, et il la laisse lui aussi depuis le
+  14 décembre ([`docs/V7.md`](../../docs/V7.md), 46).
 
 **VK sans vectoriseur, et le lanceur** (14 décembre 2026, v7.12 ; [`results/witness9`](../../results/witness9),
 [`docs/V7.md`](../../docs/V7.md), 46 et 47). À la demande de l'auteur.

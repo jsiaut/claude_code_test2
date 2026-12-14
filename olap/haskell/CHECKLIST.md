@@ -45,8 +45,8 @@
 * Pas de types valeur modifiables : une table ou une liste ne peut pas vivre en registres le temps d'une boucle
   comme la structure locale de la référence ; elle reste en mémoire, ses champs relus à chaque opération. Les
   compteurs d'une boucle passent en arguments d'une fonction récursive terminale.
-* Les boucles d'expressions et la sélection ne sont pas vectorisées comme en C : T1 est à 1,8 fois le temps de C
-  dans la campagne publiée ; à 1,5 depuis que LLVM vise le processeur de la machine (mesuré à part le 5 décembre).
+* Les boucles d'expressions et la sélection ne sont pas vectorisées comme en C : T1 était à 1,8 fois le temps de C dans
+  la campagne du 1er décembre ; elle est à 1,66 dans celle du 14, où LLVM vise le processeur de la machine.
 * Pas de déroulage de boucle à la compilation hors Template Haskell : le texte des routines de décodage est
   engendré par un programme.
 * Le ramasse-miettes n'a rien à parcourir, mais l'évaluation paresseuse peut ranger sur son tas ce qu'une boucle

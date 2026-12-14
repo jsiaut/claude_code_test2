@@ -3,19 +3,20 @@
 * **Chaîne** : Free Pascal 3.3.1, la version de développement (commit `0cbc16b5` du 5 décembre 2026), par son générateur
   de code LLVM avec le clang et le lld du banc (23.1.5), mode ObjFPC : `-Clv17.0 -XlS-23 -XLL -O3 -CpCOREAVX2
   -OpCOREAVX2`, puis `-ao-march=native`. C'est une exception à la règle des versions publiées, comme pour Zig, décidée
-  par l'auteur ([`docs/V7.md`](../../docs/V7.md), 35 à 39). **La campagne publiée a mesuré ce portage par Free Pascal
-  3.2.2 (2021) et son générateur natif.** Trois étapes depuis, chacune mesurée à part : le 5 décembre, la 3.3.1 et son
-  générateur LLVM avec clang 18 (0,73 fois le temps de la 3.2.2, [`results/witness3`](../../results/witness3)) ; le
-  6 décembre, le réglage de la source pour LLVM et le passage à clang 23 (0,87 fois le temps du 5 décembre, soit
-  0,99 fois le temps de C ; à source égale, clang 18 est 4 % derrière clang 23 ;
-  [`results/witness5`](../../results/witness5)). Les chaînes d'avant se mesurent encore par des témoins :
-  `pascal_before` (3.2.2), `pascal_native` (générateur natif de la 3.3.1), `pascal_v77` (le portage du 5 décembre),
-  `pascal_llvm18` (la source d'aujourd'hui par clang 18). Ce qu'il a fallu trouver pour le générateur LLVM : il annonce
-  LLVM 7 à 17 et s'emploie avec un clang plus récent en lui déclarant la version 17.0 ; l'éditeur de liens GNU refuse
-  ses tables d'exceptions, il faut lld (`-XLL`) ; le compilateur ne dit pas le processeur à clang, ce que fait
-  `-ao-march=native` ; ses utilitaires ne se lient pas ainsi, et seuls le compilateur et sa bibliothèque d'exécution
-  sont installés (`env/install.sh`, étape `fpcdev`). Free Pascal embarque dans chaque binaire la date de construction du
-  compilateur : l'empreinte d'un binaire dépend du jour où la chaîne a été installée.
+  par l'auteur ([`docs/V7.md`](../../docs/V7.md), 35 à 39). **La campagne du 1er décembre a mesuré ce portage par Free
+  Pascal 3.2.2 (2021) et son générateur natif ; celle du 14 décembre le mesure par cette chaîne-ci : 0,96 fois le temps
+  de C, en tête du premier étage sans que cette place soit établie ([`docs/V7.md`](../../docs/V7.md), 48).** Trois
+  étapes entre les deux, chacune mesurée à part : le 5 décembre, la 3.3.1 et son générateur LLVM avec clang 18
+  (0,73 fois le temps de la 3.2.2, [`results/witness3`](../../results/witness3)) ; le 6 décembre, le réglage de la
+  source pour LLVM et le passage à clang 23 (0,87 fois le temps du 5 décembre, soit 0,99 fois le temps de C ; à source
+  égale, clang 18 est 4 % derrière clang 23 ; [`results/witness5`](../../results/witness5)). Les chaînes d'avant se
+  mesurent encore par des témoins : `pascal_before` (3.2.2), `pascal_native` (générateur natif de la 3.3.1),
+  `pascal_v77` (le portage du 5 décembre), `pascal_llvm18` (la source d'aujourd'hui par clang 18). Ce qu'il a fallu
+  trouver pour le générateur LLVM : il annonce LLVM 7 à 17 et s'emploie avec un clang plus récent en lui déclarant la
+  version 17.0 ; l'éditeur de liens GNU refuse ses tables d'exceptions, il faut lld (`-XLL`) ; le compilateur ne dit pas
+  le processeur à clang, ce que fait `-ao-march=native` ; ses utilitaires ne se lient pas ainsi, et seuls le compilateur
+  et sa bibliothèque d'exécution sont installés (`env/install.sh`, étape `fpcdev`). Free Pascal embarque dans chaque
+  binaire la date de construction du compilateur : l'empreinte d'un binaire dépend du jour où la chaîne a été installée.
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable seulement (voir les manques).
 * **Échappatoires** : pointeurs typés et arithmétique de pointeurs partout (`{$POINTERMATH ON}` : colonnes chargées,

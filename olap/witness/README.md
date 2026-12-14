@@ -2,8 +2,10 @@
 
 Un témoin est une implémentation du banc construite autrement : un autre nom, d'autres options, un autre compilateur. Sa
 source est celle d'un portage (`olap/<langage>`), jamais une copie. Il dit ce qu'une chose pèse dans une mesure ; il
-n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`--impls`), à tous les fils. Plans et
-résultats : [`docs/V7.md`](../../docs/V7.md), 31 à 47 ; mesures : [`results/witness`](../../results/witness) (2 décembre
+n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`--impls`), à tous les fils. Quatre sont
+mesurés dans la campagne publiée elle-même, celle du 14 décembre ([`results/olap_g`](../../results/olap_g)) : les deux
+copies de C, C par gcc et Java par l'OpenJDK 25. Les autres ont servi aux mesures à part. Plans et résultats :
+[`docs/V7.md`](../../docs/V7.md), 31 à 48 ; mesures à part : [`results/witness`](../../results/witness) (2 décembre
 2026), [`results/witness2`](../../results/witness2), [`results/witness3`](../../results/witness3) et
 [`results/witness4`](../../results/witness4) (5 décembre), [`results/witness5`](../../results/witness5) (6 décembre),
 [`results/witness6`](../../results/witness6), [`results/witness7`](../../results/witness7) et
@@ -21,7 +23,7 @@ résultats : [`docs/V7.md`](../../docs/V7.md), 31 à 47 ; mesures : [`results/wi
 | `go_before` | `olap/go` au commit `abd1522` | la source d'avant l'écriture en deux temps des insertions et des écritures en partition | ce que rend l'intégration en ligne de ces chemins |
 | `haskell_before` | `olap/haskell` | sans `-optlo=-mcpu=native` : `opt` et `llc` pour un x86-64 de base, comme avant le 5 décembre | ce que rend LLVM quand il vise le processeur de la machine |
 | `oxcaml_vectorize` | `olap/oxcaml` | `-vectorize -vectorize-max-block-size 2000` | ce que rend le vectoriseur expérimental du compilateur |
-| `pascal_before` | `olap/pascal` au commit `9a8f6ea` | la source d'avant le 5 décembre, compilée par Free Pascal 3.2.2 : le portage de la campagne publiée | ce que rendent ensemble la version de développement, son générateur de code LLVM et le produit scalaire en deux temps |
+| `pascal_before` | `olap/pascal` au commit `9a8f6ea` | la source d'avant le 5 décembre, compilée par Free Pascal 3.2.2 : le portage de la campagne du 1er décembre | ce que rendent ensemble la version de développement, son générateur de code LLVM et le produit scalaire en deux temps |
 | `pascal_native` | `olap/pascal` au commit `9a8f6ea` | la même source d'avant, compilée par le générateur natif de Free Pascal 3.3.1 ; rapporté à `pascal_before` | ce que rend la version de développement à elle seule |
 | `csharp_before` | `olap/csharp` au commit `9a8f6ea` | le niveau portable d'avant l'attribut d'intégration en ligne du produit scalaire | ce que rend cet attribut |
 | `pascal_v77` | `olap/pascal` au commit `8109203` | la source du 5 décembre, compilée comme alors par le générateur LLVM de Free Pascal 3.3.1 avec clang 18 : le binaire de `results/witness3`, à l'octet de la date de construction du compilateur près | ce que rendent ensemble le réglage du portage pour LLVM et le passage à clang 23 |

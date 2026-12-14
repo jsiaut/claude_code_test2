@@ -163,11 +163,12 @@ def main():
     best_lo, best_hi, _, _ = spread(draw(best_order, best_level))
 
     # part de la variance entre passes commune au groupe (les cellules d'une requête mesurées dans la même passe)
+    by_nt = {nt: max(len(v) for k, v in cells.items() if k[2] == nt) for nt in threads}  # passes par nombre de fils
     common = {}
     for nt in threads:
-        t = np.array([[cells[(i, "p", nt, q)] for q in QUERIES] for i in order if all(len(cells[(i, "p", nt, q)]) == npass
+        t = np.array([[cells[(i, "p", nt, q)] for q in QUERIES] for i in order if all(len(cells[(i, "p", nt, q)]) == by_nt[nt]
                                                                                          for q in QUERIES)])
-        if npass > 1 and len(t) > 1:
+        if by_nt[nt] > 1 and len(t) > 1:
             res = np.log(t) - np.log(t).mean(axis=2, keepdims=True)
             common[nt] = float(len(t) * (res.mean(axis=0) ** 2).sum() / (res ** 2).sum())
 
@@ -323,17 +324,23 @@ def main():
             p(f"| {q.upper()} | " + " | ".join(row) + " |")
         p(f"\nPire rapport : {fr(worst)} ; critère " + ("satisfait." if worst <= 2 else "NON SATISFAIT.") + "\n")
 
-    spread = [(max(v) - min(v)) / statistics.median(v) for v in cells.values() if len(v) > 1]
     p("## Mesure\n")
-    noise = (f" Écart entre passes d'une même cellule (étendue rapportée à la médiane) : médiane "
-             f"{fr(100 * statistics.median(spread), 1)} %, neuvième décile {fr(100 * float(np.quantile(spread, 0.9)), 1)} %, "
-             f"maximum {fr(100 * max(spread), 1)} %.") if spread else ""
+
+    def spread(nts):
+        """Écart entre passes des cellules à ces nombres de fils : médiane, neuvième décile, maximum, en pour cent."""
+        s = [(max(v) - min(v)) / statistics.median(v) for k, v in cells.items() if len(v) > 1 and k[2] in nts]
+        return (f"médiane {fr(100 * statistics.median(s), 1)} %, neuvième décile {fr(100 * float(np.quantile(s, 0.9)), 1)} %, "
+                f"maximum {fr(100 * max(s), 1)} %") if s else ""
+
+    uneven = len(set(by_nt.values())) > 1  # l'étendue de cinq passes ne se compare pas à celle de trois
+    noise = "" if not spread(threads) else (
+        " Écart entre passes d'une même cellule (étendue rapportée à la médiane) : "
+        + (" ; ".join(f"à {fils(nt)}, {spread([nt])}" for nt in sorted(threads, reverse=True)) if uneven else spread(threads)) + ".")
     shared = (" Part de la variance entre passes commune au groupe (les cellules du niveau portable d'une requête, mesurées "
               "dans la même passe) : " + " ; ".join(f"{fr(100 * common[nt], 0)} % à {fils(nt)}" for nt in sorted(common, reverse=True))
               + ".") if common else ""
-    by_nt = {nt: max(len(v) for k, v in cells.items() if k[2] == nt) for nt in threads}  # passes par nombre de fils
-    n_pass = (f"{npass} passe(s)" if len(set(by_nt.values())) == 1 else
-              "passes : " + ", ".join(f"{by_nt[nt]} à {fils(nt)}" for nt in sorted(by_nt, reverse=True)))
+    n_pass = ("passes : " + ", ".join(f"{by_nt[nt]} à {fils(nt)}" for nt in sorted(by_nt, reverse=True)) if uneven else
+              f"{npass} passe(s)")
     p(f"{fr(sum(len(v) for v in cells.values()), 0)} processus retenus sur {len(cells)} cellules, {n_pass} ; {bad} en échec, "
       f"{retried} refaits pour vol de temps.{noise}{shared} Machine(s) : "
       + ", ".join(sorted(f"{m} ({c}, démarrage {b[:8]})" for m, c, b in stamps)) + ".")
