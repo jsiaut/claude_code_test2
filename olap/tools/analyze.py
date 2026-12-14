@@ -57,6 +57,8 @@ def opt(name, default):
 def load(out):
     cells, rss, base, cold, drift, stamps, bad, retried = {}, {}, {}, {}, {}, set(), 0, 0
     for r in map(json.loads, open(os.path.join(out, "raw.jsonl"))):
+        if r["impl"] not in NAMES:  # un témoin, mesuré à côté dans la même campagne : il se lit par witness.py
+            continue
         if not r["ok"]:
             if r.get("error") == "vol de temps":
                 retried += 1
@@ -329,7 +331,10 @@ def main():
     shared = (" Part de la variance entre passes commune au groupe (les cellules du niveau portable d'une requête, mesurées "
               "dans la même passe) : " + " ; ".join(f"{fr(100 * common[nt], 0)} % à {fils(nt)}" for nt in sorted(common, reverse=True))
               + ".") if common else ""
-    p(f"{fr(sum(len(v) for v in cells.values()), 0)} processus retenus sur {len(cells)} cellules, {npass} passe(s) ; {bad} en échec, "
+    by_nt = {nt: max(len(v) for k, v in cells.items() if k[2] == nt) for nt in threads}  # passes par nombre de fils
+    n_pass = (f"{npass} passe(s)" if len(set(by_nt.values())) == 1 else
+              "passes : " + ", ".join(f"{by_nt[nt]} à {fils(nt)}" for nt in sorted(by_nt, reverse=True)))
+    p(f"{fr(sum(len(v) for v in cells.values()), 0)} processus retenus sur {len(cells)} cellules, {n_pass} ; {bad} en échec, "
       f"{retried} refaits pour vol de temps.{noise}{shared} Machine(s) : "
       + ", ".join(sorted(f"{m} ({c}, démarrage {b[:8]})" for m, c, b in stamps)) + ".")
     drifting = sorted(((v, k) for k, v in drift.items() if v >= DRIFT), reverse=True)
@@ -337,9 +342,9 @@ def main():
         p(f"\nCellules encore en train d'accélérer pendant la mesure (médiane du premier tiers des répétitions sur celle "
           f"du dernier tiers, médiane des passes ; au moins {fr(DRIFT)}) : "
           + " ; ".join(f"{name(k[0])}, {LEVEL_NAMES[k[1]]}, {fils(k[2])}, {k[3].upper()} : {fr(v)}" for v, k in drifting) + ".")
-    incomplete = sorted(k for k, v in cells.items() if len(v) < npass)
+    incomplete = sorted(k for k, v in cells.items() if len(v) < by_nt[k[2]])
     if incomplete:
-        p(f"\nCellules à moins de {npass} passes : " + ", ".join("/".join(map(str, k)) for k in incomplete) + ".")
+        p("\nCellules à qui il manque une passe : " + ", ".join("/".join(map(str, k)) for k in incomplete) + ".")
     open(os.path.join(out, "report.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
 
     js = {"variants": n_var, "seed": seed, "paired": True, "threads": threads, "order": order, "steps": [order[k] for k in steps],

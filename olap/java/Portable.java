@@ -37,9 +37,36 @@ final class Level {
         // réduction par moitiés : les voies j et j + 4, puis j et j + 2, puis 0 et 1
         return ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7));
     }
-    /** Produits scalaires de la requête x et de chacun des n vecteurs d'une tranche, à partir de l'adresse v. */
+    /** Produits scalaires de la requête x et de chacun des n vecteurs d'une tranche, à partir de l'adresse v. Trois
+     *  vecteurs à la fois : chaque composante de la requête, lue une fois, sert trois produits ; quatre voies par
+     *  vecteur, multiplication et addition fusionnées (Math.fma) : douze chaînes, ce que le processeur mène de front.
+     *  Le reste de la tranche, un vecteur à la fois. */
     static void dots(long x, long v, int n, float[] out) {
-        for (int i = 0; i < n; i++) out[i] = dot(x, v + 4L * Olap.VK_DIM * i);
+        int i = 0;
+        for (; i + 3 <= n; i += 3) {
+            final long u = v + 4L * Olap.VK_DIM * i, w = u + 4L * Olap.VK_DIM, z = w + 4L * Olap.VK_DIM;
+            float a0 = 0, a1 = 0, a2 = 0, a3 = 0, b0 = 0, b1 = 0, b2 = 0, b3 = 0, c0 = 0, c1 = 0, c2 = 0, c3 = 0;
+            for (int k = 0; k < 4 * Olap.VK_DIM; k += 16) {
+                final float x0 = Olap.getFloat(x + k), x1 = Olap.getFloat(x + k + 4);
+                final float x2 = Olap.getFloat(x + k + 8), x3 = Olap.getFloat(x + k + 12);
+                a0 = Math.fma(x0, Olap.getFloat(u + k), a0);
+                b0 = Math.fma(x0, Olap.getFloat(w + k), b0);
+                c0 = Math.fma(x0, Olap.getFloat(z + k), c0);
+                a1 = Math.fma(x1, Olap.getFloat(u + k + 4), a1);
+                b1 = Math.fma(x1, Olap.getFloat(w + k + 4), b1);
+                c1 = Math.fma(x1, Olap.getFloat(z + k + 4), c1);
+                a2 = Math.fma(x2, Olap.getFloat(u + k + 8), a2);
+                b2 = Math.fma(x2, Olap.getFloat(w + k + 8), b2);
+                c2 = Math.fma(x2, Olap.getFloat(z + k + 8), c2);
+                a3 = Math.fma(x3, Olap.getFloat(u + k + 12), a3);
+                b3 = Math.fma(x3, Olap.getFloat(w + k + 12), b3);
+                c3 = Math.fma(x3, Olap.getFloat(z + k + 12), c3);
+            }
+            out[i] = (a0 + a2) + (a1 + a3);
+            out[i + 1] = (b0 + b2) + (b1 + b3);
+            out[i + 2] = (c0 + c2) + (c1 + c3);
+        }
+        for (; i < n; i++) out[i] = dot(x, v + 4L * Olap.VK_DIM * i);
     }
 
     /** Expressions de T1 sur un vecteur : prix remisé, prix taxé, groupe. */

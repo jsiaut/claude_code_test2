@@ -122,9 +122,9 @@ tranches de 16, 32 ou 64 vecteurs de base, même temps ; de 128 ou sans tranche,
   scalaire, une routine peut sortir deux valeurs par écriture de 64 bits (la paire est prise d'un seul décalage, ses
   deux valeurs écartées à 32 bits l'une de l'autre) et lire dans une table les valeurs des largeurs 1, 2 et 4, un octet
   d'entrée à la fois. Depuis le 7 décembre 2026 : Java et C#, de 0,15 à 0,45 ns par valeur au lieu de 0,45 à 0,7 ;
-  OxCaml, 0,30 ns en moyenne au lieu de 0,45. En Go, dont le code scalaire est déjà court, les paires ne gagnent rien et
-  les tables n'ont pas montré de gain établi sur une requête : la forme d'avant y reste ([`docs/V7.md`](../docs/V7.md),
-  43).
+  OxCaml, 0,30 ns en moyenne au lieu de 0,45. En Go, dont le code scalaire est déjà court, les paires ne gagnent rien ;
+  les tables des largeurs 1, 2 et 4, retirées le 7 décembre faute de gain établi sur une requête, sont remesurées le
+  14 ([`docs/V7.md`](../docs/V7.md), 43 et 46).
 * `unpack(colonne, bloc, début, n)` : n valeurs de 32 bits à partir de la ligne `début` du bloc, multiple de 64, et de
   2 048 si le bloc est en plages ou en deltas. Selon l'encodage du bloc :
   * autour du minimum : `unpack_bits`, la base étant le minimum ;
@@ -256,6 +256,11 @@ VK calcule en simple précision, sur des vecteurs de 128 composantes.
   peut, au niveau portable, écrire les seize voies de chaque produit d'une tranche en mémoire, puis les réduire par
   moitiés au moment de la comparaison ; il le consigne. L'ordre des comparaisons et les résultats ne changent pas.
   La référence garde la forme d'un seul tenant.
+* **Plusieurs vecteurs à la fois** : quand son compilateur ne vectorise pas le produit, un portage peut, au niveau
+  portable, mener de front les produits de la requête et de deux ou trois vecteurs de la tranche : chaque composante
+  de la requête, lue une fois, sert tous ces produits, et chaque vecteur garde ses accumulateurs, deux ou plus. C'est,
+  en code scalaire, ce que la requête gardée dans les registres donne au code vectorisé. Il le consigne. L'ordre des
+  comparaisons et les résultats ne changent pas.
 * **Dix meilleurs** : un tableau de dix couples (distance, identifiant), trié par distance croissante puis identifiant
   croissant, qui part de dix couples (infini, plus grand entier). Un candidat qui précède le dernier est inséré à sa
   place par décalage.

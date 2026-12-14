@@ -1657,10 +1657,20 @@ let vk_task tid =
         let te = if t + vk_tile < n then t + vk_tile else n in
         for q = 0 to nq - 1 do
           let xn = getf (qn + 4 * q) and o = 2 * vk_k * q in
-          for i = t to te - 1 do
-            let p = dot qv q bv (row + i) in
+          let[@inline always] see p i =
             let d = F32.to_int (F32.sub (F32.add xn (getf (norm + 4 * i))) (F32.mul #2.0s p)) in
-            if near_before d (row + i) best (o + 2 * (vk_k - 1)) then near_insert best o d (row + i)
+            if near_before d (row + i) best (o + 2 * (vk_k - 1)) then near_insert best o d (row + i) in
+          let mutable i = t in
+          while i + 3 <= te do  (* trois vecteurs à la fois devant la requête *)
+            let #(p0, p1, p2) = dot3 qv q bv (row + i) in
+            see p0 i;
+            see p1 (i + 1);
+            see p2 (i + 2);
+            i <- i + 3
+          done;
+          while i < te do
+            see (dot qv q bv (row + i)) i;
+            i <- i + 1
           done
         done;
         t <- t + vk_tile

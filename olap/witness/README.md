@@ -33,6 +33,9 @@ n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`-
 | `go_v78` | `olap/go` au commit `d7552e7` | le portage du 6 décembre : agrégation de T1 par tranches, trois boucles d'expressions ; deux niveaux | dans `results/witness7`, ce que rendaient les tables des largeurs 1, 2 et 4, le mot repris tel quel à la largeur 32 et le décodage aux positions retenues en une lecture : la ligne « Go » y est le portage qui les avait (commit `882bd0b`), retiré depuis ; dans `results/witness8`, ce que rendent l'agrégation de T1 lue par adresse et ses expressions en une boucle : 0,87 fois le temps sur T1, rien sur les douze requêtes ; au niveau spécialisé, il y est le même code que le portage |
 | `oxcaml_v78` | `olap/oxcaml` au commit `d7552e7` | le niveau portable du portage du 6 décembre, d'avant le décodage par paires : une valeur par écriture, deux mots combinés aux positions retenues | ce que rendent le décodage par paires et par tables et le décodage aux positions retenues en une lecture |
 | `oxcaml_v710` | `olap/oxcaml` au commit `883e9d0` | le portage d'avant le profil du 7 décembre, avec son décodage par paires : sélection par deux comparaisons, trois boucles d'expressions, tri, hachage et recherche de sous-chaîne par adresses étiquetées ; deux niveaux | ce que rendent la sélection par le signe, les expressions de T1 en une boucle, et le tri, le hachage et la recherche par adresses non boxées : dans `results/witness8`, 0,93 fois le temps sur T1, T6 et TS ensemble, 0,98 sur les douze requêtes |
+| `go_v711` | `olap/go` au commit `b2d8ae5` | le niveau portable du portage du 7 décembre : décodage sans tables, un produit scalaire à la fois | ce que rendent, sur T1, les tables des largeurs 1, 2 et 4 et, sur VK, les produits menés trois par trois |
+| `java_v711` | `olap/java` au commit `b2d8ae5` | le niveau portable du portage du 7 décembre : un produit scalaire à la fois, huit accumulateurs sans fusion | ce que rendent sur VK les produits menés trois par trois, à quatre voies fusionnées |
+| `oxcaml_v711` | `olap/oxcaml` au commit `b2d8ae5` | le niveau portable du portage du 7 décembre : un produit scalaire à la fois | ce que rendent sur VK les produits menés trois par trois |
 
 Chaque `build.sh` écrit `olap_p` dans son répertoire ; `go_before`, `haskell_before`, `java_v78`, `csharp_v78`,
 `go_v78` et `oxcaml_v710`, qui sont des portages tels qu'ils étaient, et les deux autres témoins de Java écrivent
@@ -43,7 +46,8 @@ Un témoin s'appelle `<origine>_<variante>` : `campaign.py` l'étalonne et le me
 été mesuré ainsi. `csharp_before` l'a été à tort comme un langage compilé d'avance dans `results/witness3`
 ([`docs/V7.md`](../../docs/V7.md), 36) : sa ligne y est écartée, et sa mesure valable est dans `results/witness4`.
 
-Les lanceurs des trois témoins de Java laissent l'environnement tel qu'il est ; celui du portage en retire
-`JAVA_TOOL_OPTIONS`, des propriétés de réseau propres à la machine des sessions. Mesuré le 6 décembre sur quatre
-requêtes, puis le 7 sur VK au niveau spécialisé, quinze tours : cela ne change rien (1,00 fois le temps, quand le même
-lanceur lancé deux fois s'écarte de 2 % ; [`docs/V7.md`](../../docs/V7.md), 38 et 41).
+Les lanceurs des témoins de Java laissent l'environnement tel qu'il est. Celui du portage en retirait
+`JAVA_TOOL_OPTIONS`, des propriétés de réseau propres à la machine des sessions ; depuis le 14 décembre il la laisse lui
+aussi, et tous sont identiques ([`docs/V7.md`](../../docs/V7.md), 46). Mesuré le 6 décembre sur quatre requêtes, puis le
+7 sur VK au niveau spécialisé, quinze tours : la différence ne changeait rien (1,00 fois le temps, quand le même lanceur
+lancé deux fois s'écarte de 2 % ; [`docs/V7.md`](../../docs/V7.md), 38 et 41).

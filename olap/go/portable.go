@@ -50,10 +50,32 @@ func dot(a, b *[vkDim]float32) float32 {
 	return ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7))
 }
 
-// Produits scalaires de x et de chaque vecteur d'une tranche.
+// Produits scalaires de x et de trois vecteurs à la fois, deux voies chacun. Chaque composante de x, lue une fois,
+// sert trois produits : sa lecture ne peut plus se fondre dans une multiplication, et le compilateur fusionne alors
+// la multiplication et l'addition (il ne le fait qu'entre registres). Six accumulateurs, deux composantes de x et six
+// des vecteurs : quatorze des quinze registres ; une voie de plus, et des accumulateurs iraient en pile.
+func dot3(x, u, v, w *[vkDim]float32) (float32, float32, float32) {
+	var a0, a1, b0, b1, c0, c1 float32
+	for k := 0; k < vkDim; k += 2 {
+		x0, x1 := x[k], x[k+1]
+		a0 += x0 * u[k]
+		b0 += x0 * v[k]
+		c0 += x0 * w[k]
+		a1 += x1 * u[k+1]
+		b1 += x1 * v[k+1]
+		c1 += x1 * w[k+1]
+	}
+	return a0 + a1, b0 + b1, c0 + c1
+}
+
+// Produits scalaires de x et de chaque vecteur d'une tranche : trois par trois, le reste un par un.
 func dots(x *[vkDim]float32, v [][vkDim]float32, out []float32) {
 	out = out[:len(v)]
-	for i := range v {
+	i := 0
+	for ; i+3 <= len(v); i += 3 {
+		out[i], out[i+1], out[i+2] = dot3(x, &v[i], &v[i+1], &v[i+2])
+	}
+	for ; i < len(v); i++ {
 		out[i] = dot(x, &v[i])
 	}
 }

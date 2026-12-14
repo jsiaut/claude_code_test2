@@ -9,9 +9,10 @@
 * **Bibliothèques tierces** : aucune.
 * **Niveaux** : portable et spécialisé, ce dernier incomplet (voir les manques).
 * **Échappatoires** : `unsafe` (pointeurs et tranches sur la mémoire hors tas des colonnes, des arènes, des tables et
-  des tampons ; depuis le 7 décembre, les vecteurs lus par adresse dans la boucle d'agrégation de T1) ; mémoire hors tas
-  par `syscall.Mmap` et `syscall.Madvise`. Partout ailleurs, les vérifications de bornes restent là où le code passe par
-  des tranches : le compilateur en garde 317 dans les trois fichiers du niveau portable (258 dans `olap.go`, 27 dans
+  des tampons ; depuis le 7 décembre, les vecteurs lus par adresse dans la boucle d'agrégation de T1 ; depuis le 14, le
+  vecteur de sortie du décodage vu comme des mots de 64 bits aux largeurs 1, 2, 4 et 32) ; mémoire hors tas par
+  `syscall.Mmap` et `syscall.Madvise`. Partout ailleurs, les vérifications de bornes restent là où le code passe par des
+  tranches : le compilateur en garde 322 dans les trois fichiers du niveau portable (259 dans `olap.go`, 31 dans
   `portable.go`, 32 dans `unpack_gen.go` ; 51 de plus dans le tri de la bibliothèque), comptées par
   `-gcflags=-d=ssa/check_bce/debug=1`. Une option les retire toutes (`-gcflags=all=-B` : 0). Mesurée à part deux fois
   (témoin `go_nobounds`), elle ne rend rien : 0,99 fois le temps le 2 décembre, 1,00 le 5 sur le portage récrit, en
@@ -20,11 +21,11 @@
 
 | Famille | Point | Ici |
 |---|---|---|
-| Calcul d'expressions | décodage par routines spécialisées par largeur | routines engendrées par un programme (`gen_unpack.go` écrit `unpack_gen.go`) : le langage n'a pas de généricité sur les constantes ; chaque routine est la suite des 64 affectations d'un groupe, à positions constantes |
+| Calcul d'expressions | décodage par routines spécialisées par largeur | routines engendrées par un programme (`gen_unpack.go` écrit `unpack_gen.go`) : le langage n'a pas de généricité sur les constantes ; chaque routine est la suite des 64 affectations d'un groupe, à positions constantes ; depuis le 14 décembre, les largeurs 1, 2 et 4 lisent dans une table les 8, 4 ou 2 valeurs d'un octet, et la largeur 32 reprend le mot tel quel : retirées le 7 décembre faute de gain établi, ces tables sont remesurées ([`docs/V7.md`](../../docs/V7.md), 43 et 46) |
 | Calcul d'expressions | décodage aux seules positions retenues | comme la référence |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | comme la référence ; au niveau spécialisé, somme préfixe par `archsimd` (`ConcatPermute`) |
-| Calcul d'expressions | produit scalaire à seize voies, en simple précision | huit accumulateurs scalaires : le compilateur ne vectorise pas et ne fusionne pas la multiplication et l'addition en simple précision (VK portable à 7 × C) ; au niveau spécialisé, `archsimd`, par tranche : la réduction reste dans les registres, le code scalaire du compilateur (SSE) ne devant pas s'exécuter tant que les moitiés hautes des registres sont en usage |
-| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | la primitive par tranche du niveau spécialisé (`dots`) charge déjà la requête une fois dans huit registres. Au niveau portable le code est scalaire, le compilateur ne vectorisant pas : pas de registres où garder 128 composantes |
+| Calcul d'expressions | produit scalaire à seize voies, en simple précision | le compilateur ne vectorise pas. Il fusionne la multiplication et l'addition en simple précision, mais entre registres seulement : sa règle vient après celle qui fond une lecture dans la multiplication (cette liste disait à tort qu'il ne les fusionne pas). Depuis le 14 décembre, les produits d'une tranche sont menés trois par trois, deux voies par vecteur (`dot3`) : chaque composante de la requête, lue une fois, sert trois produits, et la fusion se fait ; quatorze des quinze registres, et une voie de plus mettrait des accumulateurs en pile. À part : 26,2 ns par produit au lieu de 33,2 ; hors campagne, VK à 0,78 fois son temps (6,3 × C au lieu de 8,1). Le reste d'une tranche et les normes gardent huit accumulateurs (`dot`). Au niveau spécialisé, `archsimd`, par tranche : la réduction reste dans les registres, le code scalaire du compilateur (SSE) ne devant pas s'exécuter tant que les moitiés hautes des registres sont en usage |
+| Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | la primitive par tranche du niveau spécialisé (`dots`) charge déjà la requête une fois dans huit registres. Au niveau portable le code est scalaire, le compilateur ne vectorisant pas : pas de registres où garder 128 composantes ; depuis le 14 décembre, chaque composante lue sert trois vecteurs (ligne précédente) |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | comme la référence ; le compilateur ne vectorise pas : ces boucles restent scalaires au niveau portable ; depuis le 7 décembre, les trois expressions de T1 sont calculées en une seule boucle |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | comme la référence |
 | Localité | cartes de zones : blocs sautés, filtres évités | comme la référence |

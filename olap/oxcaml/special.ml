@@ -229,6 +229,9 @@ let[@inline always] dot (a : vecs) i (b : vecs) j =
   let s2 = addf4 s4 (high_to_low s4 s4) in
   low_float (haddf4 s2 s2)
 
+(* Trois vecteurs devant le même : ici, trois produits l'un après l'autre (au niveau portable, une forme propre). *)
+let[@inline always] dot3 (a : vecs) i (b : vecs) j = #(dot a i b j, dot a i b (j + 1), dot a i b (j + 2))
+
 (* ------------------------------------------------------------------------------------------------ 1. sélection *)
 (* Tassement : pour chaque masque de 8 bits, les rangs de ses bits à un, dans l'ordre ; la permutation qui les lit
    amène en tête du registre les voies retenues. *)
