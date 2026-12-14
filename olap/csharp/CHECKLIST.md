@@ -68,3 +68,9 @@ aux méthodes.
   le bruit).
 * La tâche de VK tourne d'un bout à l'autre dans du code de remplacement à la volée (OSR) : sans effet, son temps ne
   change pas quand la méthode est recompilée.
+
+**VK : trois vecteurs à la fois, essayé sans gain** (14 décembre 2026, v7.12 ; [`docs/V7.md`](../../docs/V7.md), 46).
+
+* La forme qui rend 21 % à Go et 27 % à Java sur VK ne rend rien ici : le produit est déjà fusionné, à huit voies. Essai
+  alterné, neuf tours : trois vecteurs à quatre voies, 1,05 fois le temps ; deux à quatre voies, 1,08 ; quatre à deux,
+  1,11 ; deux à huit, 0,97, quand le même binaire lancé deux fois est à 0,99. Le portage ne change pas.

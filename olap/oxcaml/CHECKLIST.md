@@ -148,3 +148,19 @@ C.
   chaîne, comme pour Pascal : à l'auteur d'en décider.
 * **Ce qui reste.** L'agrégation de T1 fait 42 instructions par ligne pour 17 en C ; le décodage et les expressions sont
   scalaires ; VK est à 10 fois le temps de C.
+
+**VK sans vectoriseur, et le générateur LLVM** (14 décembre 2026, v7.12 ; [`results/witness9`](../../results/witness9),
+[`docs/V7.md`](../../docs/V7.md), 46 et 47). À la demande de l'auteur.
+
+* **Trois vecteurs à la fois.** Chaque composante de la requête, lue une fois, sert trois produits, avec moins de
+  calculs de rangs ; deux voies par vecteur, sans fusion (celle de la bibliothèque est un appel). À part, un fil, par
+  produit : 31,5 ns au lieu de 39,5 ; quatre voies, 37,5 ; quatre ou six vecteurs à deux voies, 31,6 et 31,8.
+* **Mesuré à part**, cinq passes, contre le portage du 7 décembre (témoin `oxcaml_v711`) : VK à 0,87 fois son temps,
+  avec un gain à chaque passe, pour un seuil de 1,6 % ; rapporté à C, de 9,3 à 8,0. Les onze autres requêtes : 1,00
+  ensemble. Le niveau spécialisé fait trois produits l'un après l'autre : son code vectoriel ne change pas.
+* **Le générateur de code par LLVM (`-llvm-backend`) n'est pas une chaîne** à cette version. Le compilateur du banc le
+  refuse (vérifications de pile, que la recette de son paquet active). Un compilateur reconstruit sans elles traduit les
+  quatre modules du niveau portable, pas le niveau spécialisé (vecteurs non traduits). Son code intermédiaire a ses
+  propres conventions d'appel et sa stratégie de ramasse-miettes, que le clang du banc refuse : il lui faut le LLVM 16
+  modifié de ses auteurs, que la session n'a pas laissé télécharger. Et il ne pose pas les points d'arrêt du
+  ramasse-miettes, que le compilateur exige pour plusieurs domaines. Rien n'est mesuré.

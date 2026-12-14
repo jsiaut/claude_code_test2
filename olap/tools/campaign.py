@@ -3,7 +3,7 @@
 au hasard.
 
 Usage : campaign.py run <répertoire de la campagne> [--passes=3] [--impls=c,duckdb,clickhouse] [--threads=1,4]
-                        [--queries=t1,...] [--machine=<numéro>]
+                        [--queries=t1,...] [--machine=<numéro>] [--side-passes=<n>]
         campaign.py summary <répertoire de la campagne>
 
 Une cellule est une implémentation, un niveau, un nombre de fils et une requête. Les implémentations sont les
@@ -27,6 +27,9 @@ olap/expected à chaque exécution. Un processus dont le vol de temps de l'hyper
 Chaque ligne garde aussi le temps de la première exécution du processus (first), sa durée entière (wall) et la somme
 de ses exécutions (exec) : le froid et le démarrage se lisent à côté de la note.
 « run » complète la campagne jusqu'au nombre de passes demandé : relancé, il reprend où il s'était arrêté.
+Avec --side-passes (docs/V7.md, 46), les cellules à tous les fils, d'où vient la note, sont mesurées d'abord, en
+--passes passes ; les autres nombres de fils, donnés à côté, le sont ensuite, en --side-passes passes. Un témoin n'est
+mesuré qu'à tous les fils.
 
 Sorties dans le répertoire de la campagne : raw.jsonl (une ligne par processus : temps, empreinte du résultat,
 mémoire de pointe, machine), calib.json (étalonnage), builds.jsonl (empreinte de ce qui est mesuré : le binaire, ou le
@@ -84,6 +87,11 @@ def impl_dir(name):
     """Répertoire d'une implémentation : olap/<nom> ; pour un témoin, olap/witness/<nom>."""
     d = os.path.join(OLAP, name)
     return d if os.path.exists(os.path.join(d, "build.sh")) else os.path.join(WITNESS, name)
+
+
+def witness(name):
+    """Un témoin (olap/witness/<nom>) : hors classement, mesuré au seul nombre de fils de la note."""
+    return name not in ENGINES and not os.path.exists(os.path.join(OLAP, name, "build.sh"))
 
 
 def jit(impl):
@@ -217,7 +225,9 @@ def run(out):
     stamp = {"machine": opt("machine", "?"), "boot_id": open("/proc/sys/kernel/random/boot_id").read().strip(), "cpu": model}
     levels = build(out, impls)
     want = {q: fnv1a(open(os.path.join(OLAP, "expected", "full", q + ".txt"), "rb").read()) for q in queries}
-    cells = [(i, lv, nt, q) for q in queries for nt in threads for i in impls for lv in levels[i] if q in ONLY.get(i, (q,))]
+    top = max(threads)
+    here = lambda i, nt, q: q in ONLY.get(i, (q,)) and (nt == top or not witness(i))  # noqa: E731
+    cells = [(i, lv, nt, q) for q in queries for nt in threads for i in impls for lv in levels[i] if here(i, nt, q)]
 
     # étalonnage : validation et nombre de répétitions
     cp = os.path.join(out, "calib.json")
@@ -243,13 +253,19 @@ def run(out):
     raw = os.path.join(out, "raw.jsonl")
     done = {(r["pass"], r["impl"], r["level"], r["threads"], r["query"]) for r in map(json.loads, open(raw))
             if r["ok"]} if os.path.exists(raw) else set()
-    for ps in range(passes):
-        rng = random.Random(7000 + ps)
-        groups = [(q, nt) for q in queries for nt in threads]
+    side = opt("side-passes", None)
+    if side is None:  # toutes les cellules à chaque passe, nombres de fils mêlés
+        schedule = [(ps, threads, 7000 + ps) for ps in range(passes)]
+    else:  # d'abord la note, à tous les fils ; puis les autres nombres de fils, en moins de passes
+        schedule = ([(ps, [top], 7000 + ps) for ps in range(passes)]
+                    + [(ps, [nt for nt in threads if nt != top], 7100 + ps) for ps in range(int(side)) if len(threads) > 1])
+    for ps, nts, seed in schedule:
+        rng = random.Random(seed)
+        groups = [(q, nt) for q in queries for nt in nts]
         rng.shuffle(groups)
         t_pass = time.time()
         for gi, (q, nt) in enumerate(groups):
-            group = [(i, lv) for i in impls for lv in levels[i] if q in ONLY.get(i, (q,))]
+            group = [(i, lv) for i in impls for lv in levels[i] if here(i, nt, q)]
             rng.shuffle(group)
             for i, lv in group:
                 if (ps, i, lv, nt, q) in done:

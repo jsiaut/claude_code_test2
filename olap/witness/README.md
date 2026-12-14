@@ -2,12 +2,12 @@
 
 Un témoin est une implémentation du banc construite autrement : un autre nom, d'autres options, un autre compilateur. Sa
 source est celle d'un portage (`olap/<langage>`), jamais une copie. Il dit ce qu'une chose pèse dans une mesure ; il
-n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`--impls`). Plans et résultats :
-[`docs/V7.md`](../../docs/V7.md), 31 à 45 ; mesures : [`results/witness`](../../results/witness) (2 décembre 2026),
-[`results/witness2`](../../results/witness2), [`results/witness3`](../../results/witness3) et
+n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`--impls`), à tous les fils. Plans et
+résultats : [`docs/V7.md`](../../docs/V7.md), 31 à 47 ; mesures : [`results/witness`](../../results/witness) (2 décembre
+2026), [`results/witness2`](../../results/witness2), [`results/witness3`](../../results/witness3) et
 [`results/witness4`](../../results/witness4) (5 décembre), [`results/witness5`](../../results/witness5) (6 décembre),
 [`results/witness6`](../../results/witness6), [`results/witness7`](../../results/witness7) et
-[`results/witness8`](../../results/witness8) (7 décembre).
+[`results/witness8`](../../results/witness8) (7 décembre), [`results/witness9`](../../results/witness9) (14 décembre).
 
 | Témoin | Source | Ce qui change | Ce qu'il mesure |
 |---|---|---|---|
@@ -33,9 +33,9 @@ n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`-
 | `go_v78` | `olap/go` au commit `d7552e7` | le portage du 6 décembre : agrégation de T1 par tranches, trois boucles d'expressions ; deux niveaux | dans `results/witness7`, ce que rendaient les tables des largeurs 1, 2 et 4, le mot repris tel quel à la largeur 32 et le décodage aux positions retenues en une lecture : la ligne « Go » y est le portage qui les avait (commit `882bd0b`), retiré depuis ; dans `results/witness8`, ce que rendent l'agrégation de T1 lue par adresse et ses expressions en une boucle : 0,87 fois le temps sur T1, rien sur les douze requêtes ; au niveau spécialisé, il y est le même code que le portage |
 | `oxcaml_v78` | `olap/oxcaml` au commit `d7552e7` | le niveau portable du portage du 6 décembre, d'avant le décodage par paires : une valeur par écriture, deux mots combinés aux positions retenues | ce que rendent le décodage par paires et par tables et le décodage aux positions retenues en une lecture |
 | `oxcaml_v710` | `olap/oxcaml` au commit `883e9d0` | le portage d'avant le profil du 7 décembre, avec son décodage par paires : sélection par deux comparaisons, trois boucles d'expressions, tri, hachage et recherche de sous-chaîne par adresses étiquetées ; deux niveaux | ce que rendent la sélection par le signe, les expressions de T1 en une boucle, et le tri, le hachage et la recherche par adresses non boxées : dans `results/witness8`, 0,93 fois le temps sur T1, T6 et TS ensemble, 0,98 sur les douze requêtes |
-| `go_v711` | `olap/go` au commit `b2d8ae5` | le niveau portable du portage du 7 décembre : décodage sans tables, un produit scalaire à la fois | ce que rendent, sur T1, les tables des largeurs 1, 2 et 4 et, sur VK, les produits menés trois par trois |
-| `java_v711` | `olap/java` au commit `b2d8ae5` | le niveau portable du portage du 7 décembre : un produit scalaire à la fois, huit accumulateurs sans fusion | ce que rendent sur VK les produits menés trois par trois, à quatre voies fusionnées |
-| `oxcaml_v711` | `olap/oxcaml` au commit `b2d8ae5` | le niveau portable du portage du 7 décembre : un produit scalaire à la fois | ce que rendent sur VK les produits menés trois par trois |
+| `go_v711` | `olap/go` au commit `b2d8ae5` | le niveau portable du portage du 7 décembre : décodage sans tables, un produit scalaire à la fois | ce que rendent, sur T1, les tables des largeurs 1, 2 et 4 (0,94 fois le temps) et, sur VK, les produits menés trois par trois (0,79) |
+| `java_v711` | `olap/java` au commit `b2d8ae5` | le niveau portable du portage du 7 décembre : un produit scalaire à la fois, huit accumulateurs sans fusion | ce que rendent sur VK les produits menés trois par trois, à quatre voies fusionnées : 0,73 fois le temps |
+| `oxcaml_v711` | `olap/oxcaml` au commit `b2d8ae5` | le niveau portable du portage du 7 décembre : un produit scalaire à la fois | ce que rendent sur VK les produits menés trois par trois : 0,87 fois le temps |
 
 Chaque `build.sh` écrit `olap_p` dans son répertoire ; `go_before`, `haskell_before`, `java_v78`, `csharp_v78`,
 `go_v78` et `oxcaml_v710`, qui sont des portages tels qu'ils étaient, et les deux autres témoins de Java écrivent

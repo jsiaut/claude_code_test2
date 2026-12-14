@@ -117,3 +117,16 @@ méthodes ; les phases sont chronométrées à part.
   campagne complète ; les options de `_JAVA_OPTIONS` ne sont pas écartées. Le lanceur du témoin laisse
   `JAVA_TOOL_OPTIONS` en place ; celui du portage la retirait, ce qui ne changeait rien sur quinze tours de VK, et il la
   laisse lui aussi depuis le 14 décembre ([`docs/V7.md`](../../docs/V7.md), 46).
+
+**VK sans vectoriseur, et le lanceur** (14 décembre 2026, v7.12 ; [`results/witness9`](../../results/witness9),
+[`docs/V7.md`](../../docs/V7.md), 46 et 47). À la demande de l'auteur.
+
+* **Trois vecteurs à la fois.** Chaque composante de la requête, lue une fois, sert trois produits ; quatre voies par
+  vecteur, multiplication et addition fusionnées (`Math.fma`) : douze chaînes, ce que le processeur mène de front. À
+  part, un fil, par produit : 18,8 ns au lieu de 29,2 ; huit voies fusionnées, 32,1 ; seize, 26,7 ; deux vecteurs à
+  quatre voies fusionnées, 23,9 ; trois vecteurs sans fusion, 23,7 à deux voies et 25,1 à quatre.
+* **Mesuré à part**, cinq passes, contre le portage du 7 décembre (témoin `java_v711`) : VK à 0,73 fois son temps, avec
+  un gain à chaque passe, pour un seuil de 1,6 % ; rapporté à C, de 7,4 à 5,9. Les onze autres requêtes, dont le code
+  n'a pas changé : 1,006 ensemble ; C16 à 1,07 dans la campagne, à 0,99 reprise hors campagne.
+* **Le lanceur** ne retire plus `JAVA_TOOL_OPTIONS` : il est celui des témoins. La garde de la session refusait d'écrire
+  un témoin qui la retire ; mesuré deux fois, la différence ne changeait rien.

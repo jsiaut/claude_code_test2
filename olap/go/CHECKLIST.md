@@ -112,3 +112,22 @@ C.
 * **Le niveau spécialisé n'a pas changé** : son binaire est le même, à l'octet près. Dans la campagne, lui et son
   témoin, deux constructions de la même source, s'écartent pourtant de 17 % sur T18, à chacune des cinq passes ; l'écart
   ne se retrouve pas ensuite, et sa cause n'est pas trouvée.
+
+**VK sans vectoriseur, et les tables remesurées** (14 décembre 2026, v7.12 ;
+[`results/witness9`](../../results/witness9), [`docs/V7.md`](../../docs/V7.md), 46 et 47). À la demande de l'auteur.
+
+* **Une affirmation fausse, corrigée.** Cette liste disait que le compilateur ne fusionne pas la multiplication et
+  l'addition en simple précision. Il les fusionne (`VFMADD231SS`), mais entre registres seulement : sa règle vient après
+  celle qui fond une lecture dans la multiplication, et dans un produit scalaire les deux facteurs sont lus en mémoire.
+* **Trois vecteurs à la fois.** Chaque composante de la requête, lue une fois, sert trois produits : sa lecture ne peut
+  plus se fondre dans une multiplication, et la fusion se fait. Deux voies par vecteur : quatorze des quinze registres.
+  À part, un fil : 26,2 ns par produit au lieu de 33,2. Deux vecteurs à quatre voies : le compilateur remonte les douze
+  lectures, trois accumulateurs vont en pile, et c'est plus lent qu'avant (39,4 ns).
+* **Mesuré à part**, cinq passes, contre le portage du 7 décembre (témoin `go_v711`) : VK à 0,79 fois son temps, avec un
+  gain à chaque passe, pour un seuil de 1,6 % donné par deux copies de C ; rapporté à C, de 8,0 à 6,3.
+* **Les tables reviennent.** Retirées le 7 décembre faute de gain établi en trois passes, elles sont remesurées en
+  cinq : T1 à 0,94 (0,91, 0,94, 1,06, 0,96 et 0,75 selon la passe), pour un seuil de 3,3 %. La marge est mince, et le
+  placement du code y a sa part ; hors campagne, quinze tours, T1 était à 0,93. La lecture unique aux positions
+  retenues, retirée avec elles, n'est pas reprise.
+* **Ailleurs** : 1,005 sur les dix autres requêtes ; reprises hors campagne, les quatre plus en retrait sont au temps du
+  témoin (C12 85 ms pour 84, C16 231 pour 237, TS 282 pour 284, C20 178 pour 181).

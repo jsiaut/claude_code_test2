@@ -728,6 +728,38 @@ d'OxCaml change par le tri, le hachage et la recherche, communs aux deux niveaux
   copies de C, elles, ne s'écartent que de 9 % au plus : dans une mesure à part, une requête isolée ne se lit qu'à 20 %
   près, et un écart n'y vaut que par sa cause dans le code et sa reprise hors campagne.
 
+### VK sans vectoriseur, et les tables de Go
+
+Dernière mesure à part avant la campagne complète, le 14 décembre, à la demande de l'auteur
+([`results/witness9`](results/witness9), avec les temps en millisecondes ; [`docs/V7.md`](docs/V7.md), 46 et 47) : VK au
+niveau portable pour les compilateurs qui ne vectorisent pas, et les tables de Go, retirées le 7. Quatre fils, douze
+requêtes, cinq passes, sur un processeur d'un autre modèle que celui de la campagne publiée (6/173) ; 13,7 % d'écart
+médian entre passes. « Go, Java et OxCaml du 7 décembre » sont les portages d'avant. Au-dessous de 1,00, la première
+colonne gagne. Niveau portable :
+
+| Implémentation | Rapportée à | T1 | T6 | T9 | T18 | TS | C4 | C12 | C16 | C20 | C33 | C36 | VK | Moyenne géométrique | Étendue des passes |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| C, copie 1 | C | 1,03 | 0,96 | 1,02 | 1,00 | 1,00 | 0,99 | 0,99 | 1,00 | 1,06 | 1,01 | 0,94 | 0,98 | 1,00 | 0,97 à 1,03 |
+| C, copie 2 | C | 1,01 | 0,98 | 0,97 | 1,02 | 0,99 | 0,97 | 1,00 | 1,07 | 1,02 | 1,00 | 0,97 | 0,99 | 1,00 | 1,00 à 1,02 |
+| Go | Go du 7 décembre | 0,94 | 0,95 | 0,96 | 1,01 | 1,03 | 1,01 | 1,04 | 1,03 | 1,02 | 1,00 | 1,00 | 0,79 | 0,98 | 0,98 à 1,02 |
+| Java | Java du 7 décembre | 1,00 | 1,03 | 1,00 | 0,98 | 0,99 | 1,02 | 1,03 | 1,07 | 0,97 | 1,01 | 0,97 | 0,73 | 0,98 | 0,97 à 1,02 |
+| OxCaml | OxCaml du 7 décembre | 0,98 | 0,96 | 0,91 | 1,01 | 1,00 | 1,07 | 1,00 | 1,00 | 0,98 | 1,01 | 1,05 | 0,87 | 0,99 | 0,97 à 1,00 |
+
+* **Trois vecteurs à la fois devant la requête.** Chaque composante de la requête, lue une fois, sert trois produits :
+  c'est, en code scalaire, la requête gardée dans les registres que les langages qui vectorisent ont depuis le
+  1er décembre. VK à 0,79 fois son temps en Go, 0,73 en Java, 0,87 en OxCaml, avec un gain à chaque passe, pour un seuil
+  de 1,6 % donné par deux copies de C. Rapporté à C : de 8,0 à 6,3, de 7,4 à 5,9 et de 9,3 à 8,0. C# n'y gagne rien, à
+  aucune des quatre découpes essayées : son produit était déjà fusionné, et il ne change pas.
+* **Une affirmation fausse l'a fait trouver.** La liste de contrôle de Go disait que son compilateur ne fusionne pas la
+  multiplication et l'addition en simple précision. Il les fusionne, mais entre registres seulement ; une composante
+  employée trois fois ne peut plus se fondre dans une multiplication, et la fusion se fait.
+* **Les tables de Go reviennent**, de peu : T1 à 0,94, pour un seuil de 3,3 %, et des passes de 0,75 à 1,06. Trois
+  passes ne l'avaient pas établi le 7 décembre ; cinq le font, sans marge.
+* **Le générateur de code par LLVM d'OxCaml n'est pas une chaîne** à cette version : il veut un compilateur reconstruit
+  sans vérifications de pile et le LLVM modifié de ses auteurs, ne pose pas les points d'arrêt du ramasse-miettes et ne
+  traduit pas les vecteurs. Rien n'a pu en être mesuré.
+* **Le lanceur de Java** ne retire plus la variable d'environnement que ses témoins laissaient : ils sont identiques.
+
 ### Les manques qui ont coûté
 
 Un manque est une capacité absente qui a empêché de suivre l'architecture commune ou d'écrire un niveau. Temps
@@ -1258,10 +1290,10 @@ Mesurer les témoins dans une campagne à part, puis en tirer le tableau ; réun
 | [`olap/SPEC.md`](olap/SPEC.md) | spécification commune : contrat d'une implémentation, format des colonnes, primitives, plans physiques, niveaux, liste de contrôle |
 | `olap/<langage>/` | les vingt implémentations, chacune avec son `build.sh`. [`olap/c`](olap/c) est la référence ; les dix-neuf portages tiennent une liste de contrôle (`CHECKLIST.md`) : ce qui est fait comme la référence, ce que le langage empêche, ce que le portage a appris |
 | `olap/queries/`, `olap/expected/` | les douze requêtes en SQL ; leurs résultats de référence, aux deux échelles |
-| `olap/witness/` | les témoins : des portages construits autrement (C en double, C sans vectoriseur, C par gcc, Zig stable, Go sans vérifications de bornes, Go avec profil, OxCaml avec son vectoriseur, Go, Haskell, Pascal et C# tels qu'ils étaient avant le 5 décembre, Pascal par le générateur natif de Free Pascal 3.3.1, Pascal du 5 décembre et Pascal par LLVM 18, Java par l'OpenJDK 25 et par GraalVM, Java, C#, Go et OxCaml du 6 décembre, OxCaml d'avant son profil, un témoin de Haskell rétracté) ; hors classement |
+| `olap/witness/` | les témoins : des portages construits autrement (C en double, C sans vectoriseur, C par gcc, Zig stable, Go sans vérifications de bornes, Go avec profil, OxCaml avec son vectoriseur, Go, Haskell, Pascal et C# tels qu'ils étaient avant le 5 décembre, Pascal par le générateur natif de Free Pascal 3.3.1, Pascal du 5 décembre et Pascal par LLVM 18, Java par l'OpenJDK 25 et par GraalVM, Java, C#, Go et OxCaml du 6 décembre, OxCaml d'avant son profil, Go, Java et OxCaml du 7 décembre, un témoin de Haskell rétracté) ; hors classement |
 | `olap/tools/` | données (`make_data.py`, `msc.py`), moteurs de référence (`engines.py`), validation (`check.py`), campagne (`campaign.py`), analyse (`analyze.py`), campagnes réunies (`pool.py`), témoins (`witness.py`), taille du code (`count.py`), essais de compilation pour ARM (`arm.py`) |
 | `results/olap_f/` | la campagne publiée : mesures brutes, étalonnage, empreintes des binaires, rapport, analyse, taille du code, relevé ARM |
-| `results/witness/` à `results/witness8/`, `results/pool.md` | les huit campagnes à part des témoins, du 2 au 7 décembre ([`docs/V7.md`](docs/V7.md), 31 à 45) ; les quatre campagnes complètes réunies |
+| `results/witness/` à `results/witness9/`, `results/pool.md` | les neuf campagnes à part des témoins, du 2 au 14 décembre ([`docs/V7.md`](docs/V7.md), 31 à 47) ; les quatre campagnes complètes réunies |
 | `results/olap_e/`, `results/chapel_s/` | la campagne d'avant (v7.2, onze requêtes : [`docs/V7.md`](docs/V7.md), 26) et la mesure à part du niveau spécialisé de Chapel (28) |
 | `results/olap_d/`, `results/olap_c/` | plus anciennes : v7.1, douze niveaux spécialisés ([`docs/V7.md`](docs/V7.md), 24) ; v7, dix requêtes (21) |
 | `results/olap_a/`, `results/olap_b/` | mesures des étapes A (référence C et moteurs) et B (première vague) |
