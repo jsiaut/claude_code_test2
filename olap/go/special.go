@@ -8,7 +8,8 @@
 //  2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
 //  3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //  4. expressions de T1 et hachage des clés, huit lignes à la fois : le compilateur ne vectorise pas de lui-même ;
-//  5. produits scalaires de VK, par tranche : seize voies dans un registre, multiplication et addition fusionnées ;
+//  5. VK : la tranche transposée par registres, deux requêtes de front, le masque d'une comparaison ; pour les
+//     normes, le produit scalaire à seize voies dans un registre, multiplication et addition fusionnées ;
 //  6. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 //
 // Le paquet n'offre ni écriture non temporelle ni préchargement : la répartition et les sondes restent celles du
@@ -237,7 +238,7 @@ func hashLongs(v []int64, h []uint64) {
 	archsimd.ClearAVXUpperBits()
 }
 
-// ------------------------------------------------------------------------------------------------ 5. produit scalaire
+// ------------------------------------------------------------------------------------------------ 5. VK
 
 // Produit scalaire de deux vecteurs de VK, pour les normes : seize voies dans un registre, multiplication et
 // addition fusionnées. Réduction par moitiés dans les registres, puis par la mémoire : le code scalaire du
@@ -254,30 +255,127 @@ func dot(a, b *[vkDim]float32) float32 {
 	return (t[0] + t[2]) + (t[1] + t[3])
 }
 
-// Produits scalaires de x et de chaque vecteur d'une tranche. La requête reste dans huit registres ; chaque produit
-// est réduit sans quitter les registres, et sa voie basse est écrite avec trois voies de plus, que l'écriture
-// suivante recouvre : out a cette marge.
-func dots(x *[vkDim]float32, v [][vkDim]float32, out []float32) {
-	x0, x1 := archsimd.LoadFloat32x16(x[0:16]), archsimd.LoadFloat32x16(x[16:32])
-	x2, x3 := archsimd.LoadFloat32x16(x[32:48]), archsimd.LoadFloat32x16(x[48:64])
-	x4, x5 := archsimd.LoadFloat32x16(x[64:80]), archsimd.LoadFloat32x16(x[80:96])
-	x6, x7 := archsimd.LoadFloat32x16(x[96:112]), archsimd.LoadFloat32x16(x[112:128])
-	for i := range v {
-		a := &v[i]
-		s := x0.Mul(archsimd.LoadFloat32x16(a[0:16]))
-		s = x1.MulAdd(archsimd.LoadFloat32x16(a[16:32]), s)
-		s = x2.MulAdd(archsimd.LoadFloat32x16(a[32:48]), s)
-		s = x3.MulAdd(archsimd.LoadFloat32x16(a[48:64]), s)
-		s = x4.MulAdd(archsimd.LoadFloat32x16(a[64:80]), s)
-		s = x5.MulAdd(archsimd.LoadFloat32x16(a[80:96]), s)
-		s = x6.MulAdd(archsimd.LoadFloat32x16(a[96:112]), s)
-		s = x7.MulAdd(archsimd.LoadFloat32x16(a[112:128]), s)
-		s8 := s.GetLo().Add(s.GetHi())
-		s4 := s8.GetLo().Add(s8.GetHi())
-		s2 := s4.ConcatAddPairs(s4) // les quatre dernières voies par paires voisines : les sommes sont exactes
-		s2.ConcatAddPairs(s2).Store(out[i : i+4])
+// Tranche transposée (SPEC, 4.9) : t porte les 64 vecteurs d'une tranche composante par composante, quatre registres
+// par rangée. Seize vecteurs sur seize composantes se transposent dans les registres : voies entrelacées par paires,
+// puis par quatre, puis quarts de registre échangés ; chaque étape est une permutation de deux registres, dont voici
+// les indices (16 et plus : le second registre).
+const vkFront = 2 // requêtes menées de front devant une tranche
+
+var vkWeave = [6][16]uint32{
+	{0, 16, 1, 17, 4, 20, 5, 21, 8, 24, 9, 25, 12, 28, 13, 29},   // paires : voies basses de chaque quart
+	{2, 18, 3, 19, 6, 22, 7, 23, 10, 26, 11, 27, 14, 30, 15, 31}, // voies hautes
+	{0, 1, 16, 17, 4, 5, 20, 21, 8, 9, 24, 25, 12, 13, 28, 29},   // par quatre : paires basses
+	{2, 3, 18, 19, 6, 7, 22, 23, 10, 11, 26, 27, 14, 15, 30, 31}, // paires hautes
+	{0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27},   // quarts pairs
+	{4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31}, // quarts impairs
+}
+
+func vkTranspose(v [][vkDim]float32, t *Tile) {
+	if len(v) < vkTile { // tranche incomplète, la dernière d'une table : copie, complétée par des zéros
+		for k := range t {
+			row := &t[k]
+			for j := range v {
+				row[j] = v[j][k]
+			}
+			for j := len(v); j < vkTile; j++ {
+				row[j] = 0
+			}
+		}
+		return
+	}
+	pl, ph := archsimd.LoadUint32x16Array(&vkWeave[0]), archsimd.LoadUint32x16Array(&vkWeave[1])
+	fl, fh := archsimd.LoadUint32x16Array(&vkWeave[2]), archsimd.LoadUint32x16Array(&vkWeave[3])
+	qe, qo := archsimd.LoadUint32x16Array(&vkWeave[4]), archsimd.LoadUint32x16Array(&vkWeave[5])
+	var r, s [16]archsimd.Float32x16
+	for jb := 0; jb < vkTile; jb += 16 {
+		for kb := 0; kb < vkDim; kb += 16 {
+			for i := range r {
+				r[i] = archsimd.LoadFloat32x16(v[jb+i][kb : kb+16])
+			}
+			for i := 0; i < 16; i += 2 {
+				s[i], s[i+1] = r[i].ConcatPermute(r[i+1], pl), r[i].ConcatPermute(r[i+1], ph)
+			}
+			for i := 0; i < 16; i += 4 {
+				r[i], r[i+1] = s[i].ConcatPermute(s[i+2], fl), s[i].ConcatPermute(s[i+2], fh)
+				r[i+2], r[i+3] = s[i+1].ConcatPermute(s[i+3], fl), s[i+1].ConcatPermute(s[i+3], fh)
+			}
+			for e := range 4 {
+				abLo, abHi := r[e].ConcatPermute(r[4+e], qe), r[e].ConcatPermute(r[4+e], qo)
+				cdLo, cdHi := r[8+e].ConcatPermute(r[12+e], qe), r[8+e].ConcatPermute(r[12+e], qo)
+				abLo.ConcatPermute(cdLo, qe).Store(t[kb+e][jb : jb+16])
+				abHi.ConcatPermute(cdHi, qe).Store(t[kb+4+e][jb : jb+16])
+				abLo.ConcatPermute(cdLo, qo).Store(t[kb+8+e][jb : jb+16])
+				abHi.ConcatPermute(cdHi, qo).Store(t[kb+12+e][jb : jb+16])
+			}
+		}
 	}
 	archsimd.ClearAVXUpperBits()
+}
+
+// Distances d'une requête, puis de deux menées de front, aux 64 vecteurs de la tranche. Chaque composante d'une
+// requête, diffusée dans un registre, multiplie une rangée de t ; quatre registres d'accumulateurs par requête sont
+// ses 64 produits scalaires, sans réduction. À deux requêtes, chaque rangée, lue une fois, sert les deux. Deux, et
+// non quatre comme la référence : le compilateur ne garde que quinze registres d'un tour de boucle à l'autre, et
+// seize accumulateurs passent en partie par la pile (VK : 112 ms à quatre requêtes, 92 à deux ou à trois).
+func vkOne(t *Tile, q *[vkDim]float32, norm *[vkTile]float32, qn float32, dist *[vkTile]float32) {
+	var a0, a1, a2, a3 archsimd.Float32x16
+	for k := range t {
+		row, x := &t[k], archsimd.BroadcastFloat32x16(q[k])
+		a0 = x.MulAdd(archsimd.LoadFloat32x16(row[0:16]), a0)
+		a1 = x.MulAdd(archsimd.LoadFloat32x16(row[16:32]), a1)
+		a2 = x.MulAdd(archsimd.LoadFloat32x16(row[32:48]), a2)
+		a3 = x.MulAdd(archsimd.LoadFloat32x16(row[48:64]), a3)
+	}
+	vkDist(a0, a1, a2, a3, norm, qn, dist)
+	archsimd.ClearAVXUpperBits()
+}
+
+func vkMany(t *Tile, q [][vkDim]float32, norm *[vkTile]float32, qn []float32, dist *[vkFront][vkTile]float32) {
+	var a0, a1, a2, a3, b0, b1, b2, b3 archsimd.Float32x16
+	qa, qb := &q[0], &q[1]
+	for k := range t {
+		row := &t[k]
+		t0, t1 := archsimd.LoadFloat32x16(row[0:16]), archsimd.LoadFloat32x16(row[16:32])
+		t2, t3 := archsimd.LoadFloat32x16(row[32:48]), archsimd.LoadFloat32x16(row[48:64])
+		x := archsimd.BroadcastFloat32x16(qa[k])
+		a0, a1, a2, a3 = x.MulAdd(t0, a0), x.MulAdd(t1, a1), x.MulAdd(t2, a2), x.MulAdd(t3, a3)
+		x = archsimd.BroadcastFloat32x16(qb[k])
+		b0, b1, b2, b3 = x.MulAdd(t0, b0), x.MulAdd(t1, b1), x.MulAdd(t2, b2), x.MulAdd(t3, b3)
+	}
+	vkDist(a0, a1, a2, a3, norm, qn[0], &dist[0])
+	vkDist(b0, b1, b2, b3, norm, qn[1], &dist[1])
+	archsimd.ClearAVXUpperBits()
+}
+
+// Les distances d'une requête : norme de la requête + normes des vecteurs - 2 x ses quatre registres de produits.
+func vkDist(s0, s1, s2, s3 archsimd.Float32x16, norm *[vkTile]float32, qn float32, dist *[vkTile]float32) {
+	n, two := archsimd.BroadcastFloat32x16(qn), archsimd.BroadcastFloat32x16(-2)
+	two.MulAdd(s0, n.Add(archsimd.LoadFloat32x16(norm[0:16]))).Store(dist[0:16])
+	two.MulAdd(s1, n.Add(archsimd.LoadFloat32x16(norm[16:32]))).Store(dist[16:32])
+	two.MulAdd(s2, n.Add(archsimd.LoadFloat32x16(norm[32:48]))).Store(dist[32:48])
+	two.MulAdd(s3, n.Add(archsimd.LoadFloat32x16(norm[48:64]))).Store(dist[48:64])
+}
+
+// Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id, devant ses dix
+// meilleurs : le masque de celles qui ne dépassent pas celle du dixième, puis ses bits dans l'ordre des identifiants,
+// comme si les vecteurs étaient venus un par un.
+func vkOffer(dist *[vkTile]float32, n int, id int32, b *Best) {
+	w := archsimd.BroadcastFloat32x16(b[vkK-1].d)
+	m := uint64(archsimd.LoadFloat32x16(dist[0:16]).LessEqual(w).ToBits()) |
+		uint64(archsimd.LoadFloat32x16(dist[16:32]).LessEqual(w).ToBits())<<16 |
+		uint64(archsimd.LoadFloat32x16(dist[32:48]).LessEqual(w).ToBits())<<32 |
+		uint64(archsimd.LoadFloat32x16(dist[48:64]).LessEqual(w).ToBits())<<48
+	archsimd.ClearAVXUpperBits()
+	if n < vkTile {
+		m &= 1<<n - 1
+	}
+	for ; m != 0; m &= m - 1 {
+		i := bits.TrailingZeros64(m)
+		c := Near{dist[i], id + int32(i)}
+		if c.before(b[vkK-1]) {
+			b.insert(c)
+		}
+	}
 }
 
 // ------------------------------------------------------------------------------------------------ 6. somme préfixe

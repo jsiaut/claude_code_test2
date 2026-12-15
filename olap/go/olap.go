@@ -1826,16 +1826,16 @@ func (q *C20) run() {
 // ================================================================================================ VK
 
 // Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
-// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de vkTile vecteurs, pour chaque
-// requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
-// Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant). Les produits
-// d'une tranche sont calculés d'abord (dots), puis comparés : une primitive par tranche, comme les autres primitives
-// de ce portage, qui travaillent par vecteur.
+// de la base. Par tranche de vkTile vecteurs de base : leurs normes, la tranche transposée (SPEC, 4.9), puis, pour
+// vkFront requêtes à la fois, leurs distances aux vecteurs de la tranche (norme de la requête + norme du vecteur -
+// 2 x produit). Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+// La transposition, les distances et leur présentation aux dix meilleurs sont du niveau.
 type Near struct {
 	d  float32
 	id int32
 }
 type Best [vkK]Near
+type Tile [vkDim][vkTile]float32 // la tranche transposée : rangée k, vecteur j (32 Kio)
 
 func (x Near) before(y Near) bool { return x.d < y.d || (x.d == y.d && x.id < y.id) }
 func (b *Best) insert(x Near) {
@@ -1883,25 +1883,32 @@ func (q *VK) run() {
 		for i := range mine {
 			mine[i].clear()
 		}
-		norm := array[float32](&arena[tid], VEC)
-		var prod [vkTile + 4]float32 // produits d'une tranche, avec la marge des écritures du niveau spécialisé
+		norm := (*[vkTile]float32)(array[float32](&arena[tid], vkTile))
+		tile := &array[Tile](&arena[tid], 1)[0]
+		dist := &array[[vkFront][vkTile]float32](&arena[tid], 1)[0]
 		for m := q.ctr.take(); m >= 0; m = q.ctr.take() {
 			row := m * VEC
-			v := q.bv[row:min(row+VEC, len(q.bv))]
-			for i := range v {
-				norm[i] = dot(&v[i], &v[i])
-			}
-			for t := 0; t < len(v); t += vkTile { // tranche de vecteurs qui tient dans le cache de premier niveau
-				tile := v[t:min(t+vkTile, len(v))]
-				for qi := range q.qv {
-					dots(&q.qv[qi], tile, prod[:])
-					xn, b := q.qn[qi], &mine[qi]
-					for i := range tile {
-						c := Near{xn + norm[t+i] - 2*prod[i], int32(row + t + i)}
-						if c.before(b[vkK-1]) {
-							b.insert(c)
-						}
+			chunk := q.bv[row:min(row+VEC, len(q.bv))]
+			for t := 0; t < len(chunk); t += vkTile { // tranche de vecteurs qui tient dans le cache de premier niveau
+				v := chunk[t:min(t+vkTile, len(chunk))]
+				id := int32(row + t)
+				for i := range v { // normes : chaque vecteur avec lui-même ; une tranche incomplète : celles des zéros
+					norm[i] = dot(&v[i], &v[i])
+				}
+				for i := len(v); i < vkTile; i++ {
+					norm[i] = 0
+				}
+				vkTranspose(v, tile)
+				qi := 0
+				for ; qi+vkFront <= nq; qi += vkFront {
+					vkMany(tile, q.qv[qi:qi+vkFront], norm, q.qn[qi:qi+vkFront], dist)
+					for z := range vkFront {
+						vkOffer(&dist[z], len(v), id, &mine[qi+z])
 					}
+				}
+				for ; qi < nq; qi++ {
+					vkOne(tile, &q.qv[qi], norm, q.qn[qi], &dist[0])
+					vkOffer(&dist[0], len(v), id, &mine[qi])
 				}
 			}
 		}

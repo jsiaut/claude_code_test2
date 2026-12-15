@@ -31,8 +31,9 @@ func prefixSum(out []int32, n int, first int32) {
 	}
 }
 
-// Produit scalaire de deux vecteurs de VK, en simple précision. Huit voies : la composante k va à l'accumulateur
-// k mod 8. Le compilateur ne vectorise pas et ne fusionne pas la multiplication et l'addition en simple précision.
+// Produit scalaire de deux vecteurs de VK, en simple précision ; il sert aux normes. Huit voies : la composante k va
+// à l'accumulateur k mod 8. Le compilateur ne vectorise pas et ne fusionne pas la multiplication et l'addition en
+// simple précision.
 func dot(a, b *[vkDim]float32) float32 {
 	var s0, s1, s2, s3, s4, s5, s6, s7 float32
 	for k := 0; k < vkDim; k += 8 {
@@ -50,33 +51,64 @@ func dot(a, b *[vkDim]float32) float32 {
 	return ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7))
 }
 
-// Produits scalaires de x et de trois vecteurs à la fois, deux voies chacun. Chaque composante de x, lue une fois,
-// sert trois produits : sa lecture ne peut plus se fondre dans une multiplication, et le compilateur fusionne alors
-// la multiplication et l'addition (il ne le fait qu'entre registres). Six accumulateurs, deux composantes de x et six
-// des vecteurs : quatorze des quinze registres ; une voie de plus, et des accumulateurs iraient en pile.
-func dot3(x, u, v, w *[vkDim]float32) (float32, float32, float32) {
-	var a0, a1, b0, b1, c0, c1 float32
-	for k := 0; k < vkDim; k += 2 {
-		x0, x1 := x[k], x[k+1]
-		a0 += x0 * u[k]
-		b0 += x0 * v[k]
-		c0 += x0 * w[k]
-		a1 += x1 * u[k+1]
-		b1 += x1 * v[k+1]
-		c1 += x1 * w[k+1]
+// Tranche transposée (SPEC, 4.9) : t porte les vkTile vecteurs d'une tranche composante par composante (t[k][j] =
+// composante k du vecteur j), une tranche incomplète complétée par des zéros. La copie va rangée par rangée.
+const vkFront = 2 // requêtes menées de front devant une tranche
+
+func vkTranspose(v [][vkDim]float32, t *Tile) {
+	for k := range t {
+		row := &t[k]
+		for j := range v {
+			row[j] = v[j][k]
+		}
+		for j := len(v); j < vkTile; j++ {
+			row[j] = 0
+		}
 	}
-	return a0 + a1, b0 + b1, c0 + c1
 }
 
-// Produits scalaires de x et de chaque vecteur d'une tranche : trois par trois, le reste un par un.
-func dots(x *[vkDim]float32, v [][vkDim]float32, out []float32) {
-	out = out[:len(v)]
-	i := 0
-	for ; i+3 <= len(v); i += 3 {
-		out[i], out[i+1], out[i+2] = dot3(x, &v[i], &v[i+1], &v[i+2])
+// Distances d'une requête, puis de deux menées de front, aux vkTile vecteurs de la tranche : la composante k de la
+// requête multiplie la rangée k, et vkTile accumulateurs portent les produits scalaires, sans voies ni réduction. À
+// deux requêtes, chaque rangée, lue une fois, sert les deux. Le compilateur ne vectorise pas : les accumulateurs
+// restent en mémoire.
+func vkOne(t *Tile, q *[vkDim]float32, norm *[vkTile]float32, qn float32, dist *[vkTile]float32) {
+	var a [vkTile]float32
+	for k := range t {
+		x, row := q[k], &t[k]
+		for j := range row {
+			a[j] += x * row[j]
+		}
 	}
-	for ; i < len(v); i++ {
-		out[i] = dot(x, &v[i])
+	for j := range a {
+		dist[j] = qn + norm[j] - 2*a[j]
+	}
+}
+
+func vkMany(t *Tile, q [][vkDim]float32, norm *[vkTile]float32, qn []float32, dist *[vkFront][vkTile]float32) {
+	var a, b [vkTile]float32
+	q0, q1 := &q[0], &q[1]
+	for k := range t {
+		x, y, row := q0[k], q1[k], &t[k]
+		for j := range row {
+			a[j] += x * row[j]
+			b[j] += y * row[j]
+		}
+	}
+	n0, n1 := qn[0], qn[1]
+	for j := range a {
+		dist[0][j] = n0 + norm[j] - 2*a[j]
+		dist[1][j] = n1 + norm[j] - 2*b[j]
+	}
+}
+
+// Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id, devant ses dix
+// meilleurs : dans l'ordre des identifiants, comme si les vecteurs étaient venus un par un.
+func vkOffer(dist *[vkTile]float32, n int, id int32, b *Best) {
+	for i, d := range dist[:n] {
+		c := Near{d, id + int32(i)}
+		if c.before(b[vkK-1]) {
+			b.insert(c)
+		}
 	}
 }
 
