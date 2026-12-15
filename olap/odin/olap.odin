@@ -2249,9 +2249,11 @@ vk_offer :: #force_inline proc "contextless" (#no_alias dist: [^]f32, n: int, id
 vk_task :: proc "contextless" (tid: int) {
 	best := vk.best[tid * vk.nq * VK_K:]
 	near_clear(best, vk.nq * VK_K)
-	norm: [VK_TILE]f32 = ---
-	tile: [VK_DIM * VK_TILE]f32 = --- // la tranche transposée : 32 Kio
-	dist: [VK_FRONT * VK_TILE]f32 = ---
+	// Dans l'arène, alignées sur 64 octets : en variables locales elles ne le sont pas, et une lecture sur deux du
+	// noyau était à cheval sur deux lignes de cache (docs/V7.md, 52).
+	norm := arena_make(&arena[tid], f32, VK_TILE)
+	tile := arena_make(&arena[tid], f32, VK_DIM * VK_TILE) // la tranche transposée : 32 Kio
+	dist := arena_make(&arena[tid], f32, VK_FRONT * VK_TILE)
 	dots: Dots = ---
 	for {
 		m := take(&vk.ctr)

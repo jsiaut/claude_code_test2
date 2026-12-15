@@ -2770,17 +2770,18 @@ var
   compilateur C sans qu'on le lui demande. Rien n'y est réordonné pour autant : l'ordre des additions est écrit. }
 {$PUSH}{$OPTIMIZATION FASTMATH}
 
-{ Les seize voies du produit scalaire de a et b, en simple précision, écrites à l : la composante k va à la voie
-  k mod 16. Le produit, qui sert aux normes, est en deux temps : écrites en mémoire, les seize voies donnent au
-  vectoriseur de LLVM de quoi les assembler ; rendues par une somme, il ne les assemble que deux par deux. La
-  multiplication et l'addition sont fusionnées par FMASingle, l'opération de la bibliothèque du langage. }
+{ Les huit voies du produit scalaire de a et b, en simple précision, écrites à l : la composante k va à la voie
+  k mod 8. Le produit, qui sert aux normes, est en deux temps : écrites en mémoire, les voies donnent au vectoriseur
+  de LLVM de quoi les assembler ; rendues par une somme, il ne les assemble que deux par deux. Huit voies et non
+  seize : à seize, LLVM prend un registre de 512 bits, et le noyau de VK, en registres de 256 bits, ralentit après
+  lui (docs/V7.md, 52). La multiplication et l'addition sont fusionnées par FMASingle, l'opération de la bibliothèque
+  du langage. }
 procedure DotLanes(l, a, b: PF32); inline;
 var
-  s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15: Single;
+  s0, s1, s2, s3, s4, s5, s6, s7: Single;
   k: Int32;
 begin
   s0 := 0; s1 := 0; s2 := 0; s3 := 0; s4 := 0; s5 := 0; s6 := 0; s7 := 0;
-  s8 := 0; s9 := 0; s10 := 0; s11 := 0; s12 := 0; s13 := 0; s14 := 0; s15 := 0;
   k := 0;
   while k < VK_DIM do
   begin
@@ -2792,31 +2793,21 @@ begin
     s5 := FMASingle(a[k + 5], b[k + 5], s5);
     s6 := FMASingle(a[k + 6], b[k + 6], s6);
     s7 := FMASingle(a[k + 7], b[k + 7], s7);
-    s8 := FMASingle(a[k + 8], b[k + 8], s8);
-    s9 := FMASingle(a[k + 9], b[k + 9], s9);
-    s10 := FMASingle(a[k + 10], b[k + 10], s10);
-    s11 := FMASingle(a[k + 11], b[k + 11], s11);
-    s12 := FMASingle(a[k + 12], b[k + 12], s12);
-    s13 := FMASingle(a[k + 13], b[k + 13], s13);
-    s14 := FMASingle(a[k + 14], b[k + 14], s14);
-    s15 := FMASingle(a[k + 15], b[k + 15], s15);
-    k := k + 16;
+    k := k + 8;
   end;
   l[0] := s0; l[1] := s1; l[2] := s2; l[3] := s3; l[4] := s4; l[5] := s5; l[6] := s6; l[7] := s7;
-  l[8] := s8; l[9] := s9; l[10] := s10; l[11] := s11; l[12] := s12; l[13] := s13; l[14] := s14; l[15] := s15;
 end;
 
-{ Réduction par moitiés des seize voies : les voies j et j + 8, puis j et j + 4, j et j + 2, 0 et 1. }
+{ Réduction par moitiés des huit voies : les voies j et j + 4, puis j et j + 2, 0 et 1. }
 function LanesSum(l: PF32): Single; inline;
 begin
-  Result := (((l[0] + l[8]) + (l[4] + l[12])) + ((l[2] + l[10]) + (l[6] + l[14])))
-    + (((l[1] + l[9]) + (l[5] + l[13])) + ((l[3] + l[11]) + (l[7] + l[15])));
+  Result := ((l[0] + l[4]) + (l[2] + l[6])) + ((l[1] + l[5]) + (l[3] + l[7]));
 end;
 
 { Produit scalaire de deux vecteurs. }
 function Dot(a, b: PF32): Single;
 var
-  l: array[0..15] of Single;
+  l: array[0..7] of Single;
 begin
   DotLanes(@l[0], a, b);
   Result := LanesSum(@l[0]);
@@ -2853,11 +2844,19 @@ begin
 end;
 
 { Tranche transposée : t porte les VK_TILE vecteurs d'une tranche composante par composante (t[k * VK_TILE + j] =
-  composante k du vecteur j), une tranche incomplète complétée par des zéros. La copie va rangée par rangée. }
+  composante k du vecteur j), une tranche incomplète complétée par des zéros. La copie va rangée par rangée. Une
+  tranche complète est copiée sans test par valeur : le test fait prendre à LLVM des masques de 512 bits. }
 procedure VkTranspose(v: PF32; n: Int32; t: PF32);
 var
   j, k: Int32;
 begin
+  if n = VK_TILE then
+  begin
+    for k := 0 to VK_DIM - 1 do
+      for j := 0 to VK_TILE - 1 do
+        t[k * VK_TILE + j] := v[j * VK_DIM + k];
+    Exit;
+  end;
   for k := 0 to VK_DIM - 1 do
     for j := 0 to VK_TILE - 1 do
       if j < n then
@@ -2926,11 +2925,13 @@ end;
 
 { Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id0, devant ses dix
   meilleurs. Si toutes dépassent celle du dixième, rien à faire : un compte le dit. Sinon elles sont présentées dans
-  l'ordre des identifiants, comme si les vecteurs étaient venus un par un. }
+  l'ordre des identifiants, comme si les vecteurs étaient venus un par un. Le compteur a 64 bits : à 32 bits, le
+  compilateur l'additionne en 64 bits puis le ramène à 32, somme que LLVM ne reconnaît pas et laisse scalaire. }
 procedure VkOffer(dist: PF32; n, id0: Int32; b: PNear);
 var
   w: Single;
-  c, i: Int32;
+  c: Int64;
+  i: Int32;
 begin
   w := b[VK_K - 1].d;
   c := 0;

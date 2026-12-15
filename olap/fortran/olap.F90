@@ -2713,16 +2713,28 @@ contains
   end subroutine
 
   ! Tranche transposée : t(j, k) est la composante k du vecteur j ; une colonne de t porte donc une même composante
-  ! des VK_TILE vecteurs, une tranche incomplète complétée par des zéros. La copie va composante par composante.
+  ! des VK_TILE vecteurs, une tranche incomplète complétée par des zéros. La copie va composante par composante. Les
+  ! vecteurs sont lus à la suite (v), et ceux d'une tranche complète par une table de rangs (at) : écrite avec un pas
+  ! constant, la boucle reste scalaire, huit instructions par valeur ; par la table, le compilateur groupe les
+  ! lectures, huit valeurs à la fois (docs/V7.md, 52).
   subroutine vk_transpose(v, n, t)
     !GCC$ ATTRIBUTES noinline :: vk_transpose
     integer(int32), intent(in) :: n
-    real(real32), intent(in) :: v(0:VK_DIM - 1, 0:n - 1)
+    real(real32), intent(in) :: v(0:VK_DIM * n - 1)
     real(real32), intent(out) :: t(0:VK_TILE - 1, 0:VK_DIM - 1)
     integer(int32) :: j, k
+    integer(int32), parameter :: at(0:VK_TILE - 1) = [(j * VK_DIM, j = 0, VK_TILE - 1)]  ! rang du vecteur j
+    if (n == VK_TILE) then
+      do k = 0, VK_DIM - 1
+        do j = 0, VK_TILE - 1
+          t(j, k) = v(at(j) + k)
+        end do
+      end do
+      return
+    end if
     do k = 0, VK_DIM - 1
       do j = 0, n - 1
-        t(j, k) = v(k, j)
+        t(j, k) = v(j * VK_DIM + k)
       end do
       t(n:, k) = 0
     end do

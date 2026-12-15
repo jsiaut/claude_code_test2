@@ -159,7 +159,10 @@ package body Level is
       return (U (0) + U (2)) + (U (1) + U (3));
    end Dot;
 
-   --  Tranche transposée (SPEC, 4.9) : la copie va rangée par rangée.
+   --  Tranche transposée (SPEC, 4.9) : la copie va rangée par rangée. Une tranche complète est lue par une table de
+   --  rangs (Start), dans une rangée locale qu'aucun pointeur ne désigne : avec un pas constant, ou écrite droit dans
+   --  la tranche, dont le compilateur ne sait pas qu'elle ne recouvre pas les vecteurs lus, la boucle reste scalaire ;
+   --  ainsi il groupe les lectures, huit valeurs à la fois (docs/V7.md, 52).
    type Tile is array (0 .. VK_DIM * VK_TILE - 1) of F32;  --  rangée K, vecteur J : K * VK_TILE + J
    type Tile_Ptr is access all Tile;
    function To_Tile is new Ada.Unchecked_Conversion (Address, Tile_Ptr);
@@ -167,10 +170,27 @@ package body Level is
    type Vectors_Ptr is access all Vectors;
    function To_Vectors is new Ada.Unchecked_Conversion (Address, Vectors_Ptr);
 
+   type Starts is array (0 .. VK_TILE - 1) of Integer;
+   Start : constant Starts := [for J in Starts'Range => J * VK_DIM];  --  rang du vecteur J parmi les valeurs lues
    procedure Vk_Transpose (V : Address; N : I64; T : Address) is
       Src : constant Vectors_Ptr := To_Vectors (V);
       Dst : constant Tile_Ptr := To_Tile (T);
    begin
+      if N = VK_TILE then
+         declare
+            R : array (0 .. VK_TILE - 1) of F32;
+         begin
+            for K in 0 .. VK_DIM - 1 loop
+               for J in R'Range loop
+                  R (J) := Src (Start (J) + K);
+               end loop;
+               for J in R'Range loop
+                  Dst (K * VK_TILE + J) := R (J);
+               end loop;
+            end loop;
+         end;
+         return;
+      end if;
       for K in 0 .. VK_DIM - 1 loop
          for J in 0 .. VK_TILE - 1 loop
             Dst (K * VK_TILE + J) := (if I64 (J) < N then Src (J * VK_DIM + K) else 0.0);

@@ -77,6 +77,14 @@ when !SPECIAL {
 	VK_FRONT :: 2 // requêtes menées de front devant une tranche
 
 	vk_transpose :: proc "contextless" (#no_alias v: [^]f32, n: int, #no_alias t: [^]f32) {
+		if n == VK_TILE { // tranche complète, sans test par valeur : le test fait prendre des masques de 512 bits
+			for k in 0 ..< VK_DIM {
+				for j in 0 ..< VK_TILE {
+					t[k * VK_TILE + j] = v[j * VK_DIM + k]
+				}
+			}
+			return
+		}
 		for k in 0 ..< VK_DIM {
 			for j in 0 ..< VK_TILE {
 				t[k * VK_TILE + j] = v[j * VK_DIM + k] if j < n else 0

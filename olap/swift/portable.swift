@@ -111,17 +111,20 @@ typealias Lanes = InlineArray<16, Float>
     vkPut(&a0, dist); vkPut(&a1, dist + 16); vkPut(&a2, dist + 32); vkPut(&a3, dist + 48)
     vkPut(&b0, dist + 64); vkPut(&b1, dist + 80); vkPut(&b2, dist + 96); vkPut(&b3, dist + 112)
 }
-// Nombre de distances de la tranche qui ne dépassent pas w, compté par seize voies : la forme que le compilateur
-// vectorise (un compteur unique donne une boucle scalaire à un branchement par distance).
+// 1 si une distance de la tranche ne dépasse pas w, 0 sinon : par le minimum des distances, pris par seize voies
+// puis réduit par moitiés. C'est la forme que le compilateur vectorise : un compteur unique donne une boucle scalaire
+// à un branchement par distance, et un compte par seize voies seize lectures groupées de quatre valeurs
+// (docs/V7.md, 52).
 @inline(__always) func vkReach(_ dist: UnsafePointer<Float>, _ w: Float) -> Int {
-    var c = InlineArray<16, Int32>(repeating: 0)
+    var m = InlineArray<16, Float>(repeating: .infinity)
     for g in 0..<4 {
         let d = dist + 16 &* g
-        for j in 0..<16 { c[j] &+= d[j] <= w ? 1 : 0 }
+        for j in 0..<16 { m[j] = d[j] < m[j] ? d[j] : m[j] }
     }
-    var n: Int32 = 0
-    for j in 0..<16 { n &+= c[j] }
-    return Int(n)
+    for j in 0..<8 { m[j] = m[j + 8] < m[j] ? m[j + 8] : m[j] }
+    for j in 0..<4 { m[j] = m[j + 4] < m[j] ? m[j + 4] : m[j] }
+    let x = m[0] < m[2] ? m[0] : m[2], y = m[1] < m[3] ? m[1] : m[3]
+    return (x < y ? x : y) <= w ? 1 : 0
 }
 
 // Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.

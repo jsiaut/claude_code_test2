@@ -2455,9 +2455,10 @@ def c20_run(c: Ctx, mut res: List[UInt8]):
 # l'adresse des normes des requêtes, puis celle des dix meilleurs.
 comptime VK_FRONT = 4 if SPECIAL else 2  # requêtes menées de front devant une tranche
 
-# Produit scalaire de deux vecteurs de VK, en simple précision ; il ne sert qu'aux normes. Niveau portable, seize
-# voies : la composante k va à l'accumulateur k mod 16 ; puis réduction par moitiés. Niveau spécialisé : seize voies
-# dans un registre, multiplication et addition fusionnées.
+# Produit scalaire de deux vecteurs de VK, en simple précision ; il ne sert qu'aux normes. Niveau portable, huit
+# voies : la composante k va à l'accumulateur k mod 8 ; puis réduction par moitiés. Huit et non seize : à seize, le
+# compilateur prend un registre de 512 bits, et le noyau de VK, en registres de 256 bits, ralentit après lui
+# (docs/V7.md, 52). Niveau spécialisé : seize voies dans un registre, multiplication et addition fusionnées.
 @inline(.always)
 def dot(a: PF, b: PF) -> Float32:
     comptime if SPECIAL:
@@ -2466,14 +2467,12 @@ def dot(a: PF, b: PF) -> Float32:
             acc = a.unsafe_load[width=16, alignment=4](16 * k).fma(b.unsafe_load[width=16, alignment=4](16 * k), acc)
         return acc.reduce_add()
     else:
-        var s = Array[Float32, 16](fill=0)
+        var s = Array[Float32, 8](fill=0)
         var k = 0
         while k < VK_DIM:
-            comptime for j in range(16):
+            comptime for j in range(8):
                 s[j] += a[unsafe_offset=k + j] * b[unsafe_offset=k + j]
-            k += 16
-        comptime for j in range(8):
-            s[j] += s[j + 8]
+            k += 8
         comptime for j in range(4):
             s[j] += s[j + 4]
         return (s[0] + s[2]) + (s[1] + s[3])
