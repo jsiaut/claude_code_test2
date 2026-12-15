@@ -11,7 +11,9 @@ répertoires de olap/ qui ont un build.sh ; chacune est construite, depuis les f
 mesurer. Les moteurs de référence (duckdb, clickhouse) sont des cellules comme les autres, sans niveau, mesurées par
 engines.py ; leurs résultats sont vérifiés à part (engines.py expected). FAISS n'est mesuré que sur VK. Les témoins
 (olap/witness/<nom>, construits de la source d'une implémentation avec d'autres options ou un autre compilateur) ne
-sont mesurés que sur demande (--impls).
+sont mesurés que sur demande (--impls). Un témoin peut aussi être un portage tel qu'il était à un commit, sans
+répertoire à lui (docs/V7.md, 50) : « <langage>@<commit> » ; sa source, reprise par git dans olap/witness/at (que git
+ignore), y est construite par son propre build.sh.
 
 Étalonnage : le résultat de chaque cellule est vérifié, et son temps établi fixe le nombre de répétitions (environ 3 s
 par processus, de 5 à 1 000). Implémentation compilée d'avance : une exécution d'échauffement, puis celle qui donne le
@@ -35,7 +37,7 @@ Sorties dans le répertoire de la campagne : raw.jsonl (une ligne par processus 
 mémoire de pointe, machine), calib.json (étalonnage), builds.jsonl (empreinte de ce qui est mesuré : le binaire, ou le
 lanceur et ce qu'il lance), model.txt (modèle du processeur : une campagne n'en a qu'un). Répertoire des données :
 variable OLAP_DATA (/opt/olap/data par défaut)."""
-import glob, hashlib, json, math, os, random, re, statistics, subprocess, sys, tempfile, time
+import glob, hashlib, json, math, os, random, re, shutil, statistics, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OLAP = os.path.dirname(HERE)
@@ -84,7 +86,10 @@ def impl_dirs():
 
 
 def impl_dir(name):
-    """Répertoire d'une implémentation : olap/<nom> ; pour un témoin, olap/witness/<nom>."""
+    """Répertoire d'une implémentation : olap/<nom> ; pour un témoin, olap/witness/<nom> ; pour un portage tel qu'il
+    était à un commit (<langage>@<commit>), olap/witness/at/<langage>_<commit>."""
+    if "@" in name:
+        return os.path.join(WITNESS, "at", name.replace("@", "_"))
     d = os.path.join(OLAP, name)
     return d if os.path.exists(os.path.join(d, "build.sh")) else os.path.join(WITNESS, name)
 
@@ -95,9 +100,9 @@ def witness(name):
 
 
 def jit(impl):
-    """Compilée en cours d'exécution : Java, C#, Julia, et leurs témoins (olap/witness/<origine>_<variante>), mesurés
-    par le protocole de leur origine."""
-    return impl.split("_")[0] in JIT
+    """Compilée en cours d'exécution : Java, C#, Julia, et leurs témoins (olap/witness/<origine>_<variante>, ou
+    <origine>@<commit>), mesurés par le protocole de leur origine."""
+    return re.split("[_@]", impl)[0] in JIT
 
 
 def fingerprint(d, level):
@@ -175,10 +180,21 @@ def build(out, impls):
             levels[name] = ["-"]
             continue
         d = impl_dir(name)
+        source = None
+        if "@" in name:  # le portage tel qu'il était à un commit : ses fichiers suivis d'alors, dans un répertoire à part
+            lang, at = name.split("@")
+            source = subprocess.run(["git", "-C", ROOT, "rev-parse", at + "^{commit}"], capture_output=True, text=True,
+                                    check=True).stdout.strip()
+            shutil.rmtree(d, ignore_errors=True)
+            os.makedirs(d)
+            tar = subprocess.run(["git", "-C", ROOT, "archive", source, f"olap/{lang}"], capture_output=True, check=True).stdout
+            subprocess.run(["tar", "-x", "--strip-components=2", "-C", d], input=tar, check=True)
         subprocess.run(["sh", "build.sh"], cwd=d, check=True)
         levels[name] = [lv for lv in LEVELS if os.path.exists(os.path.join(d, "olap_" + lv))]
         rec = {"impl": name, "commit": commit, "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                "sha256": {lv: fingerprint(d, lv) for lv in levels[name]}}
+        if source:
+            rec["source"] = source
         with open(os.path.join(out, "builds.jsonl"), "a") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     return levels

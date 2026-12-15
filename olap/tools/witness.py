@@ -7,7 +7,8 @@ Usage : witness.py <répertoire de la campagne> > <répertoire>/witness.md
 Lit raw.jsonl et calib.json (campaign.py). Un rapport se lit passe par passe : le temps du témoin sur celui de son
 origine, mesurés dans le même groupe de la même passe ; puis la médiane des passes. Pour un témoin « d'avant » (un
 portage tel qu'il était avant une correction), le rapport est pris dans l'autre sens : le portage corrigé sur ce
-qu'il était. La moyenne géométrique des requêtes est donnée avec son étendue d'une passe à l'autre. Les temps
+qu'il était. Un portage mesuré tel qu'il était à un commit (« <langage>@<commit> », docs/V7.md, 50) est un témoin
+« d'avant ». La moyenne géométrique des requêtes est donnée avec son étendue d'une passe à l'autre. Les temps
 eux-mêmes suivent, en millisecondes : chaque implémentation d'origine avec ses témoins. Un témoin qui n'a pas été
 mesuré par le protocole d'échauffement de son origine est écarté de tous les tableaux, et c'est dit. Rien n'est mesuré
 ici."""
@@ -36,8 +37,10 @@ WITNESSES = [("c_copy1", "C, copie 1", "c"), ("c_copy2", "C, copie 2", "c"), ("c
 # le portage d'avant une correction : rapport pris dans l'autre sens
 BEFORE = ("go_before", "haskell_before", "pascal_before", "csharp_before", "pascal_v77", "java_v78", "csharp_v78",
           "go_v78", "oxcaml_v78", "oxcaml_v710", "go_v711", "java_v711", "oxcaml_v711")
-NAMES = {"c": "C", "zig": "Zig", "go": "Go", "haskell": "Haskell", "java": "Java", "csharp": "C#", "julia": "Julia",
-         "oxcaml": "OxCaml", "pascal": "Pascal"}
+NAMES = {"c": "C", "cpp": "C++", "rust": "Rust", "zig": "Zig", "go": "Go", "java": "Java", "csharp": "C#",
+         "fortran": "Fortran", "ada": "Ada", "pascal": "Pascal", "d": "D", "nim": "Nim", "odin": "Odin", "c3": "C3",
+         "swift": "Swift", "julia": "Julia", "oxcaml": "OxCaml", "haskell": "Haskell", "chapel": "Chapel", "mojo": "Mojo"}
+LANGS = list(NAMES)
 NAMES.update({w: label for w, label, _ in WITNESSES})
 LEVELS = {"p": "portable", "s": "spécialisé"}
 
@@ -51,8 +54,15 @@ def geo(v):
 
 
 def main():
+    global BEFORE
     out = sys.argv[1]
     rows = [r for r in map(json.loads, open(os.path.join(out, "raw.jsonl"))) if r["ok"]]
+    # un portage tel qu'il était à un commit : témoin « d'avant » de ce portage
+    for w in sorted({r["impl"] for r in rows if "@" in r["impl"]}, key=lambda w: (LANGS.index(w.split("@")[0]), w)):
+        src, at = w.split("@")
+        WITNESSES.append((w, f"{NAMES[src]} au commit `{at}`", src))
+        NAMES[w] = WITNESSES[-1][1]
+        BEFORE += (w,)
     calib = json.load(open(os.path.join(out, "calib.json")))
     top = max(r["threads"] for r in rows)
     full = any(r["threads"] != top for r in rows)  # une campagne complète : ses témoins sont au seul nombre de fils de la note

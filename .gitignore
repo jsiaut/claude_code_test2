@@ -16,6 +16,8 @@ olap/witness/*/olap_s
 olap/witness/*/obj_p/
 olap/witness/*/obj_s/
 olap/witness/*/default.pgo
+# portages repris à un commit pour servir de témoins (campaign.py, <langage>@<commit>)
+olap/witness/at/
 
 *.tmp
 __pycache__/
