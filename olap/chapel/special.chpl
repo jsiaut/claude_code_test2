@@ -7,7 +7,8 @@
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
 //   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.chpl, sous special) ;
-//   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   6. VK : la tranche transposée par registres, quatre requêtes de front, le masque d'une comparaison ; pour les
+//      normes, le produit scalaire à seize voies dans un registre, multiplication et addition fusionnées ;
 //   7. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 //
 // Le langage n'a ni type vectoriel ni intrinsèque : les types et les fonctions de l'en-tête de clang sont déclarés
@@ -32,6 +33,21 @@ module Level {
   extern proc _mm512_loadu_ps(p: c_ptrConst(void)): __m512;
   extern proc _mm512_fmadd_ps(a: __m512, b: __m512, c: __m512): __m512;
   extern proc _mm512_reduce_add_ps(a: __m512): real(32);
+  extern type __m512d;
+  extern proc _mm512_set1_ps(x: real(32)): __m512;
+  extern proc _mm512_storeu_ps(p: c_ptr(void), a: __m512): void;
+  extern proc _mm512_add_ps(a: __m512, b: __m512): __m512;
+  extern proc _mm512_sub_ps(a: __m512, b: __m512): __m512;
+  extern proc _mm512_fnmadd_ps(a: __m512, b: __m512, c: __m512): __m512;
+  extern proc _mm512_unpacklo_ps(a: __m512, b: __m512): __m512;
+  extern proc _mm512_unpackhi_ps(a: __m512, b: __m512): __m512;
+  extern proc _mm512_unpacklo_pd(a: __m512d, b: __m512d): __m512d;
+  extern proc _mm512_unpackhi_pd(a: __m512d, b: __m512d): __m512d;
+  extern proc _mm512_castps_pd(a: __m512): __m512d;
+  extern proc _mm512_castpd_ps(a: __m512d): __m512;
+  extern proc _mm512_castps_si512(a: __m512): __m512i;
+  extern proc _mm512_permutex2var_ps(a: __m512, idx: __m512i, b: __m512): __m512;
+  extern proc _mm512_movepi32_mask(a: __m512i): uint(16);
   extern proc _mm512_permutexvar_epi32(idx: __m512i, a: __m512i): __m512i;
   extern proc _mm512_maskz_permutexvar_epi32(k: uint(16), idx: __m512i, a: __m512i): __m512i;
   extern proc _mm512_setzero_si512(): __m512i;
@@ -160,30 +176,121 @@ module Level {
     }
   }
 
-  // ---------------------------------------------------------------------------------------------- 6. produit scalaire
-  // Produit scalaire de deux vecteurs de VK : seize voies dans un registre, multiplication et addition fusionnées.
+  // ---------------------------------------------------------------------------------------------- 6. VK
+  // Produit scalaire de deux vecteurs de VK : seize voies dans un registre, multiplication et addition fusionnées. Il
+  // ne sert qu'aux normes.
+  inline proc loadF(p: c_ptr(real(32))): __m512 do return _mm512_loadu_ps(p: c_ptr(void): c_ptrConst(void));
   inline proc dot(a: c_ptr(real(32)), b: c_ptr(real(32))): real(32) {
     var s = _mm512_setzero_ps();
-    for param k in 0..7 do
-      s = _mm512_fmadd_ps(_mm512_loadu_ps((a + 16 * k): c_ptr(void): c_ptrConst(void)),
-                          _mm512_loadu_ps((b + 16 * k): c_ptr(void): c_ptrConst(void)), s);
+    for param k in 0..7 do s = _mm512_fmadd_ps(loadF(a + 16 * k), loadF(b + 16 * k), s);
     return _mm512_reduce_add_ps(s);
   }
 
-  // Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0. Le langage n'a pas de quoi dire
-  // que deux pointeurs ne se recouvrent pas : la requête est chargée une fois dans huit registres ; le produit est
-  // fait au moment de la comparaison, comme dans la référence. lanes ne sert qu'au niveau portable.
-  inline proc vkTile(x: c_ptr(real(32)), xn: real(32), v: c_ptr(real(32)), norm: c_ptr(real(32)), n: int,
-                     id0: int(32), b: c_ptr(Near), lanes: c_ptr(real(32))) {
-    var q: 8 * __m512;
-    for param k in 0..7 do q(k) = _mm512_loadu_ps((x + 16 * k): c_ptr(void): c_ptrConst(void));
-    for i in 0..#n {
-      const y = v + i * VK_DIM;
-      var s = _mm512_setzero_ps();
-      for param k in 0..7 do s = _mm512_fmadd_ps(q(k), _mm512_loadu_ps((y + 16 * k): c_ptr(void): c_ptrConst(void)), s);
-      const d = xn + norm[i] - 2.0: real(32) * _mm512_reduce_add_ps(s);
-      const id = id0 + i: int(32);
-      if nearBefore(d, id, b[VK_K - 1]) then nearInsert(b, d, id);
+  // Tranche transposée (SPEC, 4.9) : t porte les 64 vecteurs d'une tranche composante par composante, quatre
+  // registres par rangée. Seize vecteurs sur seize composantes se transposent dans les registres : voies entrelacées
+  // par paires, puis par quatre, puis quarts de registre échangés (l'intrinsèque de cet échange est une macro : une
+  // permutation à deux sources et indices constants la remplace, et le compilateur rend la même instruction).
+  const quartersEven = allocate(int(32), 16, alignment=64), quartersOdd = allocate(int(32), 16, alignment=64);
+  for i in 0..15 {
+    quartersEven[i] = (4 * (i / 4 * 2) + i % 4): int(32);
+    quartersOdd[i] = (4 * (i / 4 * 2 + 1) + i % 4): int(32);
+  }
+  inline proc foursLow(a: __m512, b: __m512): __m512 do
+    return _mm512_castpd_ps(_mm512_unpacklo_pd(_mm512_castps_pd(a), _mm512_castps_pd(b)));
+  inline proc foursHigh(a: __m512, b: __m512): __m512 do
+    return _mm512_castpd_ps(_mm512_unpackhi_pd(_mm512_castps_pd(a), _mm512_castps_pd(b)));
+  inline proc transpose16(ref r: 16 * __m512) {
+    const even = load512(quartersEven), odd = load512(quartersOdd);
+    var t, u: 16 * __m512;
+    for param i in 0..15 by 2 {
+      t(i) = _mm512_unpacklo_ps(r(i), r(i + 1));
+      t(i + 1) = _mm512_unpackhi_ps(r(i), r(i + 1));
+    }
+    for param i in 0..15 by 4 {
+      u(i) = foursLow(t(i), t(i + 2));
+      u(i + 1) = foursHigh(t(i), t(i + 2));
+      u(i + 2) = foursLow(t(i + 1), t(i + 3));
+      u(i + 3) = foursHigh(t(i + 1), t(i + 3));
+    }
+    for param e in 0..3 {
+      const abLo = _mm512_permutex2var_ps(u(e), even, u(4 + e)), abHi = _mm512_permutex2var_ps(u(e), odd, u(4 + e)),
+            cdLo = _mm512_permutex2var_ps(u(8 + e), even, u(12 + e)),
+            cdHi = _mm512_permutex2var_ps(u(8 + e), odd, u(12 + e));
+      r(e) = _mm512_permutex2var_ps(abLo, even, cdLo);
+      r(4 + e) = _mm512_permutex2var_ps(abHi, even, cdHi);
+      r(8 + e) = _mm512_permutex2var_ps(abLo, odd, cdLo);
+      r(12 + e) = _mm512_permutex2var_ps(abHi, odd, cdHi);
+    }
+  }
+  proc vkTranspose(v: c_ptr(real(32)), n: int, t: c_ptr(real(32))) {
+    if n < VK_TILE {  // tranche incomplète, la dernière d'une table : copie, complétée par des zéros
+      for k in 0..<VK_DIM do
+        for j in 0..<VK_TILE do t[k * VK_TILE + j] = if j < n then v[j * VK_DIM + k] else 0.0: real(32);
+      return;
+    }
+    var r: 16 * __m512;
+    for jb in 0..<VK_TILE by 16 do
+      for kb in 0..<VK_DIM by 16 {
+        for param i in 0..15 do r(i) = loadF(v + (jb + i) * VK_DIM + kb);
+        transpose16(r);
+        for param d in 0..15 do _mm512_storeu_ps((t + (kb + d) * VK_TILE + jb): c_ptr(void), r(d));
+      }
+  }
+
+  // Distances d'une requête, puis de quatre menées de front, aux 64 vecteurs de la tranche. Chaque composante d'une
+  // requête, diffusée dans un registre, multiplie une rangée de t ; quatre registres d'accumulateurs par requête sont
+  // ses 64 produits scalaires, sans réduction. À quatre requêtes, chaque rangée, lue une fois, sert les quatre.
+  proc vkOne(t: c_ptr(real(32)), q: c_ptr(real(32)), norm: c_ptr(real(32)), qn: c_ptr(real(32)),
+             dist: c_ptr(real(32))) {
+    var s: 4 * __m512;
+    for param i in 0..3 do s(i) = _mm512_setzero_ps();
+    for k in 0..<VK_DIM {
+      const x = _mm512_set1_ps(q[k]), r = t + k * VK_TILE;
+      for param i in 0..3 do s(i) = _mm512_fmadd_ps(x, loadF(r + 16 * i), s(i));
+    }
+    const two = _mm512_set1_ps(2.0: real(32)), n = _mm512_set1_ps(qn[0]);
+    for param i in 0..3 do
+      _mm512_storeu_ps((dist + 16 * i): c_ptr(void), _mm512_fnmadd_ps(two, s(i), _mm512_add_ps(n, loadF(norm + 16 * i))));
+  }
+  proc vkFront(t: c_ptr(real(32)), q: c_ptr(real(32)), norm: c_ptr(real(32)), qn: c_ptr(real(32)),
+               dist: c_ptr(real(32))) {
+    var s: 16 * __m512;
+    for param i in 0..15 do s(i) = _mm512_setzero_ps();
+    for k in 0..<VK_DIM {
+      const r = t + k * VK_TILE;
+      const t0 = loadF(r), t1 = loadF(r + 16), t2 = loadF(r + 32), t3 = loadF(r + 48);
+      for param z in 0..3 {
+        const x = _mm512_set1_ps(q[z * VK_DIM + k]);
+        s(4 * z) = _mm512_fmadd_ps(x, t0, s(4 * z));
+        s(4 * z + 1) = _mm512_fmadd_ps(x, t1, s(4 * z + 1));
+        s(4 * z + 2) = _mm512_fmadd_ps(x, t2, s(4 * z + 2));
+        s(4 * z + 3) = _mm512_fmadd_ps(x, t3, s(4 * z + 3));
+      }
+    }
+    const two = _mm512_set1_ps(2.0: real(32));
+    for param z in 0..3 {
+      const n = _mm512_set1_ps(qn[z]);
+      for param i in 0..3 do
+        _mm512_storeu_ps((dist + z * VK_TILE + 16 * i): c_ptr(void),
+                         _mm512_fnmadd_ps(two, s(4 * z + i), _mm512_add_ps(n, loadF(norm + 16 * i))));
+    }
+  }
+
+  // Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id0, devant ses dix
+  // meilleurs : un masque, un bit par distance qui ne dépasse pas celle du dixième, puis ses bits dans l'ordre des
+  // identifiants. La comparaison de flottants est une macro : le masque vient du signe de la différence (la distance
+  // dépasse w quand w - distance est négatif).
+  inline proc vkOffer(dist: c_ptr(real(32)), n: int, id0: int(32), b: c_ptr(Near)) {
+    const w = _mm512_set1_ps(b[VK_K - 1].d);
+    var over = 0: uint;
+    for param i in 0..3 do
+      over |= _mm512_movepi32_mask(_mm512_castps_si512(_mm512_sub_ps(w, loadF(dist + 16 * i)))): uint << (16 * i);
+    var m = ~over;
+    if n < 64 then m &= (1: uint << n) - 1;
+    while m != 0 {
+      const i = ctz(m): int, id = id0 + i: int(32);
+      if nearBefore(dist[i], id, b[VK_K - 1]) then nearInsert(b, dist[i], id);
+      m &= m - 1;
     }
   }
 

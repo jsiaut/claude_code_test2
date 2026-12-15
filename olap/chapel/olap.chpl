@@ -1802,9 +1802,12 @@ proc c20Run() {
 
 // ================================================================================================ VK
 // Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
-// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
-// requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
-// Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+// de la base. Par tranche de VK_TILE vecteurs de base : leurs normes, la tranche transposée (SPEC, 4.9), puis, pour
+// VK_FRONT requêtes à la fois, leurs distances aux vecteurs de la tranche (norme de la requête + norme du vecteur -
+// 2 x produit). Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+// La transposition, les distances et leur filtre sont du niveau : ceux du niveau portable sont ici, les autres dans
+// special.chpl.
+param VK_FRONT = if special then 4 else 2;  // requêtes menées de front devant une tranche
 record Near {
   var d: real(32);
   var id: int(32);
@@ -1842,48 +1845,83 @@ proc nearClear(b: c_ptr(Near), n: int) {
     b[i].id = max(int(32));
   }
 }
-// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0 (niveau portable ; l'autre est
-// dans special.chpl). Le langage n'a pas de quoi dire que deux pointeurs ne se recouvrent pas : la requête est copiée
-// dans un n-uplet local, que le compilateur garde dans des registres d'un vecteur à l'autre. En deux temps : les seize
-// voies de chaque produit sont écrites dans lanes, puis réduites par moitiés au moment de la comparaison ; d'un seul
-// tenant, le compilateur n'en tire pas les registres de C (1,69 s au lieu de 0,62). L'accumulation reste une boucle
-// par blocs de seize : entièrement déroulée à la compilation, elle est compilée bien plus mal (3,2 s).
-inline proc vkTile(x: c_ptr(real(32)), xn: real(32), v: c_ptr(real(32)), norm: c_ptr(real(32)), n: int, id0: int(32),
-                   b: c_ptr(Near), lanes: c_ptr(real(32))) where !special {
-  var q: VK_DIM * real(32);
-  for param k in 0..<VK_DIM do q(k) = x[k];
-  for i in 0..#n {
-    const y = v + i * VK_DIM, o = lanes + 16 * i;
-    var s: 16 * real(32);
-    for k in 0..<VK_DIM by 16 do
-      for param j in 0..15 do s(j) += q(k + j) * y[k + j];
-    for param j in 0..15 do o[j] = s(j);
+// Tranche transposée : t porte les VK_TILE vecteurs d'une tranche composante par composante (t[k * VK_TILE + j] =
+// composante k du vecteur j), une tranche incomplète complétée par des zéros. La copie va rangée par rangée.
+proc vkTranspose(v: c_ptr(real(32)), n: int, t: c_ptr(real(32))) where !special {
+  for k in 0..<VK_DIM do
+    for j in 0..<VK_TILE do t[k * VK_TILE + j] = if j < n then v[j * VK_DIM + k] else 0.0: real(32);
+}
+// Distances d'une requête, puis de deux menées de front, aux VK_TILE vecteurs de la tranche : la composante k de la
+// requête multiplie la rangée k, et VK_TILE accumulateurs portent les produits scalaires, sans voies ni réduction ;
+// la boucle intérieure se vectorise sans réordonner un seul calcul. À deux requêtes, chaque rangée, lue une fois,
+// sert les deux. Le langage n'a pas de quoi dire que deux pointeurs ne se recouvrent pas : les accumulateurs sont des
+// n-uplets locaux, que le compilateur garde dans des registres d'une rangée à l'autre.
+proc vkOne(t: c_ptr(real(32)), q: c_ptr(real(32)), norm: c_ptr(real(32)), qn: c_ptr(real(32)),
+           dist: c_ptr(real(32))) where !special {
+  var a: VK_TILE * real(32);
+  for k in 0..<VK_DIM {
+    const x = q[k], r = t + k * VK_TILE;
+    for j in 0..<VK_TILE do a(j) += x * r[j];
   }
+  const n = qn[0];
+  for j in 0..<VK_TILE do dist[j] = n + norm[j] - 2.0: real(32) * a(j);
+}
+proc vkFront(t: c_ptr(real(32)), q: c_ptr(real(32)), norm: c_ptr(real(32)), qn: c_ptr(real(32)),
+             dist: c_ptr(real(32))) where !special {
+  var a, b: VK_TILE * real(32);
+  for k in 0..<VK_DIM {
+    const x = q[k], y = q[VK_DIM + k], r = t + k * VK_TILE;
+    for j in 0..<VK_TILE {
+      a(j) += x * r[j];
+      b(j) += y * r[j];
+    }
+  }
+  const n0 = qn[0], n1 = qn[1];
+  for j in 0..<VK_TILE {
+    dist[j] = n0 + norm[j] - 2.0: real(32) * a(j);
+    dist[VK_TILE + j] = n1 + norm[j] - 2.0: real(32) * b(j);
+  }
+}
+// Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id0, devant ses dix
+// meilleurs. Si toutes dépassent celle du dixième, rien à faire : un compte ici, le masque d'une comparaison au
+// niveau spécialisé. Sinon elles sont présentées dans l'ordre des identifiants, comme si les vecteurs étaient venus
+// un par un.
+inline proc vkOffer(dist: c_ptr(real(32)), n: int, id0: int(32), b: c_ptr(Near)) where !special {
+  const w = b[VK_K - 1].d;
+  var c = 0: int(32);
+  for j in 0..<VK_TILE do c += (dist[j] <= w): int(32);
+  if c == 0 then return;
   for i in 0..#n {
-    const l = lanes + 16 * i;
-    var s: 16 * real(32);
-    for param j in 0..7 do s(j) = l[j] + l[j + 8];
-    for param j in 0..3 do s(j) += s(j + 4);
-    const d = xn + norm[i] - 2.0: real(32) * ((s(0) + s(2)) + (s(1) + s(3)));
     const id = id0 + i: int(32);
-    if nearBefore(d, id, b[VK_K - 1]) then nearInsert(b, d, id);
+    if nearBefore(dist[i], id, b[VK_K - 1]) then nearInsert(b, dist[i], id);
   }
 }
 proc vkTask(tid: int) {
   const mine = vkBest + tid * vkNq * VK_K;
   nearClear(mine, vkNq * VK_K);
-  const norm = arenaAlloc(arena[tid], 4 * VEC): c_ptr(real(32));
-  const lanes = arenaAlloc(arena[tid], 4 * 16 * VK_TILE): c_ptr(real(32));
+  const norm = arenaAlloc(arena[tid], 4 * VK_TILE): c_ptr(real(32));
+  const tile = arenaAlloc(arena[tid], 4 * VK_DIM * VK_TILE): c_ptr(real(32));  // la tranche transposée : 32 Kio
+  const dist = arenaAlloc(arena[tid], 4 * VK_FRONT * VK_TILE): c_ptr(real(32));
   var m = take();
   while m >= 0 {
     const row = m * VEC, n = min(vkBase.nrows - row, VEC);
-    const v = vkBv + row * VK_DIM;
-    for i in 0..#n do norm[i] = dot(v + i * VK_DIM, v + i * VK_DIM);
     var t = 0;
     while t < n {  // tranche de vecteurs qui tient dans le cache de premier niveau
-      const te = min(t + VK_TILE, n);
-      for q in 0..#vkNq do
-        vkTile(vkQv + q * VK_DIM, vkQn[q], v + t * VK_DIM, norm + t, te - t, (row + t): int(32), mine + q * VK_K, lanes);
+      const tn = min(VK_TILE, n - t), v = vkBv + (row + t) * VK_DIM, id = (row + t): int(32);
+      // normes : chaque vecteur avec lui-même ; une tranche incomplète : celles des zéros
+      for i in 0..<VK_TILE do norm[i] = if i < tn then dot(v + i * VK_DIM, v + i * VK_DIM) else 0.0: real(32);
+      vkTranspose(v, tn, tile);
+      var q = 0;
+      while q + VK_FRONT <= vkNq {
+        vkFront(tile, vkQv + q * VK_DIM, norm, vkQn + q, dist);
+        for z in 0..<VK_FRONT do vkOffer(dist + z * VK_TILE, tn, id, mine + (q + z) * VK_K);
+        q += VK_FRONT;
+      }
+      while q < vkNq {
+        vkOne(tile, vkQv + q * VK_DIM, norm, vkQn + q, dist);
+        vkOffer(dist, tn, id, mine + q * VK_K);
+        q += 1;
+      }
       t += VK_TILE;
     }
     m = take();
