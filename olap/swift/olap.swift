@@ -1689,9 +1689,10 @@ func c20Run() {
 
 // ================================================================================================ VK
 // Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
-// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
-// requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
-// Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+// de la base. Par tranche de VK_TILE vecteurs de base : leurs normes, la tranche transposée (SPEC, 4.9), puis, pour
+// VK_FRONT requêtes à la fois, leurs distances aux vecteurs de la tranche (norme de la requête + norme du vecteur -
+// 2 x produit). Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+// La transposition, les distances et leur filtre sont du niveau.
 struct Near {
     var d: Float, id: Int32
 }
@@ -1715,25 +1716,58 @@ struct VKState {
 }
 nonisolated(unsafe) var vk = VKState()
 
+// Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id0, devant ses dix
+// meilleurs. Si toutes dépassent celle du dixième, rien à faire : un compte au niveau portable, le masque d'une
+// comparaison au niveau spécialisé. Sinon elles sont présentées dans l'ordre des identifiants, comme si les vecteurs
+// étaient venus un par un.
+@inline(__always) func vkOffer(_ dist: UnsafePointer<Float>, _ n: Int, _ id0: Int32, _ b: UnsafeMutablePointer<Near>) {
+#if SPECIAL
+    var m = vkMask(dist, b[VK_K - 1].d)
+    if n < 64 { m &= (1 &<< UInt64(truncatingIfNeeded: n)) &- 1 }
+    while m != 0 {
+        let i = m.trailingZeroBitCount
+        let id = id0 &+ Int32(truncatingIfNeeded: i)
+        if nearBefore(dist[i], id, b[VK_K - 1]) { nearInsert(b, dist[i], id) }
+        m &= m &- 1
+    }
+#else
+    if vkReach(dist, b[VK_K - 1].d) == 0 { return }
+    for i in 0..<n {
+        let id = id0 &+ Int32(truncatingIfNeeded: i)
+        if nearBefore(dist[i], id, b[VK_K - 1]) { nearInsert(b, dist[i], id) }
+    }
+#endif
+}
 func vkTask(_ tid: Int) {
     let q = vk
     let mine = q.best + tid * q.nq * VK_K
     for i in 0..<q.nq * VK_K { mine[i] = NO_NEAR }
-    let norm = arenaNew(arena + tid, VEC, Float.self)
-    let lanes = arenaNew(arena + tid, 16 * VK_TILE, Float.self)
+    let norm = arenaNew(arena + tid, VK_TILE, Float.self)
+    let tile = arenaNew(arena + tid, VK_DIM * VK_TILE, Float.self)  // la tranche transposée : 32 Kio
+    let dist = arenaNew(arena + tid, VK_FRONT * VK_TILE, Float.self)
     while true {
         let m = take()
         if m < 0 { break }
         let row = m * VEC
         let n = min(q.base.nrows - row, VEC)
-        let v = q.bv + row * VK_DIM
-        for i in 0..<n { norm[i] = dot(v + i * VK_DIM, v + i * VK_DIM) }
         var t = 0
         while t < n {  // tranche de vecteurs qui tient dans le cache de premier niveau
-            let te = min(t + VK_TILE, n)
-            for qi in 0..<q.nq {  // une requête devant une tranche : vkTile, du niveau
-                vkTile(q.qv + qi * VK_DIM, q.qn[qi], v + t * VK_DIM, norm + t, te - t, Int32(truncatingIfNeeded: row &+ t),
-                       mine + qi * VK_K, lanes)
+            let tn = min(VK_TILE, n - t)
+            let v = q.bv + (row + t) * VK_DIM
+            let id = Int32(truncatingIfNeeded: row &+ t)
+            // normes : chaque vecteur avec lui-même ; une tranche incomplète : celles des zéros
+            for i in 0..<VK_TILE { norm[i] = i < tn ? dot(v + i * VK_DIM, v + i * VK_DIM) : 0 }
+            vkTranspose(v, tn, tile)
+            var qi = 0
+            while qi + VK_FRONT <= q.nq {
+                vkFront(tile, q.qv + qi * VK_DIM, norm, q.qn + qi, dist)
+                for z in 0..<VK_FRONT { vkOffer(dist + z * VK_TILE, tn, id, mine + (qi + z) * VK_K) }
+                qi += VK_FRONT
+            }
+            while qi < q.nq {
+                vkOne(tile, q.qv + qi * VK_DIM, norm, q.qn + qi, dist)
+                vkOffer(dist, tn, id, mine + qi * VK_K)
+                qi += 1
             }
             t += VK_TILE
         }

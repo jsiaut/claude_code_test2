@@ -9,7 +9,8 @@
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
 //   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.swift, sous SPECIAL) ;
-//   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   6. VK : la tranche transposée par registres, quatre requêtes de front, le masque d'une comparaison ; pour les
+//      normes, le produit scalaire à seize voies dans un registre, multiplication et addition fusionnées ;
 //   7. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 //
 // Les types vectoriels de la bibliothèque standard (SIMD16<Int32>, SIMD8<Int>, SIMD64<UInt8>) donnent l'arithmétique,
@@ -166,36 +167,110 @@ nonisolated(unsafe) let unpackTab: UnsafeMutablePointer<UnpackEntry> = {  // bâ
     }
 }
 
-// ------------------------------------------------------------------------------------------------ 6. produit scalaire
-// Produit scalaire de deux vecteurs de VK : seize voies dans un registre, multiplication et addition fusionnées.
+// ------------------------------------------------------------------------------------------------ 6. VK
+// Produit scalaire de deux vecteurs de VK : seize voies dans un registre, multiplication et addition fusionnées. Il
+// ne sert qu'aux normes.
 @inline(__always) func dot(_ a: UnsafePointer<Float>, _ b: UnsafePointer<Float>) -> Float {
     var s = _mm512_setzero_ps()
     for k in stride(from: 0, to: VK_DIM, by: 16) { s = _mm512_fmadd_ps(_mm512_loadu_ps(a + k), _mm512_loadu_ps(b + k), s) }
     return _mm512_reduce_add_ps(s)
 }
 
-// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0. Le langage n'a pas de quoi dire
-// que deux pointeurs ne se recouvrent pas : la requête est chargée une fois dans huit registres ; le produit est fait
-// au moment de la comparaison, comme dans la référence. lanes ne sert qu'au niveau portable.
-@inline(__always) func vkTile(_ x: UnsafePointer<Float>, _ xn: Float, _ v: UnsafePointer<Float>,
-                              _ norm: UnsafePointer<Float>, _ n: Int, _ id0: Int32, _ b: UnsafeMutablePointer<Near>,
-                              _ lanes: UnsafeMutablePointer<Float>) {
-    let q0 = _mm512_loadu_ps(x), q1 = _mm512_loadu_ps(x + 16), q2 = _mm512_loadu_ps(x + 32), q3 = _mm512_loadu_ps(x + 48)
-    let q4 = _mm512_loadu_ps(x + 64), q5 = _mm512_loadu_ps(x + 80), q6 = _mm512_loadu_ps(x + 96), q7 = _mm512_loadu_ps(x + 112)
-    for i in 0..<n {
-        let y = v + i * VK_DIM
-        var s = _mm512_fmadd_ps(q0, _mm512_loadu_ps(y), _mm512_setzero_ps())
-        s = _mm512_fmadd_ps(q1, _mm512_loadu_ps(y + 16), s)
-        s = _mm512_fmadd_ps(q2, _mm512_loadu_ps(y + 32), s)
-        s = _mm512_fmadd_ps(q3, _mm512_loadu_ps(y + 48), s)
-        s = _mm512_fmadd_ps(q4, _mm512_loadu_ps(y + 64), s)
-        s = _mm512_fmadd_ps(q5, _mm512_loadu_ps(y + 80), s)
-        s = _mm512_fmadd_ps(q6, _mm512_loadu_ps(y + 96), s)
-        s = _mm512_fmadd_ps(q7, _mm512_loadu_ps(y + 112), s)
-        let d = xn + norm[i] - 2 * _mm512_reduce_add_ps(s)
-        let id = id0 &+ Int32(truncatingIfNeeded: i)
-        if nearBefore(d, id, b[VK_K - 1]) { nearInsert(b, d, id) }
+// Tranche transposée (SPEC, 4.9) : t porte les 64 vecteurs d'une tranche composante par composante, quatre registres
+// par rangée. Seize vecteurs sur seize composantes se transposent dans les registres : voies entrelacées par paires,
+// puis par quatre, puis quarts de registre échangés (l'intrinsèque de cet échange est une macro, que le langage ne
+// voit pas : une permutation à deux sources et indices constants la remplace, et le compilateur rend la même
+// instruction).
+let VK_FRONT = 4  // requêtes menées de front devant une tranche
+@inline(__always) func fours(_ a: __m512, _ b: __m512, high: Bool) -> __m512 {
+    let x = _mm512_castps_pd(a), y = _mm512_castps_pd(b)
+    return _mm512_castpd_ps(high ? _mm512_unpackhi_pd(x, y) : _mm512_unpacklo_pd(x, y))
+}
+@inline(__always) func transpose16(_ r: inout InlineArray<16, __m512>) {
+    let even = unsafeBitCast(SIMD16<Int32>(0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27), to: __m512i.self)
+    let odd = unsafeBitCast(SIMD16<Int32>(4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31), to: __m512i.self)
+    var t = r, u = r
+    for i in stride(from: 0, to: 16, by: 2) {
+        t[i] = _mm512_unpacklo_ps(r[i], r[i + 1])
+        t[i + 1] = _mm512_unpackhi_ps(r[i], r[i + 1])
     }
+    for i in stride(from: 0, to: 16, by: 4) {
+        u[i] = fours(t[i], t[i + 2], high: false)
+        u[i + 1] = fours(t[i], t[i + 2], high: true)
+        u[i + 2] = fours(t[i + 1], t[i + 3], high: false)
+        u[i + 3] = fours(t[i + 1], t[i + 3], high: true)
+    }
+    for e in 0..<4 {
+        let abLo = _mm512_permutex2var_ps(u[e], even, u[4 + e]), abHi = _mm512_permutex2var_ps(u[e], odd, u[4 + e])
+        let cdLo = _mm512_permutex2var_ps(u[8 + e], even, u[12 + e]), cdHi = _mm512_permutex2var_ps(u[8 + e], odd, u[12 + e])
+        r[e] = _mm512_permutex2var_ps(abLo, even, cdLo)
+        r[4 + e] = _mm512_permutex2var_ps(abHi, even, cdHi)
+        r[8 + e] = _mm512_permutex2var_ps(abLo, odd, cdLo)
+        r[12 + e] = _mm512_permutex2var_ps(abHi, odd, cdHi)
+    }
+}
+@inline(__always) func vkTranspose(_ v: UnsafePointer<Float>, _ n: Int, _ t: UnsafeMutablePointer<Float>) {
+    if n < VK_TILE {  // tranche incomplète, la dernière d'une table : copie, complétée par des zéros
+        for k in 0..<VK_DIM {
+            for j in 0..<VK_TILE { t[k &* VK_TILE &+ j] = j < n ? v[j &* VK_DIM &+ k] : 0 }
+        }
+        return
+    }
+    var r = InlineArray<16, __m512>(repeating: _mm512_setzero_ps())
+    for jb in stride(from: 0, to: VK_TILE, by: 16) {
+        for kb in stride(from: 0, to: VK_DIM, by: 16) {
+            for i in 0..<16 { r[i] = _mm512_loadu_ps(v + ((jb &+ i) &* VK_DIM &+ kb)) }
+            transpose16(&r)
+            for d in 0..<16 { _mm512_storeu_ps(t + ((kb &+ d) &* VK_TILE &+ jb), r[d]) }
+        }
+    }
+}
+
+// Distances d'une requête, puis de quatre menées de front, aux 64 vecteurs de la tranche. Chaque composante d'une
+// requête, diffusée dans un registre, multiplie une rangée de t ; quatre registres d'accumulateurs par requête sont
+// ses 64 produits scalaires, sans réduction. À quatre requêtes, chaque rangée, lue une fois, sert les quatre.
+@inline(__always) func vkOne(_ t: UnsafePointer<Float>, _ q: UnsafePointer<Float>, _ norm: UnsafePointer<Float>,
+                             _ qn: UnsafePointer<Float>, _ dist: UnsafeMutablePointer<Float>) {
+    var s = InlineArray<4, __m512>(repeating: _mm512_setzero_ps())
+    for k in 0..<VK_DIM {
+        let x = _mm512_set1_ps(q[k])
+        for i in 0..<4 { s[i] = _mm512_fmadd_ps(x, _mm512_loadu_ps(t + (k &* VK_TILE &+ 16 &* i)), s[i]) }
+    }
+    let two = _mm512_set1_ps(2), n = _mm512_set1_ps(qn[0])
+    for i in 0..<4 {
+        _mm512_storeu_ps(dist + 16 * i, _mm512_fnmadd_ps(two, s[i], _mm512_add_ps(n, _mm512_loadu_ps(norm + 16 * i))))
+    }
+}
+@inline(__always) func vkFront(_ t: UnsafePointer<Float>, _ q: UnsafePointer<Float>, _ norm: UnsafePointer<Float>,
+                               _ qn: UnsafePointer<Float>, _ dist: UnsafeMutablePointer<Float>) {
+    var s = InlineArray<16, __m512>(repeating: _mm512_setzero_ps())
+    for k in 0..<VK_DIM {
+        let row = t + k &* VK_TILE
+        let t0 = _mm512_loadu_ps(row), t1 = _mm512_loadu_ps(row + 16)
+        let t2 = _mm512_loadu_ps(row + 32), t3 = _mm512_loadu_ps(row + 48)
+        for z in 0..<4 {
+            let x = _mm512_set1_ps(q[z &* VK_DIM &+ k])
+            s[4 &* z] = _mm512_fmadd_ps(x, t0, s[4 &* z])
+            s[4 &* z &+ 1] = _mm512_fmadd_ps(x, t1, s[4 &* z &+ 1])
+            s[4 &* z &+ 2] = _mm512_fmadd_ps(x, t2, s[4 &* z &+ 2])
+            s[4 &* z &+ 3] = _mm512_fmadd_ps(x, t3, s[4 &* z &+ 3])
+        }
+    }
+    let two = _mm512_set1_ps(2)
+    for z in 0..<4 {
+        let n = _mm512_set1_ps(qn[z])
+        for i in 0..<4 {
+            let d = _mm512_fnmadd_ps(two, s[4 * z + i], _mm512_add_ps(n, _mm512_loadu_ps(norm + 16 * i)))
+            _mm512_storeu_ps(dist + z * VK_TILE + 16 * i, d)
+        }
+    }
+}
+// Masque des distances de la tranche qui ne dépassent pas w : un bit par vecteur.
+@inline(__always) func vkMask(_ dist: UnsafePointer<Float>, _ w: Float) -> UInt64 {
+    let x = SIMD16<Float>(repeating: w)
+    var m: UInt64 = 0
+    for i in 0..<4 { m |= UInt64(bits(load(dist + 16 * i, SIMD16<Float>.self) .<= x)) &<< UInt64(16 * i) }
+    return m
 }
 
 // ------------------------------------------------------------------------------------------------ 1. sélection

@@ -42,8 +42,7 @@ let LEVEL = "p"
 // Produit scalaire de deux vecteurs de VK, en simple précision. Seize voies : la composante k va à l'accumulateur
 // k mod 16 ; puis réduction par moitiés. addingProduct demande la multiplication et l'addition fusionnées, que le
 // langage ne fait pas de lui-même. Écrit ainsi, d'un seul tenant, le compilateur n'en tire que des registres de 128
-// bits à deux voies : cette fonction ne sert plus qu'aux normes ; devant une tranche, vkTile écrit les voies en
-// mémoire et les réduit à part (VK : 1,70 s -> 0,63 s).
+// bits à deux voies : cette fonction ne sert qu'aux normes.
 @inline(__always) func dot(_ a: UnsafePointer<Float>, _ b: UnsafePointer<Float>) -> Float {
     var s = InlineArray<16, Float>(repeating: 0)
     var k = 0
@@ -59,39 +58,70 @@ let LEVEL = "p"
     return s[0]
 }
 
-// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0. Le langage n'a pas de quoi dire
-// que deux pointeurs ne se recouvrent pas : la requête est copiée dans un tableau local, que le compilateur garde dans
-// des registres d'un vecteur à l'autre. En deux temps : les seize voies de chaque produit sont écrites dans lanes,
-// puis réduites par moitiés au moment de la comparaison ; d'un seul tenant, le compilateur part de la dernière
-// addition et n'assemble que des registres de deux voies.
-@inline(__always) func vkTile(_ x: UnsafePointer<Float>, _ xn: Float, _ v: UnsafePointer<Float>,
-                              _ norm: UnsafePointer<Float>, _ n: Int, _ id0: Int32, _ b: UnsafeMutablePointer<Near>,
-                              _ lanes: UnsafeMutablePointer<Float>) {
-    var q = InlineArray<128, Float>(repeating: 0)  // VK_DIM composantes
-    for k in 0..<VK_DIM { q[k] = x[k] }
-    for i in 0..<n {
-        let y = v + i * VK_DIM, o = lanes + 16 * i
-        var s = InlineArray<16, Float>(repeating: 0)
-        var k = 0
-        while k < VK_DIM {
-            for j in 0..<16 { s[j] = s[j].addingProduct(q[k &+ j], y[k &+ j]) }
-            k &+= 16
-        }
-        for j in 0..<16 { o[j] = s[j] }
+// Tranche transposée de VK (SPEC, 4.9) : t porte les VK_TILE vecteurs d'une tranche composante par composante
+// (t[k * VK_TILE + j] = composante k du vecteur j), une tranche incomplète complétée par des zéros. La copie va
+// rangée par rangée.
+let VK_FRONT = 2  // requêtes menées de front devant une tranche
+@inline(__always) func vkTranspose(_ v: UnsafePointer<Float>, _ n: Int, _ t: UnsafeMutablePointer<Float>) {
+    for k in 0..<VK_DIM {
+        for j in 0..<VK_TILE { t[k &* VK_TILE &+ j] = j < n ? v[j &* VK_DIM &+ k] : 0 }
     }
-    for i in 0..<n {
-        let l = lanes + 16 * i
-        var s = InlineArray<16, Float>(repeating: 0)
-        for j in 0..<16 { s[j] = l[j] }
-        var h = 8
-        while h >= 1 {
-            for j in 0..<h { s[j] += s[j &+ h] }
-            h /= 2
-        }
-        let d = xn + norm[i] - 2 * s[0]
-        let id = id0 &+ Int32(truncatingIfNeeded: i)
-        if nearBefore(d, id, b[VK_K - 1]) { nearInsert(b, d, id) }
+}
+
+// Distances d'une requête, puis de deux menées de front, aux VK_TILE vecteurs de la tranche : la composante k de la
+// requête multiplie la rangée k, et VK_TILE accumulateurs portent les produits scalaires, sans voies ni réduction.
+// À deux requêtes, chaque rangée, lue une fois, sert les deux. Les accumulateurs vont par groupes de seize, dans des
+// tableaux locaux : c'est la forme dont le compilateur tire des registres, gardés d'une rangée à l'autre (une boucle
+// de VK_TILE tours sur un seul tableau laisse les accumulateurs en mémoire : VK y perd un tiers au lieu d'y gagner).
+// Le langage n'a pas de quoi dire que deux pointeurs ne se recouvrent pas : les distances sont calculées dans ces
+// tableaux (vkDist), puis écrites (vkPut).
+typealias Lanes = InlineArray<16, Float>
+@inline(__always) func vkRow(_ a: inout Lanes, _ x: Float, _ r: UnsafePointer<Float>) {
+    for j in 0..<16 { a[j] = a[j].addingProduct(x, r[j]) }
+}
+@inline(__always) func vkDist(_ a: inout Lanes, _ n: Float, _ norm: UnsafePointer<Float>) {
+    for j in 0..<16 { a[j] = n + norm[j] - 2 * a[j] }
+}
+@inline(__always) func vkPut(_ a: inout Lanes, _ dist: UnsafeMutablePointer<Float>) {
+    for j in 0..<16 { dist[j] = a[j] }
+}
+@inline(__always) func vkOne(_ t: UnsafePointer<Float>, _ q: UnsafePointer<Float>, _ norm: UnsafePointer<Float>,
+                             _ qn: UnsafePointer<Float>, _ dist: UnsafeMutablePointer<Float>) {
+    var a0 = Lanes(repeating: 0), a1 = a0, a2 = a0, a3 = a0
+    for k in 0..<VK_DIM {
+        let x = q[k], r = t + k &* VK_TILE
+        vkRow(&a0, x, r); vkRow(&a1, x, r + 16); vkRow(&a2, x, r + 32); vkRow(&a3, x, r + 48)
     }
+    let n = qn[0]
+    vkDist(&a0, n, norm); vkDist(&a1, n, norm + 16); vkDist(&a2, n, norm + 32); vkDist(&a3, n, norm + 48)
+    vkPut(&a0, dist); vkPut(&a1, dist + 16); vkPut(&a2, dist + 32); vkPut(&a3, dist + 48)
+}
+@inline(__always) func vkFront(_ t: UnsafePointer<Float>, _ q: UnsafePointer<Float>, _ norm: UnsafePointer<Float>,
+                               _ qn: UnsafePointer<Float>, _ dist: UnsafeMutablePointer<Float>) {
+    var a0 = Lanes(repeating: 0), a1 = a0, a2 = a0, a3 = a0
+    var b0 = a0, b1 = a0, b2 = a0, b3 = a0
+    for k in 0..<VK_DIM {
+        let x = q[k], y = q[VK_DIM &+ k], r = t + k &* VK_TILE
+        vkRow(&a0, x, r); vkRow(&a1, x, r + 16); vkRow(&a2, x, r + 32); vkRow(&a3, x, r + 48)
+        vkRow(&b0, y, r); vkRow(&b1, y, r + 16); vkRow(&b2, y, r + 32); vkRow(&b3, y, r + 48)
+    }
+    let n0 = qn[0], n1 = qn[1]
+    vkDist(&a0, n0, norm); vkDist(&a1, n0, norm + 16); vkDist(&a2, n0, norm + 32); vkDist(&a3, n0, norm + 48)
+    vkDist(&b0, n1, norm); vkDist(&b1, n1, norm + 16); vkDist(&b2, n1, norm + 32); vkDist(&b3, n1, norm + 48)
+    vkPut(&a0, dist); vkPut(&a1, dist + 16); vkPut(&a2, dist + 32); vkPut(&a3, dist + 48)
+    vkPut(&b0, dist + 64); vkPut(&b1, dist + 80); vkPut(&b2, dist + 96); vkPut(&b3, dist + 112)
+}
+// Nombre de distances de la tranche qui ne dépassent pas w, compté par seize voies : la forme que le compilateur
+// vectorise (un compteur unique donne une boucle scalaire à un branchement par distance).
+@inline(__always) func vkReach(_ dist: UnsafePointer<Float>, _ w: Float) -> Int {
+    var c = InlineArray<16, Int32>(repeating: 0)
+    for g in 0..<4 {
+        let d = dist + 16 &* g
+        for j in 0..<16 { c[j] &+= d[j] <= w ? 1 : 0 }
+    }
+    var n: Int32 = 0
+    for j in 0..<16 { n &+= c[j] }
+    return Int(n)
 }
 
 // Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.
