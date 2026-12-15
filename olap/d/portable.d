@@ -72,6 +72,56 @@ struct Dots {
     }
 }
 
+// Tranche transposée de VK (SPEC, 4.9) : t porte les VK_TILE vecteurs d'une tranche composante par composante, la
+// ligne k étant la composante k des vecteurs. Une tranche de n vecteurs seulement est complétée par des zéros. La
+// copie va ligne par ligne, écritures à la suite, comme dans la référence.
+enum VK_FRONT = 2;  // requêtes menées de front devant une tranche
+
+void vkTranspose(@restrict const(float)* v, uint n, @restrict float* t) {
+    foreach (k; 0 .. VK_DIM)
+        foreach (j; 0 .. VK_TILE)
+            t[k * VK_TILE + j] = j < n ? v[cast(size_t)j * VK_DIM + k] : 0.0f;
+}
+
+// Distances d'une requête, puis de deux menées de front, aux vecteurs de la tranche. Chaque composante de la requête
+// multiplie une ligne de t ; les accumulateurs sont les produits scalaires : ni voies ni réduction, et la boucle sur j
+// se vectorise sans réordonner d'additions. À deux requêtes, chaque ligne, lue une fois, sert les deux.
+@llvmFastMathFlag("contract") void vkOne(@restrict const(float)* t, @restrict const(float)* q,
+        @restrict const(float)* norm, @restrict const(float)* qn, @restrict float* dist) {
+    float[VK_TILE] a = 0;
+    foreach (k; 0 .. VK_DIM) {
+        const float x = q[k];
+        foreach (j; 0 .. VK_TILE)
+            a[j] += x * t[k * VK_TILE + j];
+    }
+    foreach (j; 0 .. VK_TILE)
+        dist[j] = qn[0] + norm[j] - 2.0f * a[j];
+}
+
+@llvmFastMathFlag("contract") void vkFront(@restrict const(float)* t, @restrict const(float)* q,
+        @restrict const(float)* norm, @restrict const(float)* qn, @restrict float* dist) {
+    float[VK_TILE] a = 0, b = 0;
+    foreach (k; 0 .. VK_DIM) {
+        const float x = q[k], y = q[VK_DIM + k];
+        foreach (j; 0 .. VK_TILE) {
+            a[j] += x * t[k * VK_TILE + j];
+            b[j] += y * t[k * VK_TILE + j];
+        }
+    }
+    foreach (j; 0 .. VK_TILE) {
+        dist[j] = qn[0] + norm[j] - 2.0f * a[j];
+        dist[VK_TILE + j] = qn[1] + norm[j] - 2.0f * b[j];
+    }
+}
+
+// Nombre de distances de la tranche qui ne dépassent pas w : nul presque toujours, et la boucle se vectorise.
+pragma(inline, true) uint vkReach(const(float)* dist, float w) {
+    uint c = 0;
+    foreach (j; 0 .. VK_TILE)
+        c += dist[j] <= w;
+    return c;
+}
+
 // Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.
 pragma(inline, true) uint selBetween(const(int)* v, uint n, int lo, int hi, uint base, int* pos) {
     uint k = 0;

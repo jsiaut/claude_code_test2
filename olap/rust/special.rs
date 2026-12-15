@@ -8,7 +8,8 @@
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
 //   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.rs, sous PREFETCH) ;
-//   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   6. VK : produit scalaire à seize voies dans un registre, multiplication et addition fusionnées (les normes) ;
+//      tranche transposée dans les registres, quatre requêtes de front, candidates par le masque d'une comparaison ;
 //   7. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 use super::*;
 use std::arch::x86_64::*;
@@ -121,7 +122,7 @@ pub fn prefix_sum(out: &mut [i32], n: usize, first: i32) {
     }
 }
 
-// ------------------------------------------------------------------------------------------------ 6. produit scalaire
+// ------------------------------------------------------------------------------------------------ 6. VK
 /// Produit scalaire de deux vecteurs de VK : seize voies dans un registre, multiplication et addition fusionnées.
 #[inline]
 pub fn dot(a: &[f32; VK_DIM], b: &[f32; VK_DIM]) -> f32 {
@@ -131,6 +132,135 @@ pub fn dot(a: &[f32; VK_DIM], b: &[f32; VK_DIM]) -> f32 {
             s = _mm512_fmadd_ps(_mm512_loadu_ps(a.as_ptr().add(k)), _mm512_loadu_ps(b.as_ptr().add(k)), s);
         }
         _mm512_reduce_add_ps(s)
+    }
+}
+/// Tranche transposée (SPEC, 4.9) : la ligne k porte la composante k des 64 vecteurs d'une tranche, quatre registres
+/// par ligne. Seize vecteurs sur seize composantes se transposent dans les registres : voies entrelacées par paires,
+/// puis par quatre, puis quarts de registre échangés.
+pub const VK_FRONT: usize = 4; // requêtes menées de front devant une tranche
+const _: () = assert!(VK_TILE == 64 && VK_DIM % 16 == 0);
+#[inline(always)]
+unsafe fn transpose16(r: &mut [__m512; 16]) {
+    unsafe {
+        let (mut t, mut u) = ([_mm512_setzero_ps(); 16], [_mm512_setzero_ps(); 16]);
+        for i in (0..16).step_by(2) {
+            t[i] = _mm512_unpacklo_ps(r[i], r[i + 1]);
+            t[i + 1] = _mm512_unpackhi_ps(r[i], r[i + 1]);
+        }
+        for i in (0..16).step_by(4) {
+            u[i] = _mm512_castpd_ps(_mm512_unpacklo_pd(_mm512_castps_pd(t[i]), _mm512_castps_pd(t[i + 2])));
+            u[i + 1] = _mm512_castpd_ps(_mm512_unpackhi_pd(_mm512_castps_pd(t[i]), _mm512_castps_pd(t[i + 2])));
+            u[i + 2] = _mm512_castpd_ps(_mm512_unpacklo_pd(_mm512_castps_pd(t[i + 1]), _mm512_castps_pd(t[i + 3])));
+            u[i + 3] = _mm512_castpd_ps(_mm512_unpackhi_pd(_mm512_castps_pd(t[i + 1]), _mm512_castps_pd(t[i + 3])));
+        }
+        for e in 0..4 {
+            let ab_lo = _mm512_shuffle_f32x4::<0x88>(u[e], u[4 + e]);
+            let ab_hi = _mm512_shuffle_f32x4::<0xDD>(u[e], u[4 + e]);
+            let cd_lo = _mm512_shuffle_f32x4::<0x88>(u[8 + e], u[12 + e]);
+            let cd_hi = _mm512_shuffle_f32x4::<0xDD>(u[8 + e], u[12 + e]);
+            r[e] = _mm512_shuffle_f32x4::<0x88>(ab_lo, cd_lo);
+            r[4 + e] = _mm512_shuffle_f32x4::<0x88>(ab_hi, cd_hi);
+            r[8 + e] = _mm512_shuffle_f32x4::<0xDD>(ab_lo, cd_lo);
+            r[12 + e] = _mm512_shuffle_f32x4::<0xDD>(ab_hi, cd_hi);
+        }
+    }
+}
+#[inline]
+pub fn vk_transpose(v: &[[f32; VK_DIM]], t: &mut Tile) {
+    if v.len() < VK_TILE {
+        // tranche incomplète, la dernière d'une table : copie, complétée par des zéros
+        for k in 0..VK_DIM {
+            for j in 0..VK_TILE {
+                t[k][j] = if j < v.len() { v[j][k] } else { 0.0 };
+            }
+        }
+        return;
+    }
+    unsafe {
+        for jb in (0..VK_TILE).step_by(16) {
+            for kb in (0..VK_DIM).step_by(16) {
+                let mut r = [_mm512_setzero_ps(); 16];
+                for i in 0..16 {
+                    r[i] = _mm512_loadu_ps(v[jb + i].as_ptr().add(kb));
+                }
+                transpose16(&mut r);
+                for d in 0..16 {
+                    _mm512_storeu_ps(t[kb + d].as_mut_ptr().add(jb), r[d]);
+                }
+            }
+        }
+    }
+}
+/// Distances d'une requête, puis de quatre menées de front, aux 64 vecteurs de la tranche. Chaque composante d'une
+/// requête, diffusée dans un registre, multiplie une ligne de la tranche ; quatre registres d'accumulateurs par
+/// requête sont ses 64 produits scalaires, sans réduction. À quatre requêtes, chaque ligne, lue une fois, sert les
+/// quatre.
+#[inline]
+pub fn vk_one(t: &Tile, q: &[f32; VK_DIM], norm: &[f32; VK_TILE], qn: f32, dist: &mut [f32; VK_TILE]) {
+    unsafe {
+        let mut s = [_mm512_setzero_ps(); 4];
+        for k in 0..VK_DIM {
+            let x = _mm512_set1_ps(q[k]);
+            for i in 0..4 {
+                s[i] = _mm512_fmadd_ps(x, _mm512_loadu_ps(t[k].as_ptr().add(16 * i)), s[i]);
+            }
+        }
+        let (two, n) = (_mm512_set1_ps(2.0), _mm512_set1_ps(qn));
+        for i in 0..4 {
+            let d = _mm512_fnmadd_ps(two, s[i], _mm512_add_ps(n, _mm512_loadu_ps(norm.as_ptr().add(16 * i))));
+            _mm512_storeu_ps(dist.as_mut_ptr().add(16 * i), d);
+        }
+    }
+}
+#[inline]
+pub fn vk_front(t: &Tile, q: &[[f32; VK_DIM]], norm: &[f32; VK_TILE], qn: &[f32], dist: &mut [[f32; VK_TILE]; VK_FRONT]) {
+    let q: &[[f32; VK_DIM]; VK_FRONT] = q.try_into().unwrap();
+    let qn: &[f32; VK_FRONT] = qn.try_into().unwrap();
+    unsafe {
+        let mut s = [_mm512_setzero_ps(); 16];
+        for k in 0..VK_DIM {
+            let (t0, t1) = (_mm512_loadu_ps(t[k].as_ptr()), _mm512_loadu_ps(t[k].as_ptr().add(16)));
+            let (t2, t3) = (_mm512_loadu_ps(t[k].as_ptr().add(32)), _mm512_loadu_ps(t[k].as_ptr().add(48)));
+            for z in 0..4 {
+                let x = _mm512_set1_ps(q[z][k]);
+                s[4 * z] = _mm512_fmadd_ps(x, t0, s[4 * z]);
+                s[4 * z + 1] = _mm512_fmadd_ps(x, t1, s[4 * z + 1]);
+                s[4 * z + 2] = _mm512_fmadd_ps(x, t2, s[4 * z + 2]);
+                s[4 * z + 3] = _mm512_fmadd_ps(x, t3, s[4 * z + 3]);
+            }
+        }
+        let two = _mm512_set1_ps(2.0);
+        for z in 0..4 {
+            let n = _mm512_set1_ps(qn[z]);
+            for i in 0..4 {
+                let d = _mm512_fnmadd_ps(two, s[4 * z + i], _mm512_add_ps(n, _mm512_loadu_ps(norm.as_ptr().add(16 * i))));
+                _mm512_storeu_ps(dist[z].as_mut_ptr().add(16 * i), d);
+            }
+        }
+    }
+}
+/// Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id, devant ses dix
+/// meilleurs : celles qui ne dépassent pas la distance du dixième, données par le masque d'une comparaison, sont
+/// présentées dans l'ordre des identifiants.
+#[inline]
+pub fn vk_offer(dist: &[f32; VK_TILE], n: usize, id: i32, b: &mut Best) {
+    let mut m = 0u64;
+    unsafe {
+        let w = _mm512_set1_ps(b[VK_K - 1].d);
+        for i in 0..4 {
+            m |= (_mm512_cmp_ps_mask::<_CMP_LE_OQ>(_mm512_loadu_ps(dist.as_ptr().add(16 * i)), w) as u64) << (16 * i);
+        }
+    }
+    if n < 64 {
+        m &= (1u64 << n) - 1;
+    }
+    while m != 0 {
+        let i = m.trailing_zeros() as usize;
+        let c = Near { d: dist[i], id: id + i as i32 };
+        if c.before(&b[VK_K - 1]) {
+            near_insert(b, c);
+        }
+        m &= m - 1;
     }
 }
 

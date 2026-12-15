@@ -36,6 +36,45 @@ proc dot(a {.noalias.}: Arr[float32], b {.noalias.}: Arr[float32]): float32 {.in
     h = h shr 1
   s[0]
 
+# Tranche transposée de VK (SPEC, 4.9) : t porte les VK_TILE vecteurs d'une tranche composante par composante, la
+# ligne k étant la composante k des vecteurs. Une tranche de n vecteurs seulement est complétée par des zéros. La
+# copie va ligne par ligne, écritures à la suite, comme dans la référence.
+const VK_FRONT = 2  # requêtes menées de front devant une tranche
+
+proc vkTranspose(v {.noalias.}: Arr[float32], n: int, t {.noalias.}: Arr[float32]) {.inline.} =
+  for k in 0 ..< VK_DIM:
+    for j in 0 ..< VK_TILE: t[k * VK_TILE + j] = (if j < n: v[j * VK_DIM + k] else: 0'f32)
+
+# Distances d'une requête, puis de deux menées de front, aux vecteurs de la tranche. Chaque composante de la requête
+# multiplie une ligne de t ; les accumulateurs sont les produits scalaires : ni voies ni réduction, et la boucle sur j
+# se vectorise sans réordonner d'additions. À deux requêtes, chaque ligne, lue une fois, sert les deux. Comme dans le
+# produit scalaire, l'addition s'écrit « a = a + x * y » pour que le compilateur C la fusionne.
+proc vkOne(t {.noalias.}: Arr[float32], q {.noalias.}: Arr[float32], norm {.noalias.}: Arr[float32],
+           qn {.noalias.}: Arr[float32], dist {.noalias.}: Arr[float32]) {.inline.} =
+  var a: array[VK_TILE, float32]
+  for k in 0 ..< VK_DIM:
+    let x = q[k]
+    for j in 0 ..< VK_TILE: a[j] = a[j] + x * t[k * VK_TILE + j]
+  for j in 0 ..< VK_TILE: dist[j] = qn[0] + norm[j] - 2'f32 * a[j]
+
+proc vkFront(t {.noalias.}: Arr[float32], q {.noalias.}: Arr[float32], norm {.noalias.}: Arr[float32],
+             qn {.noalias.}: Arr[float32], dist {.noalias.}: Arr[float32]) {.inline.} =
+  var a, b: array[VK_TILE, float32]
+  for k in 0 ..< VK_DIM:
+    let
+      x = q[k]
+      y = q[VK_DIM + k]
+    for j in 0 ..< VK_TILE:
+      a[j] = a[j] + x * t[k * VK_TILE + j]
+      b[j] = b[j] + y * t[k * VK_TILE + j]
+  for j in 0 ..< VK_TILE:
+    dist[j] = qn[0] + norm[j] - 2'f32 * a[j]
+    dist[VK_TILE + j] = qn[1] + norm[j] - 2'f32 * b[j]
+
+# Nombre de distances de la tranche qui ne dépassent pas w : nul presque toujours, et la boucle se vectorise.
+proc vkReach(dist {.noalias.}: Arr[float32], w: float32): int {.inline.} =
+  for j in 0 ..< VK_TILE: result += ord(dist[j] <= w)
+
 # Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.
 proc selBetween(v: Arr[int32], n: uint32, lo, hi: int32, base: uint32, pos: Arr[int32]): uint32 {.inline.} =
   var k = 0

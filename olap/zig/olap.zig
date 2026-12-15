@@ -2106,9 +2106,10 @@ const C20 = struct {
 
 // ================================================================================================ VK
 // Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
-// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
-// requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
-// Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+// de la base. Morceaux de VEC vecteurs de base, par tranches de VK_TILE vecteurs : les normes de la tranche, puis la
+// tranche, transposée une fois (SPEC, 4.9), et les distances de chaque requête à ses vecteurs : norme de la requête +
+// norme du vecteur - 2 x produit. Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par
+// (distance, identifiant).
 
 /// Produit scalaire de deux vecteurs de VK, en simple précision. Niveau portable, huit voies : la composante k va à
 /// l'accumulateur k mod 8 ; c'est la forme qu'un compilateur vectorise sans avoir le droit de réordonner des
@@ -2145,22 +2146,193 @@ inline fn nearInsert(b: *Best, d: f32, id: i32) void {
     while (j > 0 and nearBefore(d, id, &b[j - 1])) : (j -= 1) b[j] = b[j - 1];
     b[j] = .{ .d = d, .id = id };
 }
-/// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id. Les quatre pointeurs sont
-/// déclarés sans recouvrement : le compilateur peut alors garder la requête dans des registres d'un vecteur à l'autre
-/// (sans cela, toute écriture dans les dix meilleurs l'oblige à la relire).
-fn vkTile(
-    noalias x: *const [VK_DIM]f32,
-    xn: f32,
-    noalias v: [*]const [VK_DIM]f32,
+/// Tranche transposée (SPEC, 4.9) : la ligne k porte la composante k des VK_TILE vecteurs d'une tranche. Une tranche
+/// de n vecteurs seulement est complétée par des zéros.
+const Tile = [VK_DIM][VK_TILE]f32;
+const VK_FRONT: usize = if (special) 4 else 2; // requêtes menées de front devant une tranche
+const V16 = @Vector(16, f32);
+
+/// Masques des entrelacements d'une transposition de seize registres de seize voies : par paires de voies, par
+/// paires de paires, puis par quarts de registre. Un rang négatif (~i) prend la voie i du second registre.
+fn weave(comptime pair: usize, comptime high: bool) [16]i32 {
+    var m: [16]i32 = undefined;
+    for (0..4) |quarter| {
+        for (0..2) |i| {
+            const src: i32 = @intCast(4 * quarter + (if (high) 2 else 0) + i);
+            if (pair == 2) { // voies une à une : a0 b0 a1 b1
+                m[4 * quarter + 2 * i] = src;
+                m[4 * quarter + 2 * i + 1] = ~src;
+            } else { // voies deux par deux : a0 a1 b0 b1
+                m[4 * quarter + i] = src;
+                m[4 * quarter + 2 + i] = ~src;
+            }
+        }
+    }
+    return m;
+}
+fn quarters(comptime odd: bool) [16]i32 {
+    var m: [16]i32 = undefined;
+    for (0..2) |h| {
+        for (0..4) |i| {
+            const src: i32 = @intCast(8 * h + (if (odd) 4 else 0) + i);
+            m[4 * h + i] = src;
+            m[8 + 4 * h + i] = ~src;
+        }
+    }
+    return m;
+}
+inline fn transpose16(r: *[16]V16) void {
+    const lo1 = comptime weave(2, false);
+    const hi1 = comptime weave(2, true);
+    const lo_pair = comptime weave(1, false);
+    const hi_pair = comptime weave(1, true);
+    const even = comptime quarters(false);
+    const odd = comptime quarters(true);
+    var t: [16]V16 = undefined;
+    var u: [16]V16 = undefined;
+    inline for (0..8) |i| {
+        t[2 * i] = @shuffle(f32, r[2 * i], r[2 * i + 1], lo1);
+        t[2 * i + 1] = @shuffle(f32, r[2 * i], r[2 * i + 1], hi1);
+    }
+    inline for (0..4) |i| {
+        u[4 * i] = @shuffle(f32, t[4 * i], t[4 * i + 2], lo_pair);
+        u[4 * i + 1] = @shuffle(f32, t[4 * i], t[4 * i + 2], hi_pair);
+        u[4 * i + 2] = @shuffle(f32, t[4 * i + 1], t[4 * i + 3], lo_pair);
+        u[4 * i + 3] = @shuffle(f32, t[4 * i + 1], t[4 * i + 3], hi_pair);
+    }
+    inline for (0..4) |e| {
+        const ab_lo = @shuffle(f32, u[e], u[4 + e], even);
+        const ab_hi = @shuffle(f32, u[e], u[4 + e], odd);
+        const cd_lo = @shuffle(f32, u[8 + e], u[12 + e], even);
+        const cd_hi = @shuffle(f32, u[8 + e], u[12 + e], odd);
+        r[e] = @shuffle(f32, ab_lo, cd_lo, even);
+        r[4 + e] = @shuffle(f32, ab_hi, cd_hi, even);
+        r[8 + e] = @shuffle(f32, ab_lo, cd_lo, odd);
+        r[12 + e] = @shuffle(f32, ab_hi, cd_hi, odd);
+    }
+}
+/// Niveau portable : copie ligne par ligne, écritures à la suite, comme dans la référence. Niveau spécialisé : seize
+/// vecteurs sur seize composantes se transposent dans les registres.
+fn vkTranspose(noalias v: [*]const [VK_DIM]f32, n: usize, noalias t: *align(64) Tile) void {
+    if (special and n == VK_TILE) {
+        var jb: usize = 0;
+        while (jb < VK_TILE) : (jb += 16) {
+            var kb: usize = 0;
+            while (kb < VK_DIM) : (kb += 16) {
+                var r: [16]V16 = undefined;
+                inline for (0..16) |i| r[i] = v[jb + i][kb..][0..16].*;
+                transpose16(&r);
+                inline for (0..16) |d| t[kb + d][jb..][0..16].* = r[d];
+            }
+        }
+        return;
+    }
+    for (0..VK_DIM) |k| {
+        for (0..VK_TILE) |j| t[k][j] = if (j < n) v[j][k] else 0;
+    }
+}
+/// Distances d'une requête aux vecteurs de la tranche. Chaque composante de la requête multiplie une ligne de la
+/// tranche ; les accumulateurs sont les produits scalaires : ni voies ni réduction.
+fn vkOne(
+    noalias t: *align(64) const Tile,
+    noalias q: *const [VK_DIM]f32,
     noalias norm: [*]const f32,
-    n: usize,
-    id: i32,
-    noalias b: *Best,
+    qn: f32,
+    noalias dist: [*]align(64) f32,
 ) void {
+    if (special) {
+        var s: [4]V16 = @splat(@splat(0));
+        for (0..VK_DIM) |k| {
+            const x: V16 = @splat(q[k]);
+            inline for (0..4) |i| s[i] = @mulAdd(V16, x, @as(V16, t[k][16 * i ..][0..16].*), s[i]);
+        }
+        inline for (0..4) |i| {
+            const nr: V16 = norm[16 * i ..][0..16].*;
+            dist[16 * i ..][0..16].* = @mulAdd(V16, @splat(-2.0), s[i], @as(V16, @splat(qn)) + nr);
+        }
+        return;
+    }
+    var a: [VK_TILE]f32 = @splat(0);
+    for (0..VK_DIM) |k| {
+        const x = q[k];
+        for (0..VK_TILE) |j| a[j] = @mulAdd(f32, x, t[k][j], a[j]);
+    }
+    for (0..VK_TILE) |j| dist[j] = qn + norm[j] - 2.0 * a[j];
+}
+/// Les mêmes, VK_FRONT requêtes menées de front : chaque ligne de la tranche, lue une fois, les sert toutes. Deux au
+/// niveau portable, où le compilateur garde seize accumulateurs de huit voies dans ses registres ; quatre au niveau
+/// spécialisé, quatre registres de seize voies par requête.
+fn vkFront(
+    noalias t: *align(64) const Tile,
+    noalias q: [*]const [VK_DIM]f32,
+    noalias norm: [*]const f32,
+    noalias qn: [*]const f32,
+    noalias dist: [*]align(64) f32,
+) void {
+    if (special) {
+        var s: [16]V16 = @splat(@splat(0));
+        for (0..VK_DIM) |k| {
+            const t0: V16 = t[k][0..16].*;
+            const t1: V16 = t[k][16..32].*;
+            const t2: V16 = t[k][32..48].*;
+            const t3: V16 = t[k][48..64].*;
+            inline for (0..4) |z| {
+                const x: V16 = @splat(q[z][k]);
+                s[4 * z] = @mulAdd(V16, x, t0, s[4 * z]);
+                s[4 * z + 1] = @mulAdd(V16, x, t1, s[4 * z + 1]);
+                s[4 * z + 2] = @mulAdd(V16, x, t2, s[4 * z + 2]);
+                s[4 * z + 3] = @mulAdd(V16, x, t3, s[4 * z + 3]);
+            }
+        }
+        inline for (0..4) |z| {
+            inline for (0..4) |i| {
+                const nr: V16 = norm[16 * i ..][0..16].*;
+                dist[z * VK_TILE + 16 * i ..][0..16].* = @mulAdd(V16, @splat(-2.0), s[4 * z + i], @as(V16, @splat(qn[z])) + nr);
+            }
+        }
+        return;
+    }
+    var a: [VK_TILE]f32 = @splat(0);
+    var b: [VK_TILE]f32 = @splat(0);
+    for (0..VK_DIM) |k| {
+        const x = q[0][k];
+        const y = q[1][k];
+        for (0..VK_TILE) |j| {
+            a[j] = @mulAdd(f32, x, t[k][j], a[j]);
+            b[j] = @mulAdd(f32, y, t[k][j], b[j]);
+        }
+    }
+    for (0..VK_TILE) |j| {
+        dist[j] = qn[0] + norm[j] - 2.0 * a[j];
+        dist[VK_TILE + j] = qn[1] + norm[j] - 2.0 * b[j];
+    }
+}
+/// Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id, devant ses dix
+/// meilleurs. Si toutes dépassent celle du dixième, rien à faire : un compte au niveau portable, le masque d'une
+/// comparaison au niveau spécialisé. Sinon elles sont présentées dans l'ordre des identifiants, comme si les vecteurs
+/// étaient venus un par un.
+inline fn vkOffer(noalias dist: [*]align(64) const f32, n: usize, id: i32, noalias b: *Best) void {
+    const w = b[VK_K - 1].d;
+    if (special) {
+        var m: u64 = 0;
+        inline for (0..4) |i| {
+            const d: V16 = dist[16 * i ..][0..16].*;
+            m |= @as(u64, @as(u16, @bitCast(d <= @as(V16, @splat(w))))) << (16 * i);
+        }
+        if (n < 64) m &= (@as(u64, 1) << @intCast(n)) - 1;
+        while (m != 0) : (m &= m - 1) {
+            const i: usize = @ctz(m);
+            const c = id + @as(i32, @intCast(i));
+            if (nearBefore(dist[i], c, &b[VK_K - 1])) nearInsert(b, dist[i], c);
+        }
+        return;
+    }
+    var reach: u32 = 0;
+    for (0..VK_TILE) |j| reach += @intFromBool(dist[j] <= w);
+    if (reach == 0) return;
     for (0..n) |i| {
-        const d = xn + norm[i] - 2.0 * dot(x, &v[i]);
         const c = id + @as(i32, @intCast(i));
-        if (nearBefore(d, c, &b[VK_K - 1])) nearInsert(b, d, c);
+        if (nearBefore(dist[i], c, &b[VK_K - 1])) nearInsert(b, dist[i], c);
     }
 }
 const VK = struct {
@@ -2186,16 +2358,30 @@ const VK = struct {
     fn task(q: *VK, tid: usize) void {
         const mine = q.best[tid * q.nq ..][0..q.nq];
         @memset(mine, no_best);
-        const norm = arena[tid].array(f32, VEC);
+        const norm = arena[tid].array(f32, VK_TILE);
+        const tile: *align(64) Tile = @ptrCast(arena[tid].alloc(@sizeOf(Tile))); // la tranche transposée : 32 Kio
+        const dist: [*]align(64) f32 = @ptrCast(arena[tid].alloc(VK_FRONT * VK_TILE * @sizeOf(f32)));
         while (q.ctr.take()) |m| {
             const row = m * VEC;
             const n: usize = @intCast(@min(q.base.nrows - row, VEC));
-            const v = q.bv + row;
-            for (0..n) |i| norm[i] = dot(&v[i], &v[i]);
             var t: usize = 0;
             while (t < n) : (t += VK_TILE) { // tranche de vecteurs qui tient dans le cache de premier niveau
-                const te = @min(t + VK_TILE, n);
-                for (0..q.nq) |qi| vkTile(&q.qv[qi], q.qn[qi], v + t, norm + t, te - t, @intCast(row + t), &mine[qi]);
+                const cnt = @min(n - t, VK_TILE);
+                const id: i32 = @intCast(row + t);
+                const v = q.bv + row + t;
+                // les normes de la tranche juste avant sa transposition, qui la trouve dans le cache de premier
+                // niveau ; une tranche incomplète est complétée par des normes nulles
+                for (0..VK_TILE) |i| norm[i] = if (i < cnt) dot(&v[i], &v[i]) else 0;
+                vkTranspose(v, cnt, tile);
+                var qi: usize = 0;
+                while (qi + VK_FRONT <= q.nq) : (qi += VK_FRONT) {
+                    vkFront(tile, q.qv + qi, norm, q.qn + qi, dist);
+                    inline for (0..VK_FRONT) |z| vkOffer(@alignCast(dist + z * VK_TILE), cnt, id, &mine[qi + z]);
+                }
+                while (qi < q.nq) : (qi += 1) {
+                    vkOne(tile, &q.qv[qi], norm, q.qn[qi], dist);
+                    vkOffer(dist, cnt, id, &mine[qi]);
+                }
             }
         }
     }

@@ -7,7 +7,8 @@
 #   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 #   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
 #   5. préchargement des cases et des octets à venir (dans olap.nim, sous SPECIAL) ;
-#   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+#   6. VK : produit scalaire à seize voies dans un registre, multiplication et addition fusionnées (les normes) ;
+#      tranche transposée dans les registres, quatre requêtes de front, candidates par le masque d'une comparaison ;
 #   7. somme préfixe des deltas : seize valeurs à la fois, par additions du registre décalé.
 #
 # Le langage n'a pas de types vectoriels : il passe par le compilateur C, dont il importe les types et les
@@ -21,6 +22,7 @@ type
   M512 {.importc: "__m512i", header: "<immintrin.h>".} = object
   M256 {.importc: "__m256i", header: "<immintrin.h>".} = object
   M512F {.importc: "__m512", header: "<immintrin.h>".} = object
+  M512D {.importc: "__m512d", header: "<immintrin.h>".} = object
 
 {.push header: "<immintrin.h>".}
 proc set1x32(a: int32): M512 {.importc: "_mm512_set1_epi32".}
@@ -59,6 +61,19 @@ proc zeroF(): M512F {.importc: "_mm512_setzero_ps".}
 proc loaduF(p: pointer): M512F {.importc: "_mm512_loadu_ps".}
 proc fmadd(a, b, c: M512F): M512F {.importc: "_mm512_fmadd_ps".}
 proc reduceAddF(a: M512F): float32 {.importc: "_mm512_reduce_add_ps".}
+proc set1F(a: float32): M512F {.importc: "_mm512_set1_ps".}
+proc loadF(p: pointer): M512F {.importc: "_mm512_load_ps".}
+proc storeF(p: pointer, a: M512F) {.importc: "_mm512_store_ps".}
+proc addF(a, b: M512F): M512F {.importc: "_mm512_add_ps".}
+proc fnmadd(a, b, c: M512F): M512F {.importc: "_mm512_fnmadd_ps".}
+proc cmpLeF(a, b: M512F): uint16 {.importc: "_mm512_cmple_ps_mask".}
+proc unpackLoF(a, b: M512F): M512F {.importc: "_mm512_unpacklo_ps".}
+proc unpackHiF(a, b: M512F): M512F {.importc: "_mm512_unpackhi_ps".}
+proc unpackLoD(a, b: M512D): M512D {.importc: "_mm512_unpacklo_pd".}
+proc unpackHiD(a, b: M512D): M512D {.importc: "_mm512_unpackhi_pd".}
+proc asD(a: M512F): M512D {.importc: "_mm512_castps_pd".}
+proc asF(a: M512D): M512F {.importc: "_mm512_castpd_ps".}
+proc shuffleQuarters(a, b: M512F, imm: cint): M512F {.importc: "_mm512_shuffle_f32x4".}
 {.pop.}
 proc builtinPrefetch(p: pointer) {.importc: "__builtin_prefetch", nodecl.}
 
@@ -136,11 +151,89 @@ proc prefixSum(outp: Arr[int32], n: uint32, first: int32) {.inline.} =
     storeu512(addr outp[i], x)
     carry = permute32(last, x)
 
-# ------------------------------------------------------------------------------------------------ 6. produit scalaire
+# ------------------------------------------------------------------------------------------------ 6. VK
 proc dot(a, b: Arr[float32]): float32 {.inline.} =
   var s = zeroF()
   for k in countup(0, VK_DIM - 1, 16): s = fmadd(loaduF(addr a[k]), loaduF(addr b[k]), s)
   reduceAddF(s)
+
+# Tranche transposée (SPEC, 4.9) : t porte les 64 vecteurs d'une tranche composante par composante, quatre registres
+# par ligne. Seize vecteurs sur seize composantes se transposent dans les registres : voies entrelacées par paires,
+# puis par quatre, puis quarts de registre échangés.
+const VK_FRONT = 4  # requêtes menées de front devant une tranche
+
+proc transpose16(r: var array[16, M512F]) {.inline.} =
+  var t, u: array[16, M512F]
+  for i in countup(0, 14, 2):
+    t[i] = unpackLoF(r[i], r[i + 1])
+    t[i + 1] = unpackHiF(r[i], r[i + 1])
+  for i in countup(0, 12, 4):
+    u[i] = asF(unpackLoD(asD(t[i]), asD(t[i + 2])))
+    u[i + 1] = asF(unpackHiD(asD(t[i]), asD(t[i + 2])))
+    u[i + 2] = asF(unpackLoD(asD(t[i + 1]), asD(t[i + 3])))
+    u[i + 3] = asF(unpackHiD(asD(t[i + 1]), asD(t[i + 3])))
+  for e in 0 ..< 4:
+    let
+      abLo = shuffleQuarters(u[e], u[4 + e], 0x88)
+      abHi = shuffleQuarters(u[e], u[4 + e], 0xDD)
+      cdLo = shuffleQuarters(u[8 + e], u[12 + e], 0x88)
+      cdHi = shuffleQuarters(u[8 + e], u[12 + e], 0xDD)
+    r[e] = shuffleQuarters(abLo, cdLo, 0x88)
+    r[4 + e] = shuffleQuarters(abHi, cdHi, 0x88)
+    r[8 + e] = shuffleQuarters(abLo, cdLo, 0xDD)
+    r[12 + e] = shuffleQuarters(abHi, cdHi, 0xDD)
+
+proc vkTranspose(v: Arr[float32], n: int, t: Arr[float32]) {.inline.} =
+  if n < VK_TILE:  # tranche incomplète, la dernière d'une table : copie, complétée par des zéros
+    for k in 0 ..< VK_DIM:
+      for j in 0 ..< VK_TILE: t[k * VK_TILE + j] = (if j < n: v[j * VK_DIM + k] else: 0'f32)
+    return
+  for jb in countup(0, VK_TILE - 1, 16):
+    for kb in countup(0, VK_DIM - 1, 16):
+      var r: array[16, M512F]
+      for i in 0 ..< 16: r[i] = loaduF(addr v[(jb + i) * VK_DIM + kb])
+      transpose16(r)
+      for d in 0 ..< 16: storeF(addr t[(kb + d) * VK_TILE + jb], r[d])
+
+# Distances d'une requête, puis de quatre menées de front, aux 64 vecteurs de la tranche. Chaque composante d'une
+# requête, diffusée dans un registre, multiplie une ligne de t ; quatre registres d'accumulateurs par requête sont ses
+# 64 produits scalaires, sans réduction. À quatre requêtes, chaque ligne, lue une fois, sert les quatre.
+proc vkOne(t, q, norm, qn, dist: Arr[float32]) {.inline.} =
+  var s: array[4, M512F]
+  for i in 0 ..< 4: s[i] = zeroF()
+  for k in 0 ..< VK_DIM:
+    let x = set1F(q[k])
+    for i in 0 ..< 4: s[i] = fmadd(x, loadF(addr t[k * VK_TILE + 16 * i]), s[i])
+  let
+    two = set1F(2'f32)
+    n = set1F(qn[0])
+  for i in 0 ..< 4: storeF(addr dist[16 * i], fnmadd(two, s[i], addF(n, loaduF(addr norm[16 * i]))))
+
+proc vkFront(t, q, norm, qn, dist: Arr[float32]) {.inline.} =
+  var s: array[16, M512F]
+  for i in 0 ..< 16: s[i] = zeroF()
+  for k in 0 ..< VK_DIM:
+    let
+      t0 = loadF(addr t[k * VK_TILE])
+      t1 = loadF(addr t[k * VK_TILE + 16])
+      t2 = loadF(addr t[k * VK_TILE + 32])
+      t3 = loadF(addr t[k * VK_TILE + 48])
+    for z in 0 ..< 4:
+      let x = set1F(q[z * VK_DIM + k])
+      s[4 * z] = fmadd(x, t0, s[4 * z])
+      s[4 * z + 1] = fmadd(x, t1, s[4 * z + 1])
+      s[4 * z + 2] = fmadd(x, t2, s[4 * z + 2])
+      s[4 * z + 3] = fmadd(x, t3, s[4 * z + 3])
+  let two = set1F(2'f32)
+  for z in 0 ..< 4:
+    let n = set1F(qn[z])
+    for i in 0 ..< 4:
+      storeF(addr dist[z * VK_TILE + 16 * i], fnmadd(two, s[4 * z + i], addF(n, loaduF(addr norm[16 * i]))))
+
+# Masque des distances de la tranche qui ne dépassent pas w : un bit par vecteur.
+proc vkMask(dist: Arr[float32], w: float32): uint64 {.inline.} =
+  let x = set1F(w)
+  for i in 0 ..< 4: result = result or (uint64(cmpLeF(loadF(addr dist[16 * i]), x)) shl (16 * i))
 
 # ------------------------------------------------------------------------------------------------ 1. sélection
 template live16(left: uint32): uint16 = (if left >= 16: 0xFFFF'u16 else: uint16((1'u32 shl left) - 1))

@@ -1672,9 +1672,10 @@ proc c20Run() =
 
 # ================================================================================================ VK
 # Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
-# de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
-# requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
-# Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+# de la base. Morceaux de VEC vecteurs de base, par tranches de VK_TILE vecteurs : les normes de la tranche, puis la
+# tranche, transposée une fois (SPEC, 4.9), et les distances de chaque requête à ses vecteurs : norme de la requête +
+# norme du vecteur - 2 x produit. Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par
+# (distance, identifiant).
 type
   Near = object
     d: float32
@@ -1703,20 +1704,29 @@ proc nearInsert(b: Arr[Near], d: float32, id: int32) {.inline.} =
 proc nearClear(b: Arr[Near], n: int) =
   for i in 0 ..< n: b[i] = Near(d: float32(Inf), id: high(int32))
 
-# Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id. Les quatre pointeurs sont
-# déclarés sans recouvrement : le compilateur peut alors garder la requête dans des registres d'un vecteur à l'autre
-# (sans cela, toute écriture dans les dix meilleurs l'oblige à la relire).
-proc vkTile(x {.noalias.}: Arr[float32], xn: float32, v {.noalias.}: Arr[float32], norm {.noalias.}: Arr[float32],
-            n: int, id: int32, b {.noalias.}: Arr[Near]) {.inline.} =
-  for i in 0 ..< n:
-    let d = xn + norm[i] - 2'f32 * dot(x, v +! (i * VK_DIM))
-    if nearBefore(d, id + int32(i), addr b[VK_K - 1]): nearInsert(b, d, id + int32(i))
+# Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id, devant ses dix
+# meilleurs. Si toutes dépassent celle du dixième, rien à faire ; sinon elles sont présentées dans l'ordre des
+# identifiants, comme si les vecteurs étaient venus un par un.
+proc vkOffer(dist {.noalias.}: Arr[float32], n: int, id: int32, b {.noalias.}: Arr[Near]) {.inline.} =
+  when SPECIAL:
+    var m = vkMask(dist, b[VK_K - 1].d)
+    if n < 64: m = m and ((1'u64 shl n) - 1)
+    while m != 0:
+      let i = countTrailingZeroBits(m)
+      if nearBefore(dist[i], id + int32(i), addr b[VK_K - 1]): nearInsert(b, dist[i], id + int32(i))
+      m = m and (m - 1)
+  else:
+    if vkReach(dist, b[VK_K - 1].d) == 0: return
+    for i in 0 ..< n:
+      if nearBefore(dist[i], id + int32(i), addr b[VK_K - 1]): nearInsert(b, dist[i], id + int32(i))
 
 proc vkTask(tid: int) {.nimcall, gcsafe.} =
   {.cast(gcsafe).}:
     let
       best = vk.best +! (tid * vk.nq * VK_K)
-      norm = arena[tid].make(float32, VEC)
+      norm = arena[tid].make(float32, VK_TILE)
+      tr = arena[tid].make(float32, VK_DIM * VK_TILE)  # la tranche transposée : 32 Kio
+      dist = arena[tid].make(float32, VK_FRONT * VK_TILE)
     nearClear(best, vk.nq * VK_K)
     while true:
       let m = vk.ctr.take()
@@ -1724,13 +1734,25 @@ proc vkTask(tid: int) {.nimcall, gcsafe.} =
       let
         row = m * VEC
         n = min(vk.base.nrows - row, VEC)
-        v = vk.bv +! (row * VK_DIM)
-      for i in 0 ..< n: norm[i] = dot(v +! (i * VK_DIM), v +! (i * VK_DIM))
       for t in countup(0, n - 1, VK_TILE):  # tranche de vecteurs qui tient dans le cache de premier niveau
-        let tn = min(n - t, VK_TILE)
-        for q in 0 ..< vk.nq:
-          vkTile(vk.qv +! (q * VK_DIM), vk.qn[q], v +! (t * VK_DIM), norm +! t, tn, int32(row + t),
-                 best +! (q * VK_K))
+        let
+          cnt = min(n - t, VK_TILE)
+          id = int32(row + t)
+          v = vk.bv +! ((row + t) * VK_DIM)
+        # les normes de la tranche juste avant sa transposition, qui la trouve dans le cache de premier niveau ; une
+        # tranche incomplète est complétée par des normes nulles
+        for i in 0 ..< VK_TILE:
+          norm[i] = (if i < cnt: dot(v +! (i * VK_DIM), v +! (i * VK_DIM)) else: 0'f32)
+        vkTranspose(v, cnt, tr)
+        var q = 0
+        while q + VK_FRONT <= vk.nq:
+          vkFront(tr, vk.qv +! (q * VK_DIM), norm, vk.qn +! q, dist)
+          for z in 0 ..< VK_FRONT: vkOffer(dist +! (z * VK_TILE), cnt, id, best +! ((q + z) * VK_K))
+          q += VK_FRONT
+        while q < vk.nq:
+          vkOne(tr, vk.qv +! (q * VK_DIM), norm, vk.qn +! q, dist)
+          vkOffer(dist, cnt, id, best +! (q * VK_K))
+          inc q
 
 proc vkOpen() =
   vk.base = colOpen("base", "vec")

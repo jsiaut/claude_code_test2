@@ -7,7 +7,8 @@
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
 //   5. préchargement des cases et des octets à venir (dans olap.d, sous SPECIAL) ;
-//   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   6. VK : produit scalaire à seize voies dans un registre, multiplication et addition fusionnées (les normes) ;
+//      tranche transposée dans les registres, quatre requêtes de front, candidates par le masque d'une comparaison ;
 //   7. somme préfixe des deltas : seize valeurs à la fois, par additions du registre décalé.
 //
 // Les types vectoriels sont ceux du langage (core.simd) et leur arithmétique s'écrit avec ses opérateurs. Quatre
@@ -51,6 +52,10 @@ alias maskEq8 = __ir_pure!(`
     %c = icmp eq <8 x i32> %0, %1
     %m = bitcast <8 x i1> %c to i8
     ret i8 %m`, ubyte, int8, int8);
+alias maskLeFloat16 = __ir_pure!(`
+    %c = fcmp ole <16 x float> %0, %1
+    %m = bitcast <16 x i1> %c to i16
+    ret i16 %m`, ushort, float16, float16);
 alias maskEq64 = __ir_pure!(`
     %c = icmp eq <64 x i8> %0, %1
     %m = bitcast <64 x i1> %c to i64
@@ -171,7 +176,7 @@ pragma(inline, true) void prefixSum(int* outp, uint n, int first) {
     }
 }
 
-// ------------------------------------------------------------------------------------------------ 6. produit scalaire
+// ------------------------------------------------------------------------------------------------ 6. VK
 // Seize voies dans un registre, multiplication et addition fusionnées.
 pragma(inline, true) float dot(const(float)* a, const(float)* b) {
     float16 s = 0;
@@ -196,6 +201,110 @@ struct Dots {
     pragma(inline, true) float at(uint i) const {
         return dot(a + i * astep, b + cast(size_t)i * VK_DIM);
     }
+}
+
+// Tranche transposée (SPEC, 4.9) : t porte les 64 vecteurs d'une tranche composante par composante, quatre registres
+// par ligne. Seize vecteurs sur seize composantes se transposent dans les registres : voies entrelacées par paires,
+// puis par quatre, puis quarts de registre échangés.
+enum VK_FRONT = 4;  // requêtes menées de front devant une tranche
+
+pragma(inline, true) void transpose16(float16* r) {
+    alias lo1 = shufflevector!(float16, 0, 16, 1, 17, 4, 20, 5, 21, 8, 24, 9, 25, 12, 28, 13, 29);
+    alias hi1 = shufflevector!(float16, 2, 18, 3, 19, 6, 22, 7, 23, 10, 26, 11, 27, 14, 30, 15, 31);
+    alias lo2 = shufflevector!(float16, 0, 1, 16, 17, 4, 5, 20, 21, 8, 9, 24, 25, 12, 13, 28, 29);
+    alias hi2 = shufflevector!(float16, 2, 3, 18, 19, 6, 7, 22, 23, 10, 11, 26, 27, 14, 15, 30, 31);
+    alias even = shufflevector!(float16, 0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27);
+    alias odd = shufflevector!(float16, 4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31);
+    float16[16] t = void, u = void;
+    for (uint i = 0; i < 16; i += 2) {
+        t[i] = lo1(r[i], r[i + 1]);
+        t[i + 1] = hi1(r[i], r[i + 1]);
+    }
+    for (uint i = 0; i < 16; i += 4) {
+        u[i] = lo2(t[i], t[i + 2]);
+        u[i + 1] = hi2(t[i], t[i + 2]);
+        u[i + 2] = lo2(t[i + 1], t[i + 3]);
+        u[i + 3] = hi2(t[i + 1], t[i + 3]);
+    }
+    foreach (e; 0 .. 4) {
+        const float16 abLo = even(u[e], u[4 + e]), abHi = odd(u[e], u[4 + e]);
+        const float16 cdLo = even(u[8 + e], u[12 + e]), cdHi = odd(u[8 + e], u[12 + e]);
+        r[e] = even(abLo, cdLo);
+        r[4 + e] = even(abHi, cdHi);
+        r[8 + e] = odd(abLo, cdLo);
+        r[12 + e] = odd(abHi, cdHi);
+    }
+}
+
+void vkTranspose(const(float)* v, uint n, float* t) {
+    if (n < VK_TILE) {  // tranche incomplète, la dernière d'une table : copie, complétée par des zéros
+        foreach (k; 0 .. VK_DIM)
+            foreach (j; 0 .. VK_TILE)
+                t[k * VK_TILE + j] = j < n ? v[cast(size_t)j * VK_DIM + k] : 0.0f;
+        return;
+    }
+    for (uint jb = 0; jb < VK_TILE; jb += 16)
+        for (uint kb = 0; kb < VK_DIM; kb += 16) {
+            float16[16] r = void;
+            foreach (i; 0 .. 16)
+                r[i] = loadUnaligned!float16(v + cast(size_t)(jb + i) * VK_DIM + kb);
+            transpose16(r.ptr);
+            foreach (d; 0 .. 16)
+                storeUnaligned!float16(r[d], t + cast(size_t)(kb + d) * VK_TILE + jb);
+        }
+}
+
+// Distances d'une requête, puis de quatre menées de front, aux 64 vecteurs de la tranche. Chaque composante d'une
+// requête, diffusée dans un registre, multiplie une ligne de t ; quatre registres d'accumulateurs par requête sont ses
+// 64 produits scalaires, sans réduction. À quatre requêtes, chaque ligne, lue une fois, sert les quatre.
+void vkOne(const(float)* t, const(float)* q, const(float)* norm, const(float)* qn, float* dist) {
+    float16[4] s = void;
+    foreach (i; 0 .. 4)
+        s[i] = 0;
+    foreach (k; 0 .. VK_DIM) {
+        const float16 x = q[k];
+        foreach (i; 0 .. 4)
+            s[i] = llvm_fma(x, loadUnaligned!float16(t + k * VK_TILE + 16 * i), s[i]);
+    }
+    const float16 two = -2.0f, n = qn[0];
+    foreach (i; 0 .. 4) {
+        float16 d = llvm_fma(two, s[i], n + loadUnaligned!float16(norm + 16 * i));
+        storeUnaligned!float16(d, dist + 16 * i);
+    }
+}
+
+void vkFront(const(float)* t, const(float)* q, const(float)* norm, const(float)* qn, float* dist) {
+    float16[16] s = void;
+    foreach (i; 0 .. 16)
+        s[i] = 0;
+    foreach (k; 0 .. VK_DIM) {
+        const float16 t0 = loadUnaligned!float16(t + k * VK_TILE), t1 = loadUnaligned!float16(t + k * VK_TILE + 16);
+        const float16 t2 = loadUnaligned!float16(t + k * VK_TILE + 32), t3 = loadUnaligned!float16(t + k * VK_TILE + 48);
+        static foreach (z; 0 .. 4) {{
+            const float16 x = q[z * VK_DIM + k];
+            s[4 * z] = llvm_fma(x, t0, s[4 * z]);
+            s[4 * z + 1] = llvm_fma(x, t1, s[4 * z + 1]);
+            s[4 * z + 2] = llvm_fma(x, t2, s[4 * z + 2]);
+            s[4 * z + 3] = llvm_fma(x, t3, s[4 * z + 3]);
+        }}
+    }
+    const float16 two = -2.0f;
+    foreach (z; 0 .. 4) {
+        const float16 n = qn[z];
+        foreach (i; 0 .. 4) {
+            float16 d = llvm_fma(two, s[4 * z + i], n + loadUnaligned!float16(norm + 16 * i));
+            storeUnaligned!float16(d, dist + z * VK_TILE + 16 * i);
+        }
+    }
+}
+
+// Masque des distances de la tranche qui ne dépassent pas w : un bit par vecteur.
+pragma(inline, true) ulong vkMask(const(float)* dist, float w) {
+    const float16 x = w;
+    ulong m = 0;
+    foreach (i; 0 .. 4)
+        m |= cast(ulong)maskLeFloat16(loadUnaligned!float16(dist + 16 * i), x) << (16 * i);
+    return m;
 }
 
 // ------------------------------------------------------------------------------------------------ 1. sélection

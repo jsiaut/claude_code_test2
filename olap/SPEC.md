@@ -269,20 +269,23 @@ tous ensemble, par la tranche transposée. La référence prend la seconde ; les
   en code scalaire, ce que la requête gardée dans les registres donne au code vectorisé. Il le consigne. L'ordre des
   comparaisons et les résultats ne changent pas.
 * **Tranche transposée** (depuis le 15 décembre 2026 ; [`docs/V7.md`](../docs/V7.md), 49 à 51) : le même calcul, tranche
-  par tranche. Les 64 vecteurs d'une tranche sont recopiés une fois, composante par composante : 128 lignes de 64
-  valeurs, 32 Kio, propres au fil, la ligne `k` portant la composante `k` des 64 vecteurs ; une tranche incomplète est
-  complétée par des zéros. Pour une requête, 64 accumulateurs partent de zéro ; la composante `k` de la requête
-  multiplie la ligne `k`, qui s'ajoute aux accumulateurs : après 128 lignes, l'accumulateur `j` est le produit scalaire
-  de la requête et du vecteur `j`. Il n'y a ni voies ni réduction : la boucle sur les 64 valeurs d'une ligne se
-  vectorise sans réordonner d'additions, et les résultats sont ceux du produit vecteur par vecteur, toute somme
-  partielle étant un entier exact. Les 64 distances sont alors calculées ; un compte dit combien ne dépassent pas la
-  distance du dixième meilleur : nul, presque toujours, et la tranche est finie pour cette requête ; sinon les 64
-  couples (distance, identifiant) sont présentés aux dix meilleurs dans l'ordre des identifiants. Plusieurs requêtes
-  sont menées de front, chaque ligne, lue une fois, les servant toutes : deux au niveau portable, où le compilateur de
-  la référence garde alors seize accumulateurs de huit voies dans ses registres ; quatre au niveau spécialisé, où la
-  transposition se fait dans les registres et où la comparaison rend un masque. C'est la forme de la référence aux deux
-  niveaux. En code scalaire elle coûte 1,4 fois le temps du produit à seize voies : un portage la prend là où il y
-  gagne et garde ailleurs le produit vecteur par vecteur ; il le consigne.
+  par tranche. Les 64 vecteurs d'une tranche sont recopiés une fois, composante par composante : 128 lignes de
+  64 valeurs, 32 Kio, propres au fil, la ligne `k` portant la composante `k` des 64 vecteurs ; une tranche incomplète
+  est complétée par des zéros. La copie va ligne par ligne, écritures à la suite, et les normes de la tranche sont
+  calculées juste avant elle, qui trouve alors la tranche dans le cache de premier niveau : au niveau portable de la
+  référence, 5 % puis 13 % de moins sur VK que la copie vecteur par vecteur et que les normes de tout le morceau
+  d'abord. Pour une requête, 64 accumulateurs partent de zéro ; la composante `k` de la requête multiplie la ligne `k`,
+  qui s'ajoute aux accumulateurs : après 128 lignes, l'accumulateur `j` est le produit scalaire de la requête et du
+  vecteur `j`. Il n'y a ni voies ni réduction : la boucle sur les 64 valeurs d'une ligne se vectorise sans réordonner
+  d'additions, et les résultats sont ceux du produit vecteur par vecteur, toute somme partielle étant un entier exact.
+  Les 64 distances sont alors calculées ; un compte dit combien ne dépassent pas la distance du dixième meilleur : nul,
+  presque toujours, et la tranche est finie pour cette requête ; sinon les 64 couples (distance, identifiant) sont
+  présentés aux dix meilleurs dans l'ordre des identifiants. Plusieurs requêtes sont menées de front, chaque ligne, lue
+  une fois, les servant toutes : deux au niveau portable, où le compilateur de la référence garde alors seize
+  accumulateurs de huit voies dans ses registres ; quatre au niveau spécialisé, où la transposition se fait dans les
+  registres et où la comparaison rend un masque. C'est la forme de la référence aux deux niveaux. En code scalaire elle
+  coûte 1,4 fois le temps du produit à seize voies : un portage la prend là où il y gagne et garde ailleurs le produit
+  vecteur par vecteur ; il le consigne.
 * **Dix meilleurs** : un tableau de dix couples (distance, identifiant), trié par distance croissante puis identifiant
   croissant, qui part de dix couples (infini, plus grand entier). Un candidat qui précède le dernier est inséré à sa
   place par décalage.
@@ -375,12 +378,13 @@ ex æquo départagés par l'identifiant croissant ; l'identifiant d'un vecteur e
 Parcours exhaustif, sans index. Ce n'est une requête ni de TPC-H ni de ClickBench.
 
 1. Le fil principal calcule la norme au carré de chaque vecteur de requête (4.9).
-2. Parcours de `base` par morceaux de 2 048 vecteurs, pris par le compteur partagé. Par morceau : la norme au carré
-   de chaque vecteur ; puis, par tranche de 64 vecteurs du morceau, pour chaque requête : ses produits scalaires avec
-   les vecteurs de la tranche, un vecteur à la fois ou tous ensemble (4.9) ; puis, pour chaque vecteur de la tranche,
-   dans l'ordre, la distance `norme de la requête + norme du vecteur − 2 × produit`, et l'insertion dans les dix
-   meilleurs de la requête, propres au fil, si le couple (distance, identifiant) précède leur dernier. La tranche,
-   transposée ou non, tient dans le cache de premier niveau, où elle est relue pour chaque requête.
+2. Parcours de `base` par morceaux de 2 048 vecteurs, pris par le compteur partagé. Par morceau, par tranche de
+   64 vecteurs : la norme au carré de chaque vecteur de la tranche ; puis, pour chaque requête, ses produits scalaires
+   avec les vecteurs de la tranche, un vecteur à la fois ou tous ensemble (4.9) ; puis, pour chaque vecteur de la
+   tranche, dans l'ordre, la distance `norme de la requête + norme du vecteur − 2 × produit`, et l'insertion dans les
+   dix meilleurs de la requête, propres au fil, si le couple (distance, identifiant) précède leur dernier. La tranche,
+   transposée ou non, tient dans le cache de premier niveau, où elle est relue pour chaque requête. Les normes peuvent
+   aussi se calculer pour tout le morceau avant ses tranches, comme le faisait la référence jusqu'au 15 décembre 2026.
 3. Fusion : pour chaque requête, les dix meilleurs de tous les fils.
 
 ### Ce que les plans ne font pas

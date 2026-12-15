@@ -680,6 +680,72 @@ mod level {
         }
         s[0]
     }
+    /// Tranche transposée de VK (SPEC, 4.9) : la ligne k porte la composante k des VK_TILE vecteurs d'une tranche. Une
+    /// tranche incomplète est complétée par des zéros. La copie va ligne par ligne, écritures à la suite, comme dans
+    /// la référence.
+    pub const VK_FRONT: usize = 2; // requêtes menées de front devant une tranche
+    #[inline]
+    pub fn vk_transpose(v: &[[f32; VK_DIM]], t: &mut Tile) {
+        for k in 0..VK_DIM {
+            for j in 0..VK_TILE {
+                t[k][j] = if j < v.len() { v[j][k] } else { 0.0 };
+            }
+        }
+    }
+    /// Distances d'une requête, puis de deux menées de front, aux vecteurs de la tranche. Chaque composante de la
+    /// requête multiplie une ligne de la tranche ; les accumulateurs sont les produits scalaires : ni voies ni
+    /// réduction, et la boucle sur j se vectorise sans réordonner d'additions. À deux requêtes, chaque ligne, lue une
+    /// fois, sert les deux.
+    #[inline]
+    pub fn vk_one(t: &Tile, q: &[f32; VK_DIM], norm: &[f32; VK_TILE], qn: f32, dist: &mut [f32; VK_TILE]) {
+        let mut a = [0f32; VK_TILE];
+        for k in 0..VK_DIM {
+            let x = q[k];
+            for j in 0..VK_TILE {
+                a[j] = x.mul_add(t[k][j], a[j]);
+            }
+        }
+        for j in 0..VK_TILE {
+            dist[j] = qn + norm[j] - 2.0 * a[j];
+        }
+    }
+    #[inline]
+    pub fn vk_front(t: &Tile, q: &[[f32; VK_DIM]], norm: &[f32; VK_TILE], qn: &[f32], dist: &mut [[f32; VK_TILE]; VK_FRONT]) {
+        let (q0, q1, qn0, qn1) = (&q[0], &q[1], qn[0], qn[1]);
+        let (mut a, mut b) = ([0f32; VK_TILE], [0f32; VK_TILE]);
+        for k in 0..VK_DIM {
+            let (x, y) = (q0[k], q1[k]);
+            for j in 0..VK_TILE {
+                a[j] = x.mul_add(t[k][j], a[j]);
+                b[j] = y.mul_add(t[k][j], b[j]);
+            }
+        }
+        for j in 0..VK_TILE {
+            dist[0][j] = qn0 + norm[j] - 2.0 * a[j];
+            dist[1][j] = qn1 + norm[j] - 2.0 * b[j];
+        }
+    }
+    /// Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id, devant ses dix
+    /// meilleurs. Un compte, que le compilateur vectorise, dit combien ne dépassent pas celle du dixième : nul presque
+    /// toujours. Sinon elles sont présentées dans l'ordre des identifiants, comme si les vecteurs étaient venus un
+    /// par un.
+    #[inline]
+    pub fn vk_offer(dist: &[f32; VK_TILE], n: usize, id: i32, b: &mut Best) {
+        let w = b[VK_K - 1].d;
+        let mut reach = 0u32;
+        for j in 0..VK_TILE {
+            reach += (dist[j] <= w) as u32;
+        }
+        if reach == 0 {
+            return;
+        }
+        for i in 0..n {
+            let c = Near { d: dist[i], id: id + i as i32 };
+            if c.before(&b[VK_K - 1]) {
+                near_insert(b, c);
+            }
+        }
+    }
 
     /// Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.
     #[inline]
@@ -2151,15 +2217,17 @@ impl C20 {
 
 // ================================================================================================ VK
 // Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
-// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
-// requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
-// Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+// de la base. Morceaux de VEC vecteurs de base, par tranches de VK_TILE vecteurs : les normes de la tranche, puis la
+// tranche, transposée une fois (SPEC, 4.9), et les distances de chaque requête à ses vecteurs : norme de la requête +
+// norme du vecteur - 2 x produit. Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par
+// (distance, identifiant).
 #[derive(Clone, Copy)]
 struct Near {
     d: f32,
     id: i32,
 }
 type Best = [Near; VK_K];
+type Tile = [[f32; VK_TILE]; VK_DIM]; // la tranche transposée : 32 Kio
 const NO_BEST: Best = [Near { d: f32::INFINITY, id: i32::MAX }; VK_K];
 impl Near {
     #[inline]
@@ -2175,19 +2243,6 @@ fn near_insert(b: &mut Best, x: Near) {
         j -= 1;
     }
     b[j] = x;
-}
-/// Une requête devant une tranche de vecteurs, dont le premier a l'identifiant id0. Derrière une frontière de
-/// fonction, les références disent au compilateur que les dix meilleurs, seuls modifiés, ne recouvrent pas la
-/// requête : il peut la garder dans des registres d'un vecteur à l'autre (sans cela, toute écriture dans les dix
-/// meilleurs l'oblige à la relire).
-#[inline]
-fn vk_tile(q: &[f32; VK_DIM], qn: f32, tile: &[[f32; VK_DIM]], tnorm: &[f32], id0: i32, b: &mut Best) {
-    for (i, (x, &xn)) in tile.iter().zip(tnorm).enumerate() {
-        let c = Near { d: qn + xn - 2.0 * dot(q, x), id: id0 + i as i32 };
-        if c.before(&b[VK_K - 1]) {
-            near_insert(b, c);
-        }
-    }
 }
 struct VK {
     base: Col,
@@ -2210,19 +2265,36 @@ impl VK {
         let bests = eng.pool.run(|tid| {
             let arena = unsafe { eng.arena(tid) };
             let best = unsafe { std::slice::from_raw_parts_mut(arena.array::<Best>(qv.len()), qv.len()) };
-            let norm = unsafe { std::slice::from_raw_parts_mut(arena.array::<f32>(VEC), VEC) };
+            // les normes d'une tranche, la tranche transposée et les distances des requêtes menées de front :
+            // derrière des références, le compilateur sait qu'elles ne recouvrent ni les requêtes ni les dix meilleurs
+            let tnorm = unsafe { &mut *arena.array::<[f32; VK_TILE]>(1) };
+            let tile = unsafe { &mut *arena.array::<Tile>(1) };
+            let dist = unsafe { &mut *arena.array::<[[f32; VK_TILE]; VK_FRONT]>(1) };
             best.fill(NO_BEST);
             while let Some(m) = ctr.take() {
                 let row = m * VEC;
                 let v = &bv[row..(row + VEC).min(bv.len())];
-                for (x, nx) in v.iter().zip(norm.iter_mut()) {
-                    *nx = dot(x, x);
-                }
                 // par tranche de vecteurs qui tient dans le cache de premier niveau
-                for (t, (tile, tnorm)) in v.chunks(VK_TILE).zip(norm.chunks(VK_TILE)).enumerate() {
+                for (t, vs) in v.chunks(VK_TILE).enumerate() {
                     let id0 = (row + t * VK_TILE) as i32;
-                    for ((q, &qn), b) in qv.iter().zip(&qn).zip(best.iter_mut()) {
-                        vk_tile(q, qn, tile, tnorm, id0, b);
+                    // les normes de la tranche juste avant sa transposition, qui la trouve dans le cache de premier
+                    // niveau ; une tranche incomplète est complétée par des normes nulles
+                    for i in 0..VK_TILE {
+                        tnorm[i] = if i < vs.len() { dot(&vs[i], &vs[i]) } else { 0.0 };
+                    }
+                    vk_transpose(vs, tile);
+                    let mut q = 0;
+                    while q + VK_FRONT <= qv.len() {
+                        vk_front(tile, &qv[q..q + VK_FRONT], tnorm, &qn[q..q + VK_FRONT], dist);
+                        for z in 0..VK_FRONT {
+                            vk_offer(&dist[z], vs.len(), id0, &mut best[q + z]);
+                        }
+                        q += VK_FRONT;
+                    }
+                    while q < qv.len() {
+                        vk_one(tile, &qv[q], tnorm, qn[q], &mut dist[0]);
+                        vk_offer(&dist[0], vs.len(), id0, &mut best[q]);
+                        q += 1;
                     }
                 }
             }

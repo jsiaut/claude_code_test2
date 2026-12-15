@@ -1860,10 +1860,10 @@ void c20Run() {
 
 // ================================================================================================ VK
 // Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
-// de la base. Morceaux de VEC vecteurs de base, par tranches : leurs normes, puis, pour chaque requête, le produit
-// scalaire avec chaque vecteur de la tranche ; distance = norme de la requête + norme du vecteur - 2 x produit.
-// Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant). Les produits
-// d'une tranche passent par Dots, du niveau : annoncés (prepare), puis demandés un à un (at).
+// de la base. Morceaux de VEC vecteurs de base, par tranches : leurs normes, puis la tranche, transposée une fois
+// (SPEC, 4.9), et les distances de chaque requête à ses vecteurs : norme de la requête + norme du vecteur - 2 x
+// produit. Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant). Les
+// normes passent par Dots, du niveau : produits annoncés (prepare), puis demandés un à un (at).
 enum VK_K = 10;
 
 struct Near {
@@ -1894,17 +1894,23 @@ pragma(inline, true) void nearInsert(Near* b, float d, int id) {
     b[j].id = id;
 }
 
-// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id. Les quatre pointeurs sont
-// déclarés sans recouvrement : le compilateur peut alors garder la requête dans des registres d'un vecteur à l'autre
-// (sans cela, toute écriture dans les dix meilleurs l'oblige à la relire).
-pragma(inline, true) void vkTile(@restrict const(float)* x, float xn, @restrict const(float)* v,
-        @restrict const(float)* norm, uint n, int id, @restrict Near* b) {
-    Dots dots = void;
-    dots.prepare(x, 0, v, n);
-    foreach (i; 0 .. n) {
-        const float d = xn + norm[i] - 2.0f * dots.at(i);
-        if (nearBefore(d, id + i, b[VK_K - 1]))
-            nearInsert(b, d, id + i);
+// Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id, devant ses dix
+// meilleurs. Si toutes dépassent celle du dixième, rien à faire : un compte au niveau portable, le masque d'une
+// comparaison au niveau spécialisé. Sinon elles sont présentées dans l'ordre des identifiants, comme si les vecteurs
+// étaient venus un par un.
+pragma(inline, true) void vkOffer(@restrict const(float)* dist, uint n, int id, @restrict Near* b) {
+    static if (SPECIAL) {
+        for (ulong m = vkMask(dist, b[VK_K - 1].d) & (n < 64 ? (1UL << n) - 1 : ~0UL); m; m &= m - 1) {
+            const int i = bsf(m);
+            if (nearBefore(dist[i], id + i, b[VK_K - 1]))
+                nearInsert(b, dist[i], id + i);
+        }
+    } else {
+        if (!vkReach(dist, b[VK_K - 1].d))
+            return;
+        foreach (i; 0 .. n)
+            if (nearBefore(dist[i], id + i, b[VK_K - 1]))
+                nearInsert(b, dist[i], id + i);
     }
 }
 
@@ -1913,6 +1919,8 @@ void vkTask(int tid) {
     foreach (i; 0 .. vk.nq * VK_K)
         best[i] = Near(float.infinity, int.max);
     float[VK_TILE] norm = void;
+    align(64) float[VK_DIM * VK_TILE] tile = void;  // la tranche transposée : 32 Kio
+    align(64) float[VK_FRONT * VK_TILE] dist = void;
     Dots dots = void;
     for (long m; (m = vk.ctr.take()) >= 0;) {
         const ulong row = cast(ulong)m * VEC;
@@ -1920,12 +1928,23 @@ void vkTask(int tid) {
         for (uint t = 0; t < n; t += VK_TILE) {  // tranche de vecteurs qui tient dans le cache de premier niveau
             const uint tn = n - t < VK_TILE ? n - t : VK_TILE;
             const(float)* v = vk.bv + (row + t) * VK_DIM;
+            const int id = cast(int)(row + t);
             dots.prepare(v, VK_DIM, v, tn);  // normes : chaque vecteur avec lui-même
             foreach (i; 0 .. tn)
                 norm[i] = dots.at(i);
-            foreach (q; 0 .. vk.nq)
-                vkTile(vk.qv + cast(size_t)q * VK_DIM, vk.qn[q], v, norm.ptr, tn, cast(int)(row + t),
-                        best + cast(size_t)q * VK_K);
+            foreach (i; tn .. VK_TILE)  // tranche incomplète : normes des zéros
+                norm[i] = 0;
+            vkTranspose(v, tn, tile.ptr);
+            uint q = 0;
+            for (; q + VK_FRONT <= vk.nq; q += VK_FRONT) {
+                vkFront(tile.ptr, vk.qv + cast(size_t)q * VK_DIM, norm.ptr, vk.qn + q, dist.ptr);
+                foreach (z; 0 .. VK_FRONT)
+                    vkOffer(dist.ptr + z * VK_TILE, tn, id, best + cast(size_t)(q + z) * VK_K);
+            }
+            for (; q < vk.nq; q++) {
+                vkOne(tile.ptr, vk.qv + cast(size_t)q * VK_DIM, norm.ptr, vk.qn + q, dist.ptr);
+                vkOffer(dist.ptr, tn, id, best + cast(size_t)q * VK_K);
+            }
         }
     }
 }
