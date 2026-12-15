@@ -67,37 +67,46 @@ func vkTranspose(v [][vkDim]float32, t *Tile) {
 	}
 }
 
-// Distances d'une requête, puis de deux menées de front, aux vkTile vecteurs de la tranche : la composante k de la
-// requête multiplie la rangée k, et vkTile accumulateurs portent les produits scalaires, sans voies ni réduction. À
-// deux requêtes, chaque rangée, lue une fois, sert les deux. Le compilateur ne vectorise pas : les accumulateurs
-// restent en mémoire.
+// Distances d'une requête, puis de deux menées de front, aux vkTile vecteurs de la tranche. Le compilateur ne
+// vectorise pas la rangée : la tranche est parcourue quatre vecteurs à la fois, voisins dans chaque rangée, et leurs
+// accumulateurs restent dans des registres. À deux requêtes, chaque case de la tranche, lue une fois, sert les deux,
+// et le compilateur fusionne alors la multiplication et l'addition (il ne le fait qu'entre registres) : huit
+// accumulateurs, deux composantes de requête et quatre cases, quatorze des quinze registres. Avec un accumulateur en
+// mémoire par vecteur, VK prend une fois et demie plus de temps.
 func vkOne(t *Tile, q *[vkDim]float32, norm *[vkTile]float32, qn float32, dist *[vkTile]float32) {
-	var a [vkTile]float32
-	for k := range t {
-		x, row := q[k], &t[k]
-		for j := range row {
-			a[j] += x * row[j]
+	for j := 0; j < vkTile; j += 4 {
+		var a0, a1, a2, a3 float32
+		for k := range t {
+			x, r := q[k], (*[4]float32)(t[k][j:])
+			a0 += x * r[0]
+			a1 += x * r[1]
+			a2 += x * r[2]
+			a3 += x * r[3]
 		}
-	}
-	for j := range a {
-		dist[j] = qn + norm[j] - 2*a[j]
+		n, d := (*[4]float32)(norm[j:]), (*[4]float32)(dist[j:])
+		d[0], d[1], d[2], d[3] = qn+n[0]-2*a0, qn+n[1]-2*a1, qn+n[2]-2*a2, qn+n[3]-2*a3
 	}
 }
 
 func vkMany(t *Tile, q [][vkDim]float32, norm *[vkTile]float32, qn []float32, dist *[vkFront][vkTile]float32) {
-	var a, b [vkTile]float32
-	q0, q1 := &q[0], &q[1]
-	for k := range t {
-		x, y, row := q0[k], q1[k], &t[k]
-		for j := range row {
-			a[j] += x * row[j]
-			b[j] += y * row[j]
+	q0, q1, n0, n1 := &q[0], &q[1], qn[0], qn[1]
+	for j := 0; j < vkTile; j += 4 {
+		var a0, a1, a2, a3, b0, b1, b2, b3 float32
+		for k := range t {
+			x, y, r := q0[k], q1[k], (*[4]float32)(t[k][j:])
+			r0, r1, r2, r3 := r[0], r[1], r[2], r[3]
+			a0 += x * r0
+			a1 += x * r1
+			a2 += x * r2
+			a3 += x * r3
+			b0 += y * r0
+			b1 += y * r1
+			b2 += y * r2
+			b3 += y * r3
 		}
-	}
-	n0, n1 := qn[0], qn[1]
-	for j := range a {
-		dist[0][j] = n0 + norm[j] - 2*a[j]
-		dist[1][j] = n1 + norm[j] - 2*b[j]
+		n, d0, d1 := (*[4]float32)(norm[j:]), (*[4]float32)(dist[0][j:]), (*[4]float32)(dist[1][j:])
+		d0[0], d0[1], d0[2], d0[3] = n0+n[0]-2*a0, n0+n[1]-2*a1, n0+n[2]-2*a2, n0+n[3]-2*a3
+		d1[0], d1[1], d1[2], d1[3] = n1+n[0]-2*b0, n1+n[1]-2*b1, n1+n[2]-2*b2, n1+n[3]-2*b3
 	}
 }
 
