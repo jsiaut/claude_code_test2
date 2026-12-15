@@ -8,7 +8,8 @@
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
 //   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans Olap.cs, sous SPECIAL) ;
-//   7. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   7. VK : la tranche transposée par registres, quatre requêtes de front, le masque d'une comparaison ; pour les
+//      normes, le produit scalaire à seize voies dans un registre, multiplication et addition fusionnées ;
 //   8. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies ;
 //   6. expressions de T1 et hachage des clés, huit lignes à la fois : le compilateur ne vectorise pas de lui-même.
 #if SPECIAL
@@ -150,7 +151,7 @@ static unsafe partial class Olap {
         }
     }
 
-    // ------------------------------------------------------------------------------------------------ 7. produit scalaire
+    // ------------------------------------------------------------------------------------------------ 7. VK
     /// Produit scalaire de deux vecteurs de VK : seize voies dans un registre, multiplication et addition fusionnées.
     /// La réduction par moitiés est écrite : Vector512.Sum coûte ici la moitié du temps de VK.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -168,27 +169,124 @@ static unsafe partial class Olap {
         s4 += Sse.MoveHighToLow(s4, s4);
         return s4.ToScalar() + s4.GetElement(1);
     }
-    /// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0. Le langage n'a pas de quoi
-    /// dire que deux pointeurs ne se recouvrent pas : la requête est chargée une fois dans huit registres ; le produit
-    /// est fait au moment de la comparaison, comme dans la référence.
-    static void VkTile(float* x, float xn, float* v, float* norm, int n, int id0, Near* b) {
-        Vector512<float> q0 = Vector512.Load(x), q1 = Vector512.Load(x + 16), q2 = Vector512.Load(x + 32);
-        Vector512<float> q3 = Vector512.Load(x + 48), q4 = Vector512.Load(x + 64), q5 = Vector512.Load(x + 80);
-        Vector512<float> q6 = Vector512.Load(x + 96), q7 = Vector512.Load(x + 112);
-        for (int i = 0; i < n; i++, v += VK_DIM) {
-            Vector512<float> s = q0 * Vector512.Load(v);
-            s = Avx512F.FusedMultiplyAdd(q1, Vector512.Load(v + 16), s);
-            s = Avx512F.FusedMultiplyAdd(q2, Vector512.Load(v + 32), s);
-            s = Avx512F.FusedMultiplyAdd(q3, Vector512.Load(v + 48), s);
-            s = Avx512F.FusedMultiplyAdd(q4, Vector512.Load(v + 64), s);
-            s = Avx512F.FusedMultiplyAdd(q5, Vector512.Load(v + 80), s);
-            s = Avx512F.FusedMultiplyAdd(q6, Vector512.Load(v + 96), s);
-            s = Avx512F.FusedMultiplyAdd(q7, Vector512.Load(v + 112), s);
-            Vector256<float> s8 = s.GetLower() + s.GetUpper();
-            Vector128<float> s4 = s8.GetLower() + s8.GetUpper();
-            s4 += Sse.MoveHighToLow(s4, s4);
-            float d = xn + norm[i] - 2.0f * (s4.ToScalar() + s4.GetElement(1));
-            if (NearBefore(d, id0 + i, b + VK_K - 1)) NearInsert(b, d, id0 + i);
+    public const int VK_FRONT = 4;  // requêtes menées de front devant une tranche
+    // Tranche transposée (SPEC, 4.9) : t porte les 64 vecteurs d'une tranche composante par composante, quatre
+    // registres par rangée. Seize vecteurs sur seize composantes se transposent dans les registres : voies entrelacées
+    // par paires, puis par quatre, puis quarts de registre échangés. En deux temps, qui se passent seize registres par
+    // la pile : le compilateur à la volée n'en garde pas autant d'un bout à l'autre.
+    /// Quatre vecteurs qui se suivent à partir de p, sur seize composantes, entrelacés par paires puis par quatre :
+    /// quatre registres, écrits en u.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static void Weave(float* p, Vector512<float>* u) {
+        Vector512<float> r0 = Vector512.Load(p), r1 = Vector512.Load(p + VK_DIM);
+        Vector512<float> r2 = Vector512.Load(p + 2 * VK_DIM), r3 = Vector512.Load(p + 3 * VK_DIM);
+        Vector512<double> lo01 = Avx512F.UnpackLow(r0, r1).AsDouble(), hi01 = Avx512F.UnpackHigh(r0, r1).AsDouble();
+        Vector512<double> lo23 = Avx512F.UnpackLow(r2, r3).AsDouble(), hi23 = Avx512F.UnpackHigh(r2, r3).AsDouble();
+        u[0] = Avx512F.UnpackLow(lo01, lo23).AsSingle();
+        u[1] = Avx512F.UnpackHigh(lo01, lo23).AsSingle();
+        u[2] = Avx512F.UnpackLow(hi01, hi23).AsSingle();
+        u[3] = Avx512F.UnpackHigh(hi01, hi23).AsSingle();
+    }
+    /// Quarts de registre échangés entre a, b, c et d (0x88 : quarts pairs, 0xDD : impairs) : quatre rangées de la
+    /// tranche, écrites en t, t + 4 rangées, t + 8 et t + 12.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static void Quarters(Vector512<float> a, Vector512<float> b, Vector512<float> c, Vector512<float> d, float* t) {
+        Vector512<float> abLo = Avx512F.Shuffle4x128(a, b, 0x88), abHi = Avx512F.Shuffle4x128(a, b, 0xDD);
+        Vector512<float> cdLo = Avx512F.Shuffle4x128(c, d, 0x88), cdHi = Avx512F.Shuffle4x128(c, d, 0xDD);
+        Avx512F.Shuffle4x128(abLo, cdLo, 0x88).Store(t);
+        Avx512F.Shuffle4x128(abHi, cdHi, 0x88).Store(t + 4 * VK_TILE);
+        Avx512F.Shuffle4x128(abLo, cdLo, 0xDD).Store(t + 8 * VK_TILE);
+        Avx512F.Shuffle4x128(abHi, cdHi, 0xDD).Store(t + 12 * VK_TILE);
+    }
+    static void VkTranspose(float* v, int n, float* t) {
+        if (n < VK_TILE) {  // tranche incomplète, la dernière d'une table : copie, complétée par des zéros
+            for (int k = 0; k < VK_DIM; k++, t += VK_TILE) {
+                float* p = v + k;
+                for (int j = 0; j < n; j++, p += VK_DIM) t[j] = *p;
+                for (int j = n; j < VK_TILE; j++) t[j] = 0;
+            }
+            return;
+        }
+        Vector512<float>* u = stackalloc Vector512<float>[16];
+        for (int jb = 0; jb < VK_TILE; jb += 16) {
+            for (int kb = 0; kb < VK_DIM; kb += 16) {
+                float* p = v + jb * VK_DIM + kb;
+                for (int g = 0; g < 4; g++) Weave(p + 4 * g * VK_DIM, u + 4 * g);
+                float* o = t + kb * VK_TILE + jb;
+                for (int c = 0; c < 4; c++) Quarters(u[c], u[4 + c], u[8 + c], u[12 + c], o + c * VK_TILE);
+            }
+        }
+    }
+    /// Les distances d'une requête : norme de la requête + normes des vecteurs - 2 x ses quatre registres de produits.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static void VkDist(Vector512<float> s0, Vector512<float> s1, Vector512<float> s2, Vector512<float> s3, float* norm,
+                       float qn, float* dist) {
+        Vector512<float> n = Vector512.Create(qn), two = Vector512.Create(2.0f);
+        Avx512F.FusedMultiplyAddNegated(two, s0, n + Vector512.Load(norm)).Store(dist);
+        Avx512F.FusedMultiplyAddNegated(two, s1, n + Vector512.Load(norm + 16)).Store(dist + 16);
+        Avx512F.FusedMultiplyAddNegated(two, s2, n + Vector512.Load(norm + 32)).Store(dist + 32);
+        Avx512F.FusedMultiplyAddNegated(two, s3, n + Vector512.Load(norm + 48)).Store(dist + 48);
+    }
+    /// Distances d'une requête aux 64 vecteurs de la tranche. Chaque composante de la requête, diffusée dans un
+    /// registre, multiplie une rangée de t ; quatre registres d'accumulateurs sont ses 64 produits scalaires, sans
+    /// réduction.
+    static void VkOne(float* t, float* q, float* norm, float qn, float* dist) {
+        Vector512<float> a0 = Vector512<float>.Zero, a1 = a0, a2 = a0, a3 = a0;
+        for (float* end = q + VK_DIM; q < end; q++, t += VK_TILE) {
+            Vector512<float> x = Vector512.Create(*q);
+            a0 = Avx512F.FusedMultiplyAdd(x, Vector512.Load(t), a0);
+            a1 = Avx512F.FusedMultiplyAdd(x, Vector512.Load(t + 16), a1);
+            a2 = Avx512F.FusedMultiplyAdd(x, Vector512.Load(t + 32), a2);
+            a3 = Avx512F.FusedMultiplyAdd(x, Vector512.Load(t + 48), a3);
+        }
+        VkDist(a0, a1, a2, a3, norm, qn, dist);
+    }
+    /// Les mêmes, pour quatre requêtes qui se suivent, menées de front : chaque rangée, lue une fois, sert les quatre.
+    static void VkFront(float* t, float* q, float* norm, float* qn, float* dist) {
+        Vector512<float> a0 = Vector512<float>.Zero, a1 = a0, a2 = a0, a3 = a0, b0 = a0, b1 = a0, b2 = a0, b3 = a0;
+        Vector512<float> c0 = a0, c1 = a0, c2 = a0, c3 = a0, d0 = a0, d1 = a0, d2 = a0, d3 = a0;
+        for (float* end = q + VK_DIM; q < end; q++, t += VK_TILE) {
+            Vector512<float> t0 = Vector512.Load(t), t1 = Vector512.Load(t + 16);
+            Vector512<float> t2 = Vector512.Load(t + 32), t3 = Vector512.Load(t + 48);
+            Vector512<float> x = Vector512.Create(q[0]);
+            a0 = Avx512F.FusedMultiplyAdd(x, t0, a0);
+            a1 = Avx512F.FusedMultiplyAdd(x, t1, a1);
+            a2 = Avx512F.FusedMultiplyAdd(x, t2, a2);
+            a3 = Avx512F.FusedMultiplyAdd(x, t3, a3);
+            x = Vector512.Create(q[VK_DIM]);
+            b0 = Avx512F.FusedMultiplyAdd(x, t0, b0);
+            b1 = Avx512F.FusedMultiplyAdd(x, t1, b1);
+            b2 = Avx512F.FusedMultiplyAdd(x, t2, b2);
+            b3 = Avx512F.FusedMultiplyAdd(x, t3, b3);
+            x = Vector512.Create(q[2 * VK_DIM]);
+            c0 = Avx512F.FusedMultiplyAdd(x, t0, c0);
+            c1 = Avx512F.FusedMultiplyAdd(x, t1, c1);
+            c2 = Avx512F.FusedMultiplyAdd(x, t2, c2);
+            c3 = Avx512F.FusedMultiplyAdd(x, t3, c3);
+            x = Vector512.Create(q[3 * VK_DIM]);
+            d0 = Avx512F.FusedMultiplyAdd(x, t0, d0);
+            d1 = Avx512F.FusedMultiplyAdd(x, t1, d1);
+            d2 = Avx512F.FusedMultiplyAdd(x, t2, d2);
+            d3 = Avx512F.FusedMultiplyAdd(x, t3, d3);
+        }
+        VkDist(a0, a1, a2, a3, norm, qn[0], dist);
+        VkDist(b0, b1, b2, b3, norm, qn[1], dist + VK_TILE);
+        VkDist(c0, c1, c2, c3, norm, qn[2], dist + 2 * VK_TILE);
+        VkDist(d0, d1, d2, d3, norm, qn[3], dist + 3 * VK_TILE);
+    }
+    /// Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id0, devant ses dix
+    /// meilleurs : le masque de celles qui ne dépassent pas celle du dixième, puis ses bits dans l'ordre des
+    /// identifiants, comme si les vecteurs étaient venus un par un.
+    static void VkOffer(float* dist, int n, int id0, Near* b) {
+        Vector512<float> w = Vector512.Create(b[VK_K - 1].d);
+        ulong m = Vector512.LessThanOrEqual(Vector512.Load(dist), w).ExtractMostSignificantBits()
+            | Vector512.LessThanOrEqual(Vector512.Load(dist + 16), w).ExtractMostSignificantBits() << 16
+            | Vector512.LessThanOrEqual(Vector512.Load(dist + 32), w).ExtractMostSignificantBits() << 32
+            | Vector512.LessThanOrEqual(Vector512.Load(dist + 48), w).ExtractMostSignificantBits() << 48;
+        if (n < VK_TILE) m &= (1UL << n) - 1;
+        for (; m != 0; m &= m - 1) {
+            int i = BitOperations.TrailingZeroCount(m);
+            if (NearBefore(dist[i], id0 + i, b + VK_K - 1)) NearInsert(b, dist[i], id0 + i);
         }
     }
 

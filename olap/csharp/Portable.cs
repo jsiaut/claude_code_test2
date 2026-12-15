@@ -60,8 +60,8 @@ static unsafe partial class Olap {
         for (int i = 1; i < n; i++) { v += outp[i]; outp[i] = v; }
     }
 
-    /// Produit scalaire de deux vecteurs de VK, en simple précision. Huit voies : la composante k va à l'accumulateur
-    /// k mod 8. Le compilateur à la volée ne vectorise pas : huit accumulateurs scalaires ; MathF.FusedMultiplyAdd
+    /// Produit scalaire de deux vecteurs de VK, en simple précision ; il sert aux normes. Huit voies : la composante k
+    /// va à l'accumulateur k mod 8. Le compilateur à la volée ne vectorise pas : huit accumulateurs scalaires ; MathF.FusedMultiplyAdd
     /// demande la multiplication et l'addition fusionnées, que le langage ne fait pas de lui-même. Intégré en ligne
     /// à la demande, comme celui du niveau spécialisé : sans l'attribut, il restait un appel par couple de vecteurs.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -81,13 +81,70 @@ static unsafe partial class Olap {
         // réduction par moitiés : les voies j et j + 4, puis j et j + 2, puis 0 et 1
         return ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7));
     }
-    /// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0. Le code reste scalaire : il
-    /// n'y a pas de registres où garder les 128 composantes de la requête.
-    static void VkTile(float* x, float xn, float* v, float* norm, int n, int id0, Near* b) {
-        for (int i = 0; i < n; i++) {
-            float d = xn + norm[i] - 2.0f * Dot(x, v + i * VK_DIM);
-            if (NearBefore(d, id0 + i, b + VK_K - 1)) NearInsert(b, d, id0 + i);
+    public const int VK_FRONT = 2;  // requêtes menées de front devant une tranche
+    /// Tranche transposée (SPEC, 4.9) : t porte les VK_TILE vecteurs d'une tranche composante par composante
+    /// (t[k * VK_TILE + j] = composante k du vecteur j), une tranche incomplète complétée par des zéros. La copie va
+    /// rangée par rangée.
+    static void VkTranspose(float* v, int n, float* t) {
+        for (int k = 0; k < VK_DIM; k++, t += VK_TILE) {
+            float* p = v + k;
+            for (int j = 0; j < n; j++, p += VK_DIM) t[j] = *p;
+            for (int j = n; j < VK_TILE; j++) t[j] = 0;
         }
+    }
+    /// Distances d'une requête aux VK_TILE vecteurs de la tranche. Le compilateur à la volée ne vectorise pas la
+    /// rangée : la tranche est parcourue quatre vecteurs à la fois, voisins dans chaque rangée, et leurs accumulateurs
+    /// restent dans des registres ; multiplication et addition fusionnées (MathF.FusedMultiplyAdd).
+    static void VkOne(float* t, float* q, float* norm, float qn, float* dist) {
+        for (int j = 0; j < VK_TILE; j += 4) {
+            float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+            float* r = t + j;
+            for (float* x = q, end = q + VK_DIM; x < end; x++, r += VK_TILE) {
+                float x0 = *x;
+                a0 = MathF.FusedMultiplyAdd(x0, r[0], a0);
+                a1 = MathF.FusedMultiplyAdd(x0, r[1], a1);
+                a2 = MathF.FusedMultiplyAdd(x0, r[2], a2);
+                a3 = MathF.FusedMultiplyAdd(x0, r[3], a3);
+            }
+            dist[j] = qn + norm[j] - 2.0f * a0;
+            dist[j + 1] = qn + norm[j + 1] - 2.0f * a1;
+            dist[j + 2] = qn + norm[j + 2] - 2.0f * a2;
+            dist[j + 3] = qn + norm[j + 3] - 2.0f * a3;
+        }
+    }
+    /// Les mêmes, pour deux requêtes qui se suivent, menées de front : chaque case de la tranche, lue une fois, sert
+    /// les deux ; huit accumulateurs.
+    static void VkFront(float* t, float* q, float* norm, float* qn, float* dist) {
+        float n0 = qn[0], n1 = qn[1];
+        for (int j = 0; j < VK_TILE; j += 4) {
+            float a0 = 0, a1 = 0, a2 = 0, a3 = 0, b0 = 0, b1 = 0, b2 = 0, b3 = 0;
+            float* r = t + j;
+            for (float* x = q, end = q + VK_DIM; x < end; x++, r += VK_TILE) {
+                float x0 = x[0], x1 = x[VK_DIM], r0 = r[0], r1 = r[1], r2 = r[2], r3 = r[3];
+                a0 = MathF.FusedMultiplyAdd(x0, r0, a0);
+                a1 = MathF.FusedMultiplyAdd(x0, r1, a1);
+                a2 = MathF.FusedMultiplyAdd(x0, r2, a2);
+                a3 = MathF.FusedMultiplyAdd(x0, r3, a3);
+                b0 = MathF.FusedMultiplyAdd(x1, r0, b0);
+                b1 = MathF.FusedMultiplyAdd(x1, r1, b1);
+                b2 = MathF.FusedMultiplyAdd(x1, r2, b2);
+                b3 = MathF.FusedMultiplyAdd(x1, r3, b3);
+            }
+            dist[j] = n0 + norm[j] - 2.0f * a0;
+            dist[j + 1] = n0 + norm[j + 1] - 2.0f * a1;
+            dist[j + 2] = n0 + norm[j + 2] - 2.0f * a2;
+            dist[j + 3] = n0 + norm[j + 3] - 2.0f * a3;
+            dist[VK_TILE + j] = n1 + norm[j] - 2.0f * b0;
+            dist[VK_TILE + j + 1] = n1 + norm[j + 1] - 2.0f * b1;
+            dist[VK_TILE + j + 2] = n1 + norm[j + 2] - 2.0f * b2;
+            dist[VK_TILE + j + 3] = n1 + norm[j + 3] - 2.0f * b3;
+        }
+    }
+    /// Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id0, devant ses dix
+    /// meilleurs : dans l'ordre des identifiants, comme si les vecteurs étaient venus un par un.
+    static void VkOffer(float* dist, int n, int id0, Near* b) {
+        for (int i = 0; i < n; i++)
+            if (NearBefore(dist[i], id0 + i, b + VK_K - 1)) NearInsert(b, dist[i], id0 + i);
     }
 
     /// 1 si x est entre lo et lo + lim - 1, 0 sinon ; sans branchement : le signe d'une soustraction sur 64 bits.

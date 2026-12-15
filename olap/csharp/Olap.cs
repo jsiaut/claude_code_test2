@@ -1390,9 +1390,10 @@ static unsafe partial class Olap {
 
     // ================================================================================================ VK
     // Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours
-    // exhaustif de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour
-    // chaque requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur -
-    // 2 x produit. Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+    // exhaustif de la base. Par tranche de VK_TILE vecteurs de base : leurs normes, la tranche transposée (SPEC, 4.9),
+    // puis, pour VK_FRONT requêtes à la fois, leurs distances aux vecteurs de la tranche (norme de la requête + norme
+    // du vecteur - 2 x produit). Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance,
+    // identifiant). La transposition, les distances et leur présentation aux dix meilleurs sont du niveau.
     struct Near { public float d; public int id; }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1427,16 +1428,28 @@ static unsafe partial class Olap {
         static void Task(int tid) {
             Near* mine = best + (long)tid * nq * VK_K;
             NearClear(mine, nq * VK_K);
-            float* norm = arena[tid].Array<float>(VEC);
+            float* norm = arena[tid].Array<float>(VK_TILE);
+            float* tile = arena[tid].Array<float>(VK_DIM * VK_TILE);  // la tranche transposée : 32 Kio
+            float* dist = arena[tid].Array<float>(VK_FRONT * VK_TILE);
             for (long m; (m = ctr.Take()) >= 0;) {
                 long row = m * VEC;
                 int n = (int)Math.Min((long)bas.nrows - row, VEC);
-                float* v = bv + row * VK_DIM;
-                for (int i = 0; i < n; i++) norm[i] = Dot(v + i * VK_DIM, v + i * VK_DIM);
                 for (int t = 0; t < n; t += VK_TILE) {  // tranche de vecteurs qui tient dans le cache de premier niveau
-                    int te = Math.Min(t + VK_TILE, n);
-                    for (int q = 0; q < nq; q++)  // une requête devant une tranche : VkTile, du niveau
-                        VkTile(qv + q * VK_DIM, qn[q], v + t * VK_DIM, norm + t, te - t, (int)(row + t), mine + q * VK_K);
+                    int tn = Math.Min(VK_TILE, n - t), id = (int)(row + t);
+                    float* v = bv + (row + t) * VK_DIM;
+                    // normes : chaque vecteur avec lui-même ; une tranche incomplète : celles des zéros
+                    for (int i = 0; i < tn; i++) norm[i] = Dot(v + i * VK_DIM, v + i * VK_DIM);
+                    for (int i = tn; i < VK_TILE; i++) norm[i] = 0;
+                    VkTranspose(v, tn, tile);
+                    int q = 0;
+                    for (; q + VK_FRONT <= nq; q += VK_FRONT) {
+                        VkFront(tile, qv + q * VK_DIM, norm, qn + q, dist);
+                        for (int z = 0; z < VK_FRONT; z++) VkOffer(dist + z * VK_TILE, tn, id, mine + (q + z) * VK_K);
+                    }
+                    for (; q < nq; q++) {
+                        VkOne(tile, qv + q * VK_DIM, norm, qn[q], dist);
+                        VkOffer(dist, tn, id, mine + q * VK_K);
+                    }
                 }
             }
         }
