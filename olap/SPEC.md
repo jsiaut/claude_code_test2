@@ -298,7 +298,25 @@ tous ensemble, par la tranche transposée. La référence prend la seconde ; les
   OxCaml). Un portage prend la tranche transposée là où il y gagne et garde ailleurs le produit vecteur par vecteur ; il
   le consigne. Mesurée à part le 15 décembre 2026 contre le code d'avant, à quatre fils, elle ramène VK à 0,58 fois son
   temps dans la référence au niveau portable et à 0,50 au niveau spécialisé ; tous les portages la gardent à leurs deux
-  niveaux, sauf Haskell au niveau portable, où elle perdait (1,37) et qui garde le produit vecteur par vecteur.
+  niveaux, sauf Haskell au niveau portable, où elle perdait (1,37) et qui garde le produit vecteur par vecteur. Au
+  niveau portable de C#, de Java et d'OxCaml, ni gain ni perte ne sont établis, à cinq passes le matin comme à quinze
+  le soir (0,93, 0,93 et 1,01) : elle y reste à égalité, le portage n'ayant alors qu'une écriture de VK.
+* **Ce que la tranche demande au niveau portable** (réglages du 15 décembre 2026 ; [`docs/V7.md`](../docs/V7.md), 52
+  et 53) : trois faits mesurés sur la référence, et une cause par portage, lue dans le code produit. Là où la ligne
+  est vectorisée, la tranche, les normes et les distances sont alignées sur 64 octets, par l'arène du fil, qui aligne
+  ainsi tout ce qu'elle rend, ou par une déclaration du langage (D, C3) : décalée de 8 ou de 24 octets, la tranche
+  coûte 7 % à la référence ; décalée de 32, rien. Des normes calculées dans des registres de 512 bits, le reste allant
+  par 256 bits, ralentissent VK de 7 à 11 % à un fil et de 3 à 9 % à quatre (cause non établie) : un portage dont le
+  compilateur les choisit prend huit voies pour le produit scalaire de ses normes (Pascal, Mojo). La transposition est
+  laissée au compilateur, qui dans la référence regroupe les lectures d'une ligne, huit par instruction ; un portage
+  dont le compilateur ne le fait pas d'une boucle à pas constant lit une tranche complète par une table des rangs de
+  ses vecteurs (Fortran, Ada, où 22 % et 20 % du temps de VK allaient à une transposition scalaire), ou la copie sans
+  test par valeur quand ce test lui fait prendre des masques de 512 bits (Pascal) ; une tranche incomplète garde la
+  boucle à test. Le compte des candidates s'écrit sous la forme que le compilateur vectorise (un compteur de 64 bits en
+  Pascal). Mesurés à part contre le code d'avant, quinze passes à quatre fils : Fortran 0,82, Pascal 0,88, Ada 0,91 et
+  Mojo 0,91 au niveau portable, Odin 0,84 au niveau spécialisé par le seul alignement ; ces réglages restent. Cette
+  mesure ne lit rien sous 8 à 10 % : les gains d'Ada et de Mojo sont de cette taille, et deux autres réglages, non
+  établis, sont retirés (la copie sans test en Odin, 0,89 ; un filtre par le minimum des distances en Swift, 0,93).
 * **Dix meilleurs** : un tableau de dix couples (distance, identifiant), trié par distance croissante puis identifiant
   croissant, qui part de dix couples (infini, plus grand entier). Un candidat qui précède le dernier est inséré à sa
   place par décalage.

@@ -42,12 +42,18 @@ dix-neuf portages l'ont prise, et une dixième mesure à part l'a jugée contre 
 ([`results/witness10`](results/witness10) ; sections 50 et 51). VK y prend 0,58 fois son temps dans la référence au
 niveau portable et 0,50 au niveau spécialisé ; de 0,47 à 0,75 dans les quatorze portages dont le compilateur vectorise ;
 0,75 en Go ; 0,87, 0,93 et 0,94 en C#, Java et OxCaml, un gain petit ou nul, qui ne se voit pas à chaque passe. Haskell
-y perdait au niveau portable (1,37) et y garde son code d'avant. **Le classement et les tableaux de cette page restent
-ceux de la campagne du 14 décembre, qui a mesuré les formes d'avant ; le code du dépôt est celui d'après**, comme le
-relevé de sa taille et le relevé ARM. Par le calcul, VK étant une requête sur douze, la note de C monterait de 4,6 % et
-celles de Rust et de Zig de 6 à 7 % ; les quinze premiers resteraient les mêmes, dans 11 %, et les cinq derniers s'en
-éloigneraient, de 1,36 à 1,69 fois le temps du premier pour 1,31 à 1,64 aujourd'hui. Seule une campagne complète le
-dira.
+y perdait au niveau portable (1,37) et y garde son code d'avant. Le soir même, une passe de réglage a repris les six
+portages que cette forme laissait derrière C au niveau portable, une cause par portage lue dans le code produit, et une
+onzième mesure les a jugés ([`results/witness11`](results/witness11) ; sections 52 et 53) : les réglages de Fortran, de
+Pascal, d'Ada et de Mojo restent (0,82, 0,88, 0,91 et 0,91 fois leur temps), comme celui d'Odin à son niveau spécialisé
+(0,84) ; ceux de Swift et du niveau portable d'Odin, non établis, sont retirés. La machine était très agitée ce
+soir-là, des binaires identiques s'y écartant de 7 à 9,5 % : les gains d'Ada et de Mojo sont de cette taille, et le
+niveau portable de C#, de Java et d'OxCaml, remesuré à quinze passes, reste sans gain ni perte établis (0,93, 0,93 et
+1,01). **Le classement et les tableaux de cette page restent ceux de la campagne du 14 décembre, qui a mesuré les
+formes d'avant ; le code du dépôt est celui d'après**, comme le relevé de sa taille et le relevé ARM. Par le calcul, VK
+étant une requête sur douze, la note de C monterait de 4,6 % et celles de Rust et de Zig de 6 à 7 % ; les quinze
+premiers resteraient les mêmes, dans 11 %, et les cinq derniers s'en éloigneraient, de 1,37 à 1,71 fois le temps du
+premier pour 1,31 à 1,64 aujourd'hui. Seule une campagne complète le dira.
 
 ## Le classement
 
@@ -348,8 +354,13 @@ rapide que C.
   VK : Haskell 7,1 fois son temps (par son code d'avant), Java 7,7, Go 8,6, C# 11,8, OxCaml 13,7 au niveau portable ; au
   niveau spécialisé, C# 1,01 et Haskell 1,04, mais Java 1,42, Go 1,73 et OxCaml 3,05. Les quatorze portages qui
   vectorisent vont de 0,97 (D) à 1,35 (Fortran), Rust et Zig étant revenus à 1,09 et 1,02 ; six y sont à 1,15 ou plus
-  (Swift, Pascal, Mojo, Ada, Odin, Fortran), sans cause sondée, dans une mesure où une requête seule ne se lit qu'à 15 %
-  près. Ces écritures ont été réglées en un jour ; celles d'avant l'avaient été en deux semaines.
+  (Swift, Pascal, Mojo, Ada, Odin, Fortran), dans une mesure où une requête seule ne se lit qu'à 15 % près. Sondés le
+  soir même, chacun avait sa cause, lue dans le code produit : une transposition restée scalaire (Fortran, Ada), un
+  compte des candidates mal compilé (Pascal, Swift), des normes calculées dans des registres de 512 bits, après quoi le
+  reste ralentit (Pascal, Mojo), une tranche mal alignée (Odin). Après réglage, dans la onzième mesure : Fortran
+  0,98 fois le temps de C, Ada 1,04, Mojo 1,05, Pascal 1,07 ; Swift reste à 1,16 et Odin vers 1,06, leur réglage du
+  niveau portable n'étant pas établi ; ces rapports se lisent à 8 ou 10 % près. Ces écritures ont été réglées en un
+  jour et un soir ; celles d'avant l'avaient été en deux semaines.
 
 ### Les témoins de la campagne
 
@@ -392,7 +403,8 @@ fils, douze requêtes, trois passes (cinq à partir du 7 au soir), avec le porta
 pour plancher. La règle, écrite avant chaque mesure : un changement reste s'il gagne, là où il agit, plus que l'écart
 des deux copies. Rapports du temps d'après au temps d'avant, sur les douze requêtes, puis là où le changement agit ; les
 tableaux entiers et les temps sont dans chaque répertoire, le récit dans [`docs/V7.md`](docs/V7.md), aux sections
-citées. La dernière ligne vient après la campagne et ne porte que sur VK : le classement ne l'a pas mesurée.
+citées. Les deux dernières lignes viennent après la campagne et ne portent que sur VK, la seconde en quinze passes : le
+classement ne les a pas mesurées.
 
 | Date | Mesure | Sections | Ce qui est comparé à l'état d'avant | Douze requêtes | Là où il agit | Suite |
 |---|---|---|---|---:|---|---|
@@ -412,6 +424,7 @@ citées. La dernière ligne vient après la campagne et ne porte que sur VK : le
 | 7 déc. | [`results/witness8`](results/witness8) | 44, 45 | profil entier : Go ; OxCaml | 1,00 ; 0,98 | Go : T1 0,87 ; OxCaml : T1 et T6 0,93, TS 0,94 | gardés |
 | 14 déc. | [`results/witness9`](results/witness9) | 46, 47 | produit scalaire trois par trois : Go, Java, OxCaml ; tables de Go | 0,98 ; 0,98 ; 0,99 | VK 0,79, 0,73 et 0,87 ; Go : T1 0,94 | gardés ; C# essayé, sans gain |
 | 15 déc. | [`results/witness10`](results/witness10) | 49 à 51 | la tranche transposée de VK, dans les vingt implémentations |  | VK : 0,58 au niveau portable de la référence, 0,50 au niveau spécialisé ; de 0,47 à 0,94 au niveau portable de dix-huit portages, 1,37 en Haskell ; de 0,42 à 0,82 au niveau spécialisé | gardée partout, sauf au niveau portable de Haskell ; après la campagne |
+| 15 déc. | [`results/witness11`](results/witness11) | 52, 53 | VK réglée dans les six portages qui avaient reculé sur C ; le niveau portable de C#, de Java et d'OxCaml rejugé |  | VK, niveau portable : Fortran 0,82, Pascal 0,88, Ada 0,91, Mojo 0,91 ; Odin 0,89 et Swift 0,93, non établis ; C#, Java et OxCaml 0,93, 0,93 et 1,01, non établis. Niveau spécialisé : Odin 0,84 | quatre réglages gardés, et celui d'Odin au niveau spécialisé ; deux retirés ; la tranche reste à égalité en C#, Java et OxCaml ; après la campagne |
 
 * **Le vectoriseur fait l'essentiel de l'écart sur deux requêtes.** Privé des siens, C perdait 24 % le 2 décembre :
   1,80 fois son temps sur T1, 6,4 fois sur VK, rien ailleurs. Sur VK, les cinq derniers sont ici de 4,9 à 7,9 ; sur T1,
@@ -655,8 +668,9 @@ instruction de x86 (`olap/tools/count.py`). Les vingt textes pèsent de 16 à 22
 demande à peu près le même volume de code dans chaque langage, et aucun portage ne se passe d'échappatoire. Le niveau
 spécialisé de Mojo est dans le même fichier que son niveau portable, celui de Zig presque entièrement : la troisième
 colonne ne les compte pas. La mesure est grossière ; elle ne départage que des écarts francs. Ce relevé et le suivant
-décrivent le code du jour, celui d'après la révision de VK (15 décembre) : elle a ajouté 2 758 lignes écrites à la main
-aux 44 616 de la campagne  soit 6 %, dont 1 513 dans les fichiers des niveaux spécialisés.
+décrivent le code du jour, celui d'après la révision de VK et sa passe de réglage (15 décembre) : elles ont ajouté
+2 758 lignes écrites à la main aux 44 616 de la campagne, soit 6 %, dont 1 513 dans les fichiers des niveaux
+spécialisés.
 
 ### Ce qui se recompilerait pour ARM
 
@@ -838,10 +852,13 @@ compression de voies ou une écriture non temporelle pas toujours.
   donne 1,14 et 1,12, et la révision du 15 décembre 1,09 et 1,02. Une requête seule ne se lit ici qu'à 15 % près.
 * **Le classement date d'avant la révision de VK.** Le 15 décembre, le code de cette requête a changé dans les vingt
   implémentations ; ce que la note deviendrait n'est qu'un calcul (« Depuis la campagne », en tête). Les dix-neuf
-  écritures ont été réglées en un jour, quand celles d'avant l'avaient été en deux semaines : ce qui sépare aujourd'hui
-  les portages sur VK peut tenir en partie à cela. Et trois des décisions prises tiennent à une règle plus qu'à un gain
-  établi : au niveau portable de C#, de Java et d'OxCaml, la forme est gardée pour un gain de quelques centièmes au
-  plus.
+  écritures ont été réglées en un jour, six d'entre elles reprises le soir même, quand celles d'avant l'avaient été en
+  deux semaines : ce qui sépare aujourd'hui les portages sur VK peut tenir en partie à cela, et les huit autres
+  portages qui vectorisent n'ont pas été sondés. Trois des décisions prises tiennent à une règle plus qu'à un gain
+  établi : au niveau portable de C#, de Java et d'OxCaml, la forme est gardée à égalité, quinze passes n'y montrant ni
+  gain ni perte. Et la mesure du soir touchait son plancher : des binaires identiques s'y écartaient de 7 à 9,5 %, les
+  gains gardés d'Ada et de Mojo sont de cette taille, et deux réglages (Swift, Odin au niveau portable) sont retirés
+  faute de preuve, pas par une preuve contraire.
 * **Le niveau portable note aussi le vectoriseur.** Sur VK, cinq langages y paient de 4,9 à 7,9 fois le temps de C ;
   leur niveau spécialisé les ramène entre 1,06 et 1,78. Un développeur de moteur écrirait ce noyau en SIMD explicite ;
   la note reste au niveau portable, et un second classement, au meilleur niveau de chaque langage, est donné à côté.
@@ -967,7 +984,7 @@ python3 olap/tools/arm.py
 | `olap/tools/` | données (`make_data.py`, `msc.py`), moteurs de référence (`engines.py`), validation (`check.py`), campagne (`campaign.py`), analyse (`analyze.py`), témoins (`witness.py`), campagnes rapprochées (`compare.py`), campagnes réunies (`pool.py`), taille du code (`count.py`), essais de compilation pour ARM (`arm.py`) |
 | [`results/olap_g/`](results/olap_g) | la campagne publiée : mesures brutes, étalonnage, empreintes des binaires, rapport, analyse, témoins, rapprochement avec la campagne d'avant, taille du code, relevé ARM |
 | [`results/olap_f/`](results/olap_f) | le classement du 1er décembre (v7.4, douze requêtes, trois passes : [`docs/V7.md`](docs/V7.md), 30), avec son rapport et son analyse |
-| `results/witness/` à `results/witness10/` | les dix campagnes à part, du 2 au 15 décembre ([`docs/V7.md`](docs/V7.md), 31 à 51) ; la dixième, d'après la campagne, ne mesure que VK |
+| `results/witness/` à `results/witness11/` | les onze campagnes à part, du 2 au 15 décembre ([`docs/V7.md`](docs/V7.md), 31 à 53) ; les deux dernières, d'après la campagne, ne mesurent que VK |
 | `results/pool.md` | les cinq campagnes complètes réunies |
 | `results/olap_e/`, `results/chapel_s/` | v7.2, onze requêtes ([`docs/V7.md`](docs/V7.md), 26), et la mesure à part du niveau spécialisé de Chapel (28) |
 | `results/olap_d/`, `results/olap_c/` | plus anciennes : v7.1, douze niveaux spécialisés ([`docs/V7.md`](docs/V7.md), 24) ; v7, dix requêtes (21) |
