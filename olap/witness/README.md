@@ -5,11 +5,12 @@ source est celle d'un portage (`olap/<langage>`), jamais une copie. Il dit ce qu
 n'entre dans aucun classement, et `campaign.py` ne le mesure que sur demande (`--impls`), à tous les fils. Quatre sont
 mesurés dans la campagne publiée elle-même, celle du 14 décembre ([`results/olap_g`](../../results/olap_g)) : les deux
 copies de C, C par gcc et Java par l'OpenJDK 25. Les autres ont servi aux mesures à part. Plans et résultats :
-[`docs/V7.md`](../../docs/V7.md), 31 à 48 ; mesures à part : [`results/witness`](../../results/witness) (2 décembre
+[`docs/V7.md`](../../docs/V7.md), 31 à 51 ; mesures à part : [`results/witness`](../../results/witness) (2 décembre
 2026), [`results/witness2`](../../results/witness2), [`results/witness3`](../../results/witness3) et
 [`results/witness4`](../../results/witness4) (5 décembre), [`results/witness5`](../../results/witness5) (6 décembre),
 [`results/witness6`](../../results/witness6), [`results/witness7`](../../results/witness7) et
-[`results/witness8`](../../results/witness8) (7 décembre), [`results/witness9`](../../results/witness9) (14 décembre).
+[`results/witness8`](../../results/witness8) (7 décembre), [`results/witness9`](../../results/witness9) (14 décembre),
+[`results/witness10`](../../results/witness10) (15 décembre, après la campagne, sur VK seule).
 
 | Témoin | Source | Ce qui change | Ce qu'il mesure |
 |---|---|---|---|
@@ -42,6 +43,15 @@ copies de C, C par gcc et Java par l'OpenJDK 25. Les autres ont servi aux mesure
 Chaque `build.sh` écrit `olap_p` dans son répertoire ; `go_before`, `haskell_before`, `java_v78`, `csharp_v78`,
 `go_v78` et `oxcaml_v710`, qui sont des portages tels qu'ils étaient, et les deux autres témoins de Java écrivent
 aussi `olap_s`. Le rapport d'un témoin « d'avant » se lit dans l'autre sens : le portage corrigé sur le témoin.
+
+**Un portage tel qu'il était à un commit n'a pas besoin d'un répertoire ici.** Depuis le 15 décembre, `campaign.py`
+prend pour témoin `<langage>@<commit>` : la source du portage à ce commit, reprise par git dans
+`olap/witness/at/<langage>_<commit>` (que git ignore), y est construite par son propre `build.sh`, puis étalonnée et
+mesurée par le protocole de son langage ; `witness.py` le lit comme un témoin « d'avant ». C'est ainsi que
+`results/witness10` a mesuré les vingt implémentations contre ce qu'elles étaient au commit `5a47402`, celui des
+binaires de la campagne publiée, sans ajouter vingt répertoires ([`docs/V7.md`](../../docs/V7.md), 50 et 51). Les
+témoins `…_before` et `…_v7x` du tableau, d'avant cet outil, restent tels quels : les tableaux des mesures qui les ont
+employés se recalculent à l'identique.
 
 Un témoin s'appelle `<origine>_<variante>` : `campaign.py` l'étalonne et le mesure par le protocole de son origine
 (pour `csharp_before`, l'échauffement d'un langage compilé à la volée), et `witness.py` écarte un témoin qui n'a pas

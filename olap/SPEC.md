@@ -102,7 +102,7 @@ longueurs de `URL` et de `SearchPhrase`, les plages pour une part des blocs de `
 | VK : voisins gardés par requête | 10 |
 | VK : vecteurs de base d'une tranche | 64 (32 Kio) |
 | VK : voies du produit scalaire | 16 |
-| VK : requêtes menées de front devant une tranche transposée | 2 au niveau portable, 4 au niveau spécialisé |
+| VK : requêtes menées de front devant une tranche transposée | 2 au niveau portable, 4 au niveau spécialisé, dans la référence ; un portage règle ce nombre (4.9) |
 
 Mesurés sur la référence C avant le gel : 256 à 4 096 partitions (T18 gagne 12 % de 256 à 1 024, le reste ne bouge
 pas) ; vecteurs de 1 024 à 4 096 lignes (aucun effet mesurable) ; pages larges (4.6). Pour VK, le 30 novembre :
@@ -259,15 +259,20 @@ tous ensemble, par la tranche transposée. La référence prend la seconde ; les
   produit au lieu de 32 ; en C, VK y gagne 13 % au niveau portable et 8 % au niveau spécialisé). Un portage le dit
   dans sa langue (`restrict`, `noalias`, références exclusives) ; à défaut, il copie la requête dans un tableau
   local, ou, au niveau spécialisé, charge lui-même ses registres avant la tranche ; il le consigne.
+  Depuis le 15 décembre 2026, aucun portage n'emploie plus ce réglage : devant la tranche transposée, chaque composante
+  de la requête n'est lue qu'une fois par ligne.
 * **Produits en deux temps** : quand son compilateur ne vectorise pas le produit écrit d'un seul tenant, un portage
   peut, au niveau portable, écrire les seize voies de chaque produit d'une tranche en mémoire, puis les réduire par
   moitiés au moment de la comparaison ; il le consigne. L'ordre des comparaisons et les résultats ne changent pas.
   Pour ses normes, la référence garde la forme d'un seul tenant.
+  Depuis le 15 décembre 2026, cette forme ne calcule plus que des normes (D, Odin, C3, Pascal).
 * **Plusieurs vecteurs à la fois** : quand son compilateur ne vectorise pas le produit, un portage peut, au niveau
   portable, mener de front les produits de la requête et de deux ou trois vecteurs de la tranche : chaque composante
   de la requête, lue une fois, sert tous ces produits, et chaque vecteur garde ses accumulateurs, deux ou plus. C'est,
   en code scalaire, ce que la requête gardée dans les registres donne au code vectorisé. Il le consigne. L'ordre des
   comparaisons et les résultats ne changent pas.
+  Go, Java et OxCaml ont eu cette forme du 14 au 15 décembre 2026 ; la tranche transposée, parcourue quatre vecteurs à
+  la fois, l'a remplacée (ci-dessous).
 * **Tranche transposée** (depuis le 15 décembre 2026 ; [`docs/V7.md`](../docs/V7.md), 49 à 51) : le même calcul, tranche
   par tranche. Les 64 vecteurs d'une tranche sont recopiés une fois, composante par composante : 128 lignes de
   64 valeurs, 32 Kio, propres au fil, la ligne `k` portant la composante `k` des 64 vecteurs ; une tranche incomplète
@@ -283,9 +288,17 @@ tous ensemble, par la tranche transposée. La référence prend la seconde ; les
   présentés aux dix meilleurs dans l'ordre des identifiants. Plusieurs requêtes sont menées de front, chaque ligne, lue
   une fois, les servant toutes : deux au niveau portable, où le compilateur de la référence garde alors seize
   accumulateurs de huit voies dans ses registres ; quatre au niveau spécialisé, où la transposition se fait dans les
-  registres et où la comparaison rend un masque. C'est la forme de la référence aux deux niveaux. En code scalaire elle
-  coûte 1,4 fois le temps du produit à seize voies : un portage la prend là où il y gagne et garde ailleurs le produit
-  vecteur par vecteur ; il le consigne.
+  registres et où la comparaison rend un masque. C'est la forme de la référence aux deux niveaux. Un portage règle pour
+  son compilateur le nombre de requêtes menées de front (deux au niveau spécialisé de Go, une à celui d'OxCaml, dont les
+  registres ont 256 bits) et la manière de trouver les candidates (un compte, un masque, le minimum des 64 distances) ;
+  il le consigne. Quand son compilateur ne vectorise pas la ligne, 64 accumulateurs en mémoire coûtent plus que le
+  produit vecteur par vecteur (1,4 fois son temps en C sans vectorisation, 1,5 en Go, de 2,5 à 3 en Java) : le portage
+  parcourt alors la tranche quatre vecteurs à la fois, voisins dans chaque ligne, deux requêtes de front, avec huit
+  accumulateurs dans des registres ; chaque case de la tranche, lue une fois, sert les deux requêtes (Go, Java, C#,
+  OxCaml). Un portage prend la tranche transposée là où il y gagne et garde ailleurs le produit vecteur par vecteur ; il
+  le consigne. Mesurée à part le 15 décembre 2026 contre le code d'avant, à quatre fils, elle ramène VK à 0,58 fois son
+  temps dans la référence au niveau portable et à 0,50 au niveau spécialisé ; tous les portages la gardent à leurs deux
+  niveaux, sauf Haskell au niveau portable, où elle perdait (1,37) et qui garde le produit vecteur par vecteur.
 * **Dix meilleurs** : un tableau de dix couples (distance, identifiant), trié par distance croissante puis identifiant
   croissant, qui part de dix couples (infini, plus grand entier). Un candidat qui précède le dernier est inséré à sa
   place par décalage.
