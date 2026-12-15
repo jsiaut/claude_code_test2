@@ -23,6 +23,7 @@ module olap_m
   integer(int32), parameter :: STEP = 2048       ! lignes entre deux jalons du format ; VEC en est un multiple
   integer(int32), parameter :: ENC_FOR = 0, ENC_DICT = 1, ENC_RLE = 2  ! autour du minimum, dictionnaire, plages ; 3 : deltas
   integer(int32), parameter :: VK_DIM = 128, VK_K = 10, VK_TILE = 64   ! VK : composantes, voisins gardés, tranche
+  integer(int32), parameter :: VK_FRONT = 2                             ! VK : requêtes menées de front devant une tranche
   integer(int32), parameter :: NPART = 2**PBITS  ! partitions des grandes tables
   integer(int32), parameter :: MAXT = 64         ! fils au plus
   integer(int64), parameter :: CHUNK = 16384     ! octets utiles d'un morceau de tampon de partition
@@ -2652,13 +2653,13 @@ contains
 
   ! ============================================================================================== VK
   ! Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
-  ! de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
-  ! requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
-  ! Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+  ! de la base. Par tranche de VK_TILE vecteurs de base : leurs normes, la tranche transposée (SPEC, 4.9), puis, pour
+  ! VK_FRONT requêtes à la fois, leurs distances aux vecteurs de la tranche (norme de la requête + norme du vecteur -
+  ! 2 x produit). Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
 
-  ! Produit scalaire de deux vecteurs de VK, en simple précision. Seize voies : la composante k va à l'accumulateur
-  ! k mod 16 ; puis réduction par moitiés. Les opérations sur des sections de tableaux sont la forme que le compilateur
-  ! vectorise sans avoir le droit de réordonner des additions flottantes.
+  ! Produit scalaire de deux vecteurs de VK, en simple précision ; il sert aux normes. Seize voies : la composante k
+  ! va à l'accumulateur k mod 16 ; puis réduction par moitiés. Les opérations sur des sections de tableaux sont la
+  ! forme que le compilateur vectorise sans avoir le droit de réordonner des additions flottantes.
   pure function dot(a, b) result(r)
     real(real32), intent(in) :: a(0:VK_DIM - 1), b(0:VK_DIM - 1)
     real(real32) :: r, s(0:15), t(0:7), u(0:3)
@@ -2711,60 +2712,102 @@ contains
     vk_best(0:, 0:, 0:) => nb
   end subroutine
 
-  ! Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id. Les arguments muets d'un
-  ! sous-programme ne se recouvrent pas, par la règle du langage : le compilateur garde la requête dans des registres
-  ! d'un vecteur à l'autre, tant que le sous-programme n'est pas intégré à son appelant (noinline). Les seize voies
-  ! sont accumulées ici même : le compilateur n'intègre pas dot, où la requête serait relue à chaque appel. Leur
-  ! réduction reste une fonction à part (halve) : écrite ici, elle est compilée voie par voie (0,87 s au lieu de 0,66).
-  subroutine vk_query_tile(x, xn, v, norm, n, id, b)
-    !GCC$ ATTRIBUTES noinline :: vk_query_tile
-    integer(int32), intent(in) :: n, id
-    real(real32), intent(in) :: x(0:VK_DIM - 1), xn, v(0:VK_DIM - 1, 0:n - 1), norm(0:n - 1)
-    type(near_t), intent(inout) :: b(0:VK_K - 1)
-    real(real32) :: d, s(0:15)
-    integer(int32) :: i, k
-    do i = 0, n - 1
-      s = 0
-      do k = 0, VK_DIM - 1, 16
-        s = s + x(k:k + 15) * v(k:k + 15, i)
+  ! Tranche transposée : t(j, k) est la composante k du vecteur j ; une colonne de t porte donc une même composante
+  ! des VK_TILE vecteurs, une tranche incomplète complétée par des zéros. La copie va composante par composante.
+  subroutine vk_transpose(v, n, t)
+    !GCC$ ATTRIBUTES noinline :: vk_transpose
+    integer(int32), intent(in) :: n
+    real(real32), intent(in) :: v(0:VK_DIM - 1, 0:n - 1)
+    real(real32), intent(out) :: t(0:VK_TILE - 1, 0:VK_DIM - 1)
+    integer(int32) :: j, k
+    do k = 0, VK_DIM - 1
+      do j = 0, n - 1
+        t(j, k) = v(k, j)
       end do
-      d = xn + norm(i) - 2.0_real32 * halve(s)
-      if (d <= b(VK_K - 1)%d) then  ! presque toujours faux : le test complet n'est fait qu'ensuite
-        if (near_before(d, id + i, b(VK_K - 1))) call near_insert(b, d, id + i)
-      end if
+      t(n:, k) = 0
     end do
   end subroutine
 
-  ! Réduction par moitiés des seize voies d'un produit.
-  pure function halve(s) result(r)
-    !GCC$ ATTRIBUTES noinline :: halve
-    real(real32), intent(in) :: s(0:15)
-    real(real32) :: r, t(0:7), u(0:3)
-    t = s(0:7) + s(8:15)
-    u = t(0:3) + t(4:7)
-    r = (u(0) + u(2)) + (u(1) + u(3))
-  end function
+  ! Distances d'une requête, puis de deux menées de front, aux VK_TILE vecteurs de la tranche : la composante k de la
+  ! requête multiplie la colonne k de t, et VK_TILE accumulateurs portent les produits scalaires, sans voies ni
+  ! réduction ; chaque instruction sur une colonne se vectorise sans réordonner un seul calcul. À deux requêtes,
+  ! chaque colonne sert les deux. Les arguments muets d'un sous-programme ne se recouvrent pas, par la règle du
+  ! langage, tant qu'il n'est pas intégré à son appelant (noinline).
+  subroutine vk_one(t, q, norm, qn, dist)
+    !GCC$ ATTRIBUTES noinline :: vk_one
+    real(real32), intent(in) :: t(0:VK_TILE - 1, 0:VK_DIM - 1), q(0:VK_DIM - 1), norm(0:VK_TILE - 1), qn
+    real(real32), intent(out) :: dist(0:VK_TILE - 1)
+    real(real32) :: a(0:VK_TILE - 1)
+    integer(int32) :: k
+    a = 0
+    do k = 0, VK_DIM - 1
+      a = a + q(k) * t(:, k)
+    end do
+    dist = qn + norm - 2.0_real32 * a
+  end subroutine
+
+  subroutine vk_many(t, q, norm, qn, dist)  ! le langage ne distingue pas la casse : vk_front serait VK_FRONT
+    !GCC$ ATTRIBUTES noinline :: vk_many
+    real(real32), intent(in) :: t(0:VK_TILE - 1, 0:VK_DIM - 1), q(0:VK_DIM - 1, 0:VK_FRONT - 1)
+    real(real32), intent(in) :: norm(0:VK_TILE - 1), qn(0:VK_FRONT - 1)
+    real(real32), intent(out) :: dist(0:VK_TILE - 1, 0:VK_FRONT - 1)
+    real(real32) :: a(0:VK_TILE - 1), b(0:VK_TILE - 1)
+    integer(int32) :: k
+    a = 0
+    b = 0
+    do k = 0, VK_DIM - 1
+      a = a + q(k, 0) * t(:, k)
+      b = b + q(k, 1) * t(:, k)
+    end do
+    dist(:, 0) = qn(0) + norm - 2.0_real32 * a
+    dist(:, 1) = qn(1) + norm - 2.0_real32 * b
+  end subroutine
+
+  ! Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id, devant ses dix
+  ! meilleurs. Si toutes dépassent celle du dixième, rien à faire : un compte le dit. Sinon elles sont présentées dans
+  ! l'ordre des identifiants, comme si les vecteurs étaient venus un par un.
+  subroutine vk_offer(dist, n, id, b)
+    integer(int32), intent(in) :: n, id
+    real(real32), intent(in) :: dist(0:VK_TILE - 1)
+    type(near_t), intent(inout) :: b(0:VK_K - 1)
+    integer(int32) :: i
+    if (count(dist <= b(VK_K - 1)%d) == 0) return
+    do i = 0, n - 1
+      if (near_before(dist(i), id + i, b(VK_K - 1))) call near_insert(b, dist(i), id + i)
+    end do
+  end subroutine
 
   subroutine vk_task(tid)
     integer, intent(in) :: tid
-    real(real32), pointer :: norm(:)
+    real(real32), pointer, contiguous :: norm(:), tile(:, :), dist(:, :)
     integer(int64) :: m, row
-    integer(int32) :: n, t, te, q, i
-    call c_f_pointer(ptr(arena_alloc(arena(tid), 4_int64 * VEC)), norm, [VEC])
+    integer(int32) :: n, t, tn, q, i, z, id
+    call c_f_pointer(ptr(arena_alloc(arena(tid), 4_int64 * VK_TILE)), norm, [VK_TILE])
+    call c_f_pointer(ptr(arena_alloc(arena(tid), 4_int64 * VK_TILE * VK_DIM)), tile, [VK_TILE, VK_DIM])  ! 32 Kio
+    call c_f_pointer(ptr(arena_alloc(arena(tid), 4_int64 * VK_TILE * VK_FRONT)), dist, [VK_TILE, VK_FRONT])
     vk_best(:, :, tid) = near_t(huge(0.0_real32), INT32_MAX)
     do
       m = take()
       if (m < 0) exit
       row = m * VEC
       n = int(min(vk_base%nrows - row, int(VEC, int64)), int32)
-      do i = 0, n - 1
-        norm(i + 1) = dot(vk_bv(:, row + i), vk_bv(:, row + i))
-      end do
       do t = 0, n - 1, VK_TILE  ! tranche de vecteurs qui tient dans le cache de premier niveau
-        te = min(t + VK_TILE, n)
-        do q = 0, vk_nq - 1
-          call vk_query_tile(vk_qv(:, q), vk_qn(q), vk_bv(:, row + t:row + te - 1), norm(t + 1:te), te - t, &
-                             int(row + t, int32), vk_best(:, q, tid))
+        tn = min(VK_TILE, n - t)
+        id = int(row + t, int32)
+        do i = 0, tn - 1  ! normes : chaque vecteur avec lui-même ; une tranche incomplète : celles des zéros
+          norm(i + 1) = dot(vk_bv(:, row + t + i), vk_bv(:, row + t + i))
+        end do
+        norm(tn + 1:) = 0
+        call vk_transpose(vk_bv(:, row + t:row + t + tn - 1), tn, tile)
+        do q = 0, vk_nq - VK_FRONT, VK_FRONT
+          call vk_many(tile, vk_qv(:, q:q + VK_FRONT - 1), norm, vk_qn(q:q + VK_FRONT - 1), dist)
+          do z = 0, VK_FRONT - 1
+            call vk_offer(dist(:, z + 1), tn, id, vk_best(:, q + z, tid))
+          end do
+        end do
+        do q = vk_nq - mod(vk_nq, VK_FRONT), vk_nq - 1
+          call vk_one(tile, vk_qv(:, q), norm, vk_qn(q), dist(:, 1))
+          call vk_offer(dist(:, 1), tn, id, vk_best(:, q, tid))
         end do
       end do
     end do
