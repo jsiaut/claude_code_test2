@@ -12,7 +12,9 @@
         sauter d'un trait celles d'où ne part aucune candidate ;
      4. répartition : un tampon de 64 octets par partition, vidé par deux écritures non temporelles ;
      5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.ml, sous special) ;
-     6. produit scalaire de VK : huit voies par registre, deux registres, multiplication et addition fusionnées.
+     6. VK : la tranche transposée par registres, une requête à la fois dans huit registres, le masque d'une
+        comparaison ; pour les normes, le produit scalaire à huit voies par registre, deux registres,
+        multiplication et addition fusionnées.
 
    La somme préfixe des blocs en deltas reste scalaire : à 256 bits, décaler les voies demande une permutation et un
    masque par addition.
@@ -63,6 +65,17 @@ external and256 : v -> v -> v = "olap_unused" "caml_avx_vec256_and" [@@noalloc] 
 external or256 : v -> v -> v = "olap_unused" "caml_avx_vec256_or" [@@noalloc] [@@builtin]
 external add32 : v -> v -> v = "olap_unused" "caml_avx2_int32x8_add" [@@noalloc] [@@builtin]
 external fmadd8 : v -> v -> v -> v = "olap_unused" "caml_fma_float32x8_mul_add" [@@noalloc] [@@builtin]  (* a x b + c *)
+external fnmadd8 : v -> v -> v -> v = "olap_unused" "caml_fma_float32x8_neg_mul_add" [@@noalloc] [@@builtin]  (* c - a x b *)
+external trunc8 : v -> v = "olap_unused" "caml_avx_cvtt_float32x8_int32x8" [@@noalloc] [@@builtin]  (* flottants -> entiers *)
+external load_splat32 : nativeint_u -> v = "olap_unused" "caml_avx_vec256_load_broadcast32" [@@noalloc] [@@builtin]
+external store256 : nativeint_u -> v -> unit# = "olap_unused" "caml_avx_vec256_store_unaligned" [@@noalloc] [@@builtin]
+(* Voies entrelacées de deux registres, dans chaque moitié : par paires (32 bits), puis par quatre (64 bits) ; et
+   deux moitiés choisies parmi les quatre de deux registres (0x20 : les basses, 0x31 : les hautes). *)
+external pairs_low : v -> v -> v = "olap_unused" "caml_avx_vec128x2_interleave_low_32" [@@noalloc] [@@builtin]
+external pairs_high : v -> v -> v = "olap_unused" "caml_avx_vec128x2_interleave_high_32" [@@noalloc] [@@builtin]
+external fours_low : v -> v -> v = "olap_unused" "caml_avx_vec128x2_interleave_low_64" [@@noalloc] [@@builtin]
+external fours_high : v -> v -> v = "olap_unused" "caml_avx_vec128x2_interleave_high_64" [@@noalloc] [@@builtin]
+external halves : (int[@untagged]) -> v -> v -> v = "olap_unused" "caml_avx_vec256_permute2_128" [@@noalloc] [@@builtin]
 external addf8 : v -> v -> v = "olap_unused" "caml_avx_float32x8_add" [@@noalloc] [@@builtin]
 external mulf8 : v -> v -> v = "olap_unused" "caml_avx_float32x8_mul" [@@noalloc] [@@builtin]
 external addf4 : h -> h -> h = "olap_unused" "caml_sse_float32x4_add" [@@noalloc] [@@builtin]
@@ -197,7 +210,7 @@ let prefix_sum (out : int32_u array) off n first =
     seta out i v
   done
 
-(* ------------------------------------------------------------------------------------------------ 6. produit scalaire *)
+(* ------------------------------------------------------------------------------------------------ 6. VK *)
 (* Les vecteurs de VK sont lus en place : leur adresse. *)
 type vecs = int
 
@@ -229,8 +242,94 @@ let[@inline always] dot (a : vecs) i (b : vecs) j =
   let s2 = addf4 s4 (high_to_low s4 s4) in
   low_float (haddf4 s2 s2)
 
-(* Trois vecteurs devant le même : ici, trois produits l'un après l'autre (au niveau portable, une forme propre). *)
-let[@inline always] dot3 (a : vecs) i (b : vecs) j = #(dot a i b j, dot a i b (j + 1), dot a i b (j + 2))
+(* Tranche transposée (SPEC, 4.9) : tile porte les 64 vecteurs d'une tranche composante par composante, huit registres
+   par rangée ; norm, leurs normes ; dist, les distances entières d'une requête. Le processeur a seize registres de
+   256 bits : une requête à la fois, ses 64 produits dans huit registres d'accumulateurs. *)
+let vk_front = 1  (* requêtes menées de front devant une tranche *)
+
+type work = { tile : int; norm : int; dist : int32_u array }
+
+let vk_work a = { tile = arena_alloc a (4 * vk_dim * vk_tile); norm = arena_alloc a (4 * vk_tile); dist = amake vk_tile #0l }
+
+let[@inline always] st256 a x = let _ = store256 (N.of_int a) x in ()
+
+(* Les n vecteurs de bv à partir du rang row : leurs normes, puis la tranche. Huit vecteurs sur huit composantes se
+   transposent dans les registres : voies entrelacées par paires, puis par quatre, puis moitiés de registre
+   échangées. *)
+let vk_load (w : work) (bv : vecs) row n =
+  for i = 0 to vk_tile - 1 do
+    setf (w.norm + 4 * i) (if i < n then dot bv (row + i) bv (row + i) else #0.0s)
+  done;
+  let v = bv + 4 * vk_dim * row and s = 4 * vk_tile in
+  if n < vk_tile then  (* tranche incomplète, la dernière d'une table : copie, complétée par des zéros *)
+    for k = 0 to vk_dim - 1 do
+      for j = 0 to vk_tile - 1 do
+        set32 (w.tile + s * k + 4 * j) (if j < n then get32 (v + 4 * (j * vk_dim + k)) else #0l)
+      done
+    done
+  else
+    for jb = 0 to vk_tile / 8 - 1 do
+      for kb = 0 to vk_dim / 8 - 1 do
+        let p = v + 32 * (jb * vk_dim + kb) and d = 4 * vk_dim in
+        let r0 = ld256 p and r1 = ld256 (p + d) and r2 = ld256 (p + 2 * d) and r3 = ld256 (p + 3 * d) in
+        let r4 = ld256 (p + 4 * d) and r5 = ld256 (p + 5 * d) and r6 = ld256 (p + 6 * d) and r7 = ld256 (p + 7 * d) in
+        let t0 = pairs_low r0 r1 and t1 = pairs_high r0 r1 and t2 = pairs_low r2 r3 and t3 = pairs_high r2 r3 in
+        let t4 = pairs_low r4 r5 and t5 = pairs_high r4 r5 and t6 = pairs_low r6 r7 and t7 = pairs_high r6 r7 in
+        let u0 = fours_low t0 t2 and u1 = fours_high t0 t2 and u2 = fours_low t1 t3 and u3 = fours_high t1 t3 in
+        let u4 = fours_low t4 t6 and u5 = fours_high t4 t6 and u6 = fours_low t5 t7 and u7 = fours_high t5 t7 in
+        let o = w.tile + 32 * (kb * vk_tile + jb) in
+        st256 o (halves 0x20 u0 u4);
+        st256 (o + s) (halves 0x20 u1 u5);
+        st256 (o + 2 * s) (halves 0x20 u2 u6);
+        st256 (o + 3 * s) (halves 0x20 u3 u7);
+        st256 (o + 4 * s) (halves 0x31 u0 u4);
+        st256 (o + 5 * s) (halves 0x31 u1 u5);
+        st256 (o + 6 * s) (halves 0x31 u2 u6);
+        st256 (o + 7 * s) (halves 0x31 u3 u7)
+      done
+    done
+
+(* La requête q devant la tranche (count vaut 1). Chaque composante de la requête, diffusée dans un registre,
+   multiplie une rangée ; huit registres d'accumulateurs sont ses 64 produits scalaires, sans réduction. Les distances,
+   converties en entiers, sont écrites dans dist ; un masque retient celles qui ne dépassent pas bound, la distance
+   du dixième meilleur, et elles seules sont présentées à see, dans l'ordre des rangs. *)
+let[@inline always] vk_queries (w : work) (qv : vecs) q (_count : int) n qn ~bound ~see =
+  let x = qv + 4 * vk_dim * q and tile = w.tile in
+  let mutable s0 = splat32 0 in
+  let mutable s1 = splat32 0 in
+  let mutable s2 = splat32 0 in
+  let mutable s3 = splat32 0 in
+  let mutable s4 = splat32 0 in
+  let mutable s5 = splat32 0 in
+  let mutable s6 = splat32 0 in
+  let mutable s7 = splat32 0 in
+  for k = 0 to vk_dim - 1 do
+    let c = load_splat32 (N.of_int (x + 4 * k)) and r = N.of_int (tile + 4 * vk_tile * k) in  (* adresse de la machine *)
+    s0 <- fmadd8 c (load256 r) s0;
+    s1 <- fmadd8 c (load256 (N.add r #32n)) s1;
+    s2 <- fmadd8 c (load256 (N.add r #64n)) s2;
+    s3 <- fmadd8 c (load256 (N.add r #96n)) s3;
+    s4 <- fmadd8 c (load256 (N.add r #128n)) s4;
+    s5 <- fmadd8 c (load256 (N.add r #160n)) s5;
+    s6 <- fmadd8 c (load256 (N.add r #192n)) s6;
+    s7 <- fmadd8 c (load256 (N.add r #224n)) s7
+  done;
+  let b = bound 0 in
+  let far = splat32 (if b > 0x7FFFFFFF then 0x7FFFFFFF else b) in  (* aucun dixième encore : max_int *)
+  let xn = load_splat32 (N.of_int (qn + 4 * q)) and two = splat32 0x40000000 in  (* 2.0, par ses bits *)
+  let[@inline always] put g s =  (* les huit distances du registre de rang g, et leurs huit bits du masque *)
+    let d = trunc8 (fnmadd8 two s (addf8 xn (ld256 (w.norm + 32 * g)))) in
+    set256 w.dist (8 * g) d;
+    I64.shift_left (I64.of_int (lnot (movemask32 (cmpgt32 d far)) land 0xFF)) (8 * g) in
+  let m0 = I64.logor (I64.logor (put 0 s0) (put 1 s1)) (I64.logor (put 2 s2) (put 3 s3)) in
+  let m1 = I64.logor (I64.logor (put 4 s4) (put 5 s5)) (I64.logor (put 6 s6) (put 7 s7)) in
+  let mutable m = I64.logor m0 m1 in
+  if n < vk_tile then m <- I64.logand m (I64.sub (I64.shift_left #1L n) #1L);
+  while not (I64.equal m #0L) do
+    let j = ctz m in
+    see 0 j (geta w.dist j);
+    m <- I64.logand m (I64.sub m #1L)
+  done
 
 (* ------------------------------------------------------------------------------------------------ 1. sélection *)
 (* Tassement : pour chaque masque de 8 bits, les rangs de ses bits à un, dans l'ordre ; la permutation qui les lit

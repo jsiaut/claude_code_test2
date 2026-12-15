@@ -1614,11 +1614,12 @@ let c20_run () =
 
 (* ================================================================================================ VK *)
 (* Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
-   de la base. Morceaux de vec vecteurs de base : leurs normes, puis, par tranche de vk_tile vecteurs, pour chaque
-   requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
-   Chaque fil garde, par requête, ses dix meilleurs, triés par (distance, identifiant), dans un tableau d'entiers où
-   les couples se suivent : la distance, entière, est convertie dès son calcul (le langage compare les entiers par
-   une instruction, les flottants de 32 bits par un appel). *)
+   de la base. Par tranche de vk_tile vecteurs de base : leurs normes et la tranche transposée (SPEC, 4.9), puis, pour
+   vk_front requêtes à la fois, leurs distances aux vecteurs de la tranche (norme de la requête + norme du vecteur -
+   2 x produit) ; tout cela est du niveau, qui présente ici chaque distance utile. Chaque fil garde, par requête, ses
+   dix meilleurs, triés par (distance, identifiant), dans un tableau d'entiers où les couples se suivent : la
+   distance, entière, est convertie dès son calcul (le langage compare les entiers par une instruction, les flottants
+   de 32 bits par un appel). *)
 type vk_state = { mutable vbase : col; mutable vquery : col; mutable vbv : vecs; mutable vqv : vecs; mutable vqn : int;
                   mutable vbest : int array array }
 let vk = { vbase = no_col; vquery = no_col; vbv = vecs_of_col no_col; vqv = vecs_of_col no_col; vqn = 0; vbest = [||] }
@@ -1643,7 +1644,7 @@ let vk_task tid =
   let base = vk.vbase and nq = vk.vquery.nrows and bv = vk.vbv and qv = vk.vqv and qn = vk.vqn in
   let best = vk.vbest.(tid) in
   Array.fill best 0 (2 * vk_k * nq) max_int;
-  let norm = arena_alloc arenas.(tid) (4 * vec) in
+  let w = vk_work arenas.(tid) in  (* la tranche transposée et ses normes *)
   let mutable fin = false in
   while not fin do
     let m = take () in
@@ -1651,27 +1652,22 @@ let vk_task tid =
     else begin
       let row = m * vec in
       let n = if base.nrows - row < vec then base.nrows - row else vec in
-      for i = 0 to n - 1 do setf (norm + 4 * i) (dot bv (row + i) bv (row + i)) done;
       let mutable t = 0 in
       while t < n do  (* tranche de vecteurs qui tient dans le cache de premier niveau *)
-        let te = if t + vk_tile < n then t + vk_tile else n in
-        for q = 0 to nq - 1 do
-          let xn = getf (qn + 4 * q) and o = 2 * vk_k * q in
-          let[@inline always] see p i =
-            let d = F32.to_int (F32.sub (F32.add xn (getf (norm + 4 * i))) (F32.mul #2.0s p)) in
-            if near_before d (row + i) best (o + 2 * (vk_k - 1)) then near_insert best o d (row + i) in
-          let mutable i = t in
-          while i + 3 <= te do  (* trois vecteurs à la fois devant la requête *)
-            let #(p0, p1, p2) = dot3 qv q bv (row + i) in
-            see p0 i;
-            see p1 (i + 1);
-            see p2 (i + 2);
-            i <- i + 3
-          done;
-          while i < te do
-            see (dot qv q bv (row + i)) i;
-            i <- i + 1
-          done
+        let tn = if n - t < vk_tile then n - t else vk_tile and id0 = row + t in
+        vk_load w bv id0 tn;
+        let mutable q = 0 in
+        while q < nq do
+          let q0 = q and count = if q + vk_front <= nq then vk_front else 1 in
+          (* Les requêtes q0 .. q0 + count - 1 devant la tranche. Le niveau présente la distance d de la requête
+             q0 + z au vecteur de rang j, dans l'ordre des rangs, comme si les vecteurs étaient venus un par un ; il
+             peut écarter d'avance celles qui dépassent la distance du dixième meilleur (bound). *)
+          vk_queries w qv q0 count tn qn
+            ~bound:(fun[@inline always] z -> Array.unsafe_get best (2 * vk_k * (q0 + z) + 2 * (vk_k - 1)))
+            ~see:(fun[@inline always] z j d ->
+              let o = 2 * vk_k * (q0 + z) in
+              if near_before d (id0 + j) best (o + 2 * (vk_k - 1)) then near_insert best o d (id0 + j));
+          q <- q + count
         done;
         t <- t + vk_tile
       done

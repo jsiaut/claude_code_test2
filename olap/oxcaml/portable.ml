@@ -61,7 +61,7 @@ let prefix_sum (out : int32_u array) off n first =
     seta out i v
   done
 
-(* ------------------------------------------------------------------------------------------------ produit scalaire *)
+(* ------------------------------------------------------------------------------------------------ VK *)
 (* Les vecteurs de VK. Le compilateur n'a pas de primitive d'adresse pour les flottants de 32 bits : lu par ses bits,
    chacun passe par un registre entier (10,9 s à un fil pour VK). À l'ouverture, les vecteurs sont donc recopiés dans
    un tableau de flottants non boxés, que le noyau lit par indice. *)
@@ -73,8 +73,9 @@ let vecs_of_col c =
   for i = 0 to n - 1 do aset a i (getf (c.data + 4 * i)) done;
   a
 
-(* Produit scalaire, en simple précision, du vecteur de rang i de a et du vecteur de rang j de b. Huit voies : la
-   composante k va à l'accumulateur k mod 8. Le compilateur ne vectorise pas : huit accumulateurs scalaires. *)
+(* Produit scalaire, en simple précision, du vecteur de rang i de a et du vecteur de rang j de b ; il sert aux normes.
+   Huit voies : la composante k va à l'accumulateur k mod 8. Le compilateur ne vectorise pas : huit accumulateurs
+   scalaires. *)
 let[@inline always] dot (a : vecs) i (b : vecs) j =
   let x = vk_dim * i and y = vk_dim * j in
   let mutable s0 = #0.0s in
@@ -100,29 +101,74 @@ let[@inline always] dot (a : vecs) i (b : vecs) j =
   (* réduction par moitiés : les voies j et j + 4, puis j et j + 2, puis 0 et 1 *)
   F32.add (F32.add (F32.add s0 s4) (F32.add s2 s6)) (F32.add (F32.add s1 s5) (F32.add s3 s7))
 
-(* Les produits scalaires du vecteur i de a et de trois vecteurs de b, de rangs j, j + 1 et j + 2 ; deux voies chacun.
-   Chaque composante de a, lue une fois, sert trois produits : moins de lectures et de calculs de rangs par produit
-   (0,80 fois le temps d'un vecteur à la fois, mesuré à part). *)
-let[@inline always] dot3 (a : vecs) i (b : vecs) j =
-  let x = vk_dim * i and y = vk_dim * j in
-  let mutable a0 = #0.0s in
-  let mutable a1 = #0.0s in
-  let mutable b0 = #0.0s in
-  let mutable b1 = #0.0s in
-  let mutable c0 = #0.0s in
-  let mutable c1 = #0.0s in
-  let mutable k = 0 in
-  while k < vk_dim do
-    let x0 = aget a (x + k) and x1 = aget a (x + k + 1) in
-    a0 <- F32.add a0 (F32.mul x0 (aget b (y + k)));
-    b0 <- F32.add b0 (F32.mul x0 (aget b (y + vk_dim + k)));
-    c0 <- F32.add c0 (F32.mul x0 (aget b (y + 2 * vk_dim + k)));
-    a1 <- F32.add a1 (F32.mul x1 (aget b (y + k + 1)));
-    b1 <- F32.add b1 (F32.mul x1 (aget b (y + vk_dim + k + 1)));
-    c1 <- F32.add c1 (F32.mul x1 (aget b (y + 2 * vk_dim + k + 1)));
-    k <- k + 2
-  done;
-  #(F32.add a0 a1, F32.add b0 b1, F32.add c0 c1)
+(* Tranche transposée (SPEC, 4.9) : tile porte les vk_tile vecteurs d'une tranche composante par composante
+   (tile.(k * vk_tile + j) = composante k du vecteur j), une tranche incomplète complétée par des zéros ; norm, leurs
+   normes. *)
+let vk_front = 2  (* requêtes menées de front devant une tranche *)
+
+type work = { tile : F32.t array; norm : F32.t array }
+
+let vk_work (_ : arena) = { tile = amake (vk_dim * vk_tile) #0.0s; norm = amake vk_tile #0.0s }
+
+(* Les n vecteurs de bv à partir du rang row : leurs normes, puis la tranche, rangée par rangée. *)
+let vk_load (w : work) (bv : vecs) row n =
+  for i = 0 to vk_tile - 1 do aset w.norm i (if i < n then dot bv (row + i) bv (row + i) else #0.0s) done;
+  for k = 0 to vk_dim - 1 do
+    let o = k * vk_tile in
+    for j = 0 to n - 1 do aset w.tile (o + j) (aget bv ((row + j) * vk_dim + k)) done;
+    for j = n to vk_tile - 1 do aset w.tile (o + j) #0.0s done
+  done
+
+(* Une requête, ou deux menées de front (count), devant la tranche. Le compilateur ne vectorise pas : la tranche est
+   parcourue quatre vecteurs à la fois, voisins dans chaque rangée, et leurs accumulateurs, huit à deux requêtes,
+   restent dans des registres ; chaque case de la tranche, lue une fois, sert les deux requêtes. Chaque distance est
+   présentée à see dès son calcul ; bound ne sert qu'au niveau spécialisé. *)
+let[@inline always] vk_queries (w : work) (qv : vecs) q count n qn ~bound:_ ~see =
+  let tile = w.tile and norm = w.norm in
+  let q1 = if count = 2 then q + 1 else q in
+  let x = vk_dim * q and y = vk_dim * q1 in
+  let mutable j = 0 in
+  while j < vk_tile do
+    let j0 = j in
+    let mutable a0 = #0.0s in
+    let mutable a1 = #0.0s in
+    let mutable a2 = #0.0s in
+    let mutable a3 = #0.0s in
+    let mutable b0 = #0.0s in
+    let mutable b1 = #0.0s in
+    let mutable b2 = #0.0s in
+    let mutable b3 = #0.0s in
+    for k = 0 to vk_dim - 1 do
+      let x0 = aget qv (x + k) and y0 = aget qv (y + k) and o = k * vk_tile + j0 in
+      let r0 = aget tile o and r1 = aget tile (o + 1) and r2 = aget tile (o + 2) and r3 = aget tile (o + 3) in
+      a0 <- F32.add a0 (F32.mul x0 r0);
+      a1 <- F32.add a1 (F32.mul x0 r1);
+      a2 <- F32.add a2 (F32.mul x0 r2);
+      a3 <- F32.add a3 (F32.mul x0 r3);
+      b0 <- F32.add b0 (F32.mul y0 r0);
+      b1 <- F32.add b1 (F32.mul y0 r1);
+      b2 <- F32.add b2 (F32.mul y0 r2);
+      b3 <- F32.add b3 (F32.mul y0 r3)
+    done;
+    (* La norme de la requête n'est lue qu'ici : gardée d'un bout à l'autre, elle prendrait le seizième registre, et
+       un accumulateur irait en pile. *)
+    let[@inline always] offer z i p =
+      if j0 + i < n then begin
+        let qnorm = getf (qn + 4 * (q + z)) in
+        see z (j0 + i) (F32.to_int (F32.sub (F32.add qnorm (aget norm (j0 + i))) (F32.mul #2.0s p)))
+      end in
+    offer 0 0 a0;
+    offer 0 1 a1;
+    offer 0 2 a2;
+    offer 0 3 a3;
+    if count = 2 then begin
+      offer 1 0 b0;
+      offer 1 1 b1;
+      offer 1 2 b2;
+      offer 1 3 b3
+    end;
+    j <- j + 4
+  done
 
 (* ------------------------------------------------------------------------------------------------ sélection *)
 (* L'intervalle [lo, hi] d'une sélection, ramené aux entiers de 32 bits : son début, et son nombre de valeurs. *)
