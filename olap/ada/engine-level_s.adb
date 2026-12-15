@@ -10,7 +10,8 @@
 --    4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
 --    5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans engine.adb, sous
 --       Special) ;
---    6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+--    6. VK : la tranche transposée par registres, quatre requêtes de front, le masque d'une comparaison ; pour
+--       les normes, le produit scalaire à seize voies dans un registre, multiplication et addition fusionnées ;
 --    7. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 --
 --  Le langage n'a pas de type vectoriel. GNAT en fait un d'un tableau (attribut vector_type), et laisse importer
@@ -44,6 +45,10 @@ package body Level is
    pragma Machine_Attribute (F8, "vector_type");
    type F4 is array (0 .. 3) of F32 with Alignment => 16;    --  4 flottants (128 bits)
    pragma Machine_Attribute (F4, "vector_type");
+   type D8 is array (0 .. 7) of Long_Float with Alignment => 64;  --  8 flottants de 64 bits : deux voies de F16 chacun
+   pragma Machine_Attribute (D8, "vector_type");
+   function To_D8 is new Ada.Unchecked_Conversion (F16, D8);
+   function To_F16 is new Ada.Unchecked_Conversion (D8, F16);
    function To_V16 is new Ada.Unchecked_Conversion (B64, V16);
    function To_L8 is new Ada.Unchecked_Conversion (B64, L8);
 
@@ -127,6 +132,20 @@ package body Level is
      with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_addps256";
    function Addf (A, B : F4) return F4
      with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_addps";
+   function Addf (A, B, W : F16; M : Integer_16; Rounding : Integer) return F16  --  masque signé, ici aussi
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_addps512_mask";
+   function Cmpf (A, B : F16; Op : Integer; M : U16; Rounding : Integer) return U16
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_cmpps512_mask";
+   function Pairs_Low (A, B, W : F16; M : U16) return F16  --  voies entrelacées, par quart de registre : les basses
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_unpcklps512_mask";
+   function Pairs_High (A, B, W : F16; M : U16) return F16  --  les hautes
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_unpckhps512_mask";
+   function Pairs_Low (A, B, W : D8; M : U8) return D8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_unpcklpd512_mask";
+   function Pairs_High (A, B, W : D8; M : U8) return D8
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_unpckhpd512_mask";
+   function Quarters (A, B : F16; Which : Integer; W : F16; M : U16) return F16  --  deux quarts de A, deux de B
+     with Import, Convention => Intrinsic, External_Name => "__builtin_ia32_shuf_f32x4_mask";
    EQ : constant := 0;  --  opérations de comparaison
    LE : constant := 2;
    GE : constant := 5;
@@ -311,11 +330,13 @@ package body Level is
       end loop;
    end Prefix_Sum;
 
-   ------------------------------------------------------------------------------------------------ 6. produit scalaire
-   --  Seize voies dans un registre, multiplication et addition fusionnées ; puis réduction par moitiés : 512 bits,
-   --  256, 128, et les quatre dernières voies lues comme un tableau.
+   ------------------------------------------------------------------------------------------------ 6. VK
+   --  Produit scalaire, pour les normes : seize voies dans un registre, multiplication et addition fusionnées ; puis
+   --  réduction par moitiés : 512 bits, 256, 128, et les quatre dernières voies lues comme un tableau.
    Zerof : constant F16 := [others => 0.0];
    Zerof8 : constant F8 := [others => 0.0];
+   Zerod : constant D8 := [others => 0.0];
+   Minus_Two : constant F16 := [others => -2.0];
 
    type Vk_Vec is array (0 .. VK_DIM / 16 - 1) of F16;  --  un vecteur de VK : huit registres, alignés sur 64 octets
    type Vk_Ptr is access all Vk_Vec;
@@ -336,21 +357,159 @@ package body Level is
       return (S4 (0) + S4 (2)) + (S4 (1) + S4 (3));
    end Dot;
 
-   --  La requête est un objet local de l'appelant, vu ici comme huit registres.
-   function Dot_Query (Q : Query; B : Address) return F32 is
-      X : Vk_Vec with Import, Address => Q'Address;
-      Y : constant Vk_Ptr := To_Vk (B);
-      S : F16 := Zerof;
-      S8 : F8;
-      S4 : F4;
+   --  Tranche transposée (SPEC, 4.9) : T porte les 64 vecteurs d'une tranche composante par composante, quatre
+   --  registres par rangée. Seize vecteurs sur seize composantes se transposent dans les registres : voies
+   --  entrelacées par paires, puis par quatre, puis quarts de registre échangés.
+   type Reg16 is array (0 .. 15) of F16;
+   type Registers is array (0 .. VK_DIM * VK_TILE / 16 - 1) of F16;  --  la tranche, ou ses vecteurs, par registres
+   type Scalars is array (0 .. VK_DIM * VK_TILE - 1) of F32;          --  les mêmes, composante par composante
+   EVEN : constant := 16#88#;  --  quarts 0 et 2 de chaque opérande ; ODD : quarts 1 et 3
+   ODD : constant := 16#DD#;
+   LE_OQ : constant := 18;     --  comparaison de flottants : inférieur ou égal
+
+   --  Un flottant diffusé dans les seize voies, par la diffusion des entiers : X porte ses bits (un agrégat
+   --  [others => X] est bâti voie par voie, en seize insertions). Les requêtes et leurs normes sont lues ainsi,
+   --  comme des entiers : la diffusion part alors de la mémoire, sans passer par un registre.
+   function Bits is new Ada.Unchecked_Conversion (F32, I32);
+   function To_F16 is new Ada.Unchecked_Conversion (V16, F16);
+   function Fill (X : I32) return F16 is (To_F16 (Fill32 (X, Zero32, 16#FFFF#))) with Inline;
+   function Fours_Low (A, B : F16) return F16 is (To_F16 (Pairs_Low (To_D8 (A), To_D8 (B), Zerod, 16#FF#)));
+   function Fours_High (A, B : F16) return F16 is (To_F16 (Pairs_High (To_D8 (A), To_D8 (B), Zerod, 16#FF#)));
+   pragma Inline (Fours_Low, Fours_High);
+
+   procedure Transpose16 (R : in out Reg16) is
+      T, U : Reg16;
+      Ab_Lo, Ab_Hi, Cd_Lo, Cd_Hi : F16;
    begin
-      for K in Vk_Vec'Range loop
-         S := Fmadd (X (K), Y (K), S, -1, 4);
+      for I in 0 .. 7 loop
+         T (2 * I) := Pairs_Low (R (2 * I), R (2 * I + 1), Zerof, 16#FFFF#);
+         T (2 * I + 1) := Pairs_High (R (2 * I), R (2 * I + 1), Zerof, 16#FFFF#);
       end loop;
-      S8 := Addf (Half (S, 0, Zerof8, 16#FF#), Half (S, 1, Zerof8, 16#FF#));
-      S4 := Addf (Half (S8, 0), Half (S8, 1));
-      return (S4 (0) + S4 (2)) + (S4 (1) + S4 (3));
-   end Dot_Query;
+      for G in 0 .. 3 loop
+         U (4 * G) := Fours_Low (T (4 * G), T (4 * G + 2));
+         U (4 * G + 1) := Fours_High (T (4 * G), T (4 * G + 2));
+         U (4 * G + 2) := Fours_Low (T (4 * G + 1), T (4 * G + 3));
+         U (4 * G + 3) := Fours_High (T (4 * G + 1), T (4 * G + 3));
+      end loop;
+      for E in 0 .. 3 loop
+         Ab_Lo := Quarters (U (E), U (4 + E), EVEN, Zerof, 16#FFFF#);
+         Ab_Hi := Quarters (U (E), U (4 + E), ODD, Zerof, 16#FFFF#);
+         Cd_Lo := Quarters (U (8 + E), U (12 + E), EVEN, Zerof, 16#FFFF#);
+         Cd_Hi := Quarters (U (8 + E), U (12 + E), ODD, Zerof, 16#FFFF#);
+         R (E) := Quarters (Ab_Lo, Cd_Lo, EVEN, Zerof, 16#FFFF#);
+         R (4 + E) := Quarters (Ab_Hi, Cd_Hi, EVEN, Zerof, 16#FFFF#);
+         R (8 + E) := Quarters (Ab_Lo, Cd_Lo, ODD, Zerof, 16#FFFF#);
+         R (12 + E) := Quarters (Ab_Hi, Cd_Hi, ODD, Zerof, 16#FFFF#);
+      end loop;
+   end Transpose16;
+   pragma Inline (Transpose16);
+
+   procedure Vk_Transpose (V : Address; N : I64; T : Address) is
+   begin
+      if N < VK_TILE then  --  tranche incomplète, la dernière d'une table : copie, complétée par des zéros
+         declare
+            Src : Scalars with Import, Address => V;
+            Dst : Scalars with Import, Address => T;
+         begin
+            for K in 0 .. VK_DIM - 1 loop
+               for J in 0 .. VK_TILE - 1 loop
+                  Dst (K * VK_TILE + J) := (if I64 (J) < N then Src (J * VK_DIM + K) else 0.0);
+               end loop;
+            end loop;
+         end;
+         return;
+      end if;
+      declare
+         Src : Registers with Import, Address => V;  --  vecteur J, registre C : 8 * J + C
+         Dst : Registers with Import, Address => T;  --  rangée K, registre I : 4 * K + I
+         R : Reg16;
+      begin
+         for Jb in 0 .. VK_TILE / 16 - 1 loop
+            for Kb in 0 .. VK_DIM / 16 - 1 loop
+               for I in Reg16'Range loop
+                  R (I) := Src (8 * (16 * Jb + I) + Kb);
+               end loop;
+               Transpose16 (R);
+               for D in Reg16'Range loop
+                  Dst (4 * (16 * Kb + D) + Jb) := R (D);
+               end loop;
+            end loop;
+         end loop;
+      end;
+   end Vk_Transpose;
+
+   function Vk_Front return I64 is (4);
+
+   --  Distances d'une requête, puis de quatre menées de front, aux 64 vecteurs de la tranche. Chaque composante d'une
+   --  requête, diffusée dans un registre, multiplie une rangée de T ; quatre registres d'accumulateurs par requête
+   --  sont ses 64 produits scalaires, sans réduction. À quatre requêtes, chaque rangée, lue une fois, sert les quatre.
+   type Row16 is array (0 .. VK_TILE / 16 - 1) of F16;
+   type Vk_Bits is array (0 .. VK_DIM - 1) of I32;         --  une requête, puis quatre, et leurs normes : les bits
+   type Four_Queries is array (0 .. 4 * VK_DIM - 1) of I32;  --  de leurs flottants
+   type Four_Norms is array (0 .. 3) of I32;
+
+   procedure Vk_One (T, Q, Norm, Qn, Dist : Address) is
+      Tl : Registers with Import, Address => T;
+      Qs : Vk_Bits with Import, Address => Q;
+      Nm : Row16 with Import, Address => Norm;
+      Xn : I32 with Import, Address => Qn;
+      D : Row16 with Import, Address => Dist;
+      S : Row16 := [others => Zerof];
+      X : F16;
+   begin
+      for K in 0 .. VK_DIM - 1 loop
+         X := Fill (Qs (K));
+         for I in Row16'Range loop
+            S (I) := Fmadd (X, Tl (4 * K + I), S (I), -1, 4);
+         end loop;
+      end loop;
+      X := Fill (Xn);
+      for I in Row16'Range loop
+         D (I) := Fmadd (Minus_Two, S (I), Addf (X, Nm (I), Zerof, -1, 4), -1, 4);
+      end loop;
+   end Vk_One;
+
+   procedure Vk_Many (T, Q, Norm, Qn, Dist : Address) is
+      Tl : Registers with Import, Address => T;
+      Qs : Four_Queries with Import, Address => Q;
+      Nm : Row16 with Import, Address => Norm;
+      Xn : Four_Norms with Import, Address => Qn;
+      D : Reg16 with Import, Address => Dist;  --  quatre requêtes, quatre registres chacune
+      S : Reg16 := [others => Zerof];
+      T0, T1, T2, T3, X : F16;
+   begin
+      for K in 0 .. VK_DIM - 1 loop
+         T0 := Tl (4 * K);
+         T1 := Tl (4 * K + 1);
+         T2 := Tl (4 * K + 2);
+         T3 := Tl (4 * K + 3);
+         for Z in 0 .. 3 loop
+            X := Fill (Qs (Z * VK_DIM + K));
+            S (4 * Z) := Fmadd (X, T0, S (4 * Z), -1, 4);
+            S (4 * Z + 1) := Fmadd (X, T1, S (4 * Z + 1), -1, 4);
+            S (4 * Z + 2) := Fmadd (X, T2, S (4 * Z + 2), -1, 4);
+            S (4 * Z + 3) := Fmadd (X, T3, S (4 * Z + 3), -1, 4);
+         end loop;
+      end loop;
+      for Z in 0 .. 3 loop
+         X := Fill (Xn (Z));
+         for I in Row16'Range loop
+            D (4 * Z + I) := Fmadd (Minus_Two, S (4 * Z + I), Addf (X, Nm (I), Zerof, -1, 4), -1, 4);
+         end loop;
+      end loop;
+   end Vk_Many;
+
+   --  Masque des distances de la tranche qui ne dépassent pas W : un bit par vecteur.
+   function Vk_Reach (Dist : Address; W : F32) return U64 is
+      D : Row16 with Import, Address => Dist;
+      X : constant F16 := Fill (Bits (W));
+      M : U64 := 0;
+   begin
+      for I in Row16'Range loop
+         M := M or Shift_Left (U64 (Cmpf (D (I), X, LE_OQ, 16#FFFF#, 4)), 16 * I);
+      end loop;
+      return M;
+   end Vk_Reach;
 
    ------------------------------------------------------------------------------------------------ 1. sélection
    --  Masque des valeurs de V (I ..) comprises entre Lo et Hi, parmi celles qui restent.

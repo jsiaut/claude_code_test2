@@ -128,14 +128,17 @@ package body Level is
       end loop;
    end Prefix_Sum;
 
-   ------------------------------------------------------------------------------------------------ produit scalaire
-   --  Seize voies : la composante K va à l'accumulateur K mod 16 ; puis réduction par moitiés. C'est la forme que le
-   --  compilateur vectorise sans avoir le droit de réordonner des additions flottantes.
+   ------------------------------------------------------------------------------------------------ VK
+   --  Produit scalaire, pour les normes. Seize voies : la composante K va à l'accumulateur K mod 16 ; puis réduction
+   --  par moitiés. C'est la forme que le compilateur vectorise sans avoir le droit de réordonner des additions
+   --  flottantes.
    type Vk_Vec is array (0 .. VK_DIM - 1) of F32;
    type Vk_Ptr is access all Vk_Vec;
    function To_Vk is new Ada.Unchecked_Conversion (Address, Vk_Ptr);
 
-   function Dot_Vec (X, Y : Vk_Vec) return F32 is
+   function Dot (A, B : Address) return F32 is
+      X : constant Vk_Ptr := To_Vk (A);
+      Y : constant Vk_Ptr := To_Vk (B);
       S : array (0 .. 15) of F32 := [others => 0.0];
       T : array (0 .. 7) of F32;
       U : array (0 .. 3) of F32;
@@ -154,12 +157,99 @@ package body Level is
          U (J) := T (J) + T (J + 4);
       end loop;
       return (U (0) + U (2)) + (U (1) + U (3));
-   end Dot_Vec;
-   pragma Inline (Dot_Vec);
+   end Dot;
 
-   function Dot (A, B : Address) return F32 is (Dot_Vec (To_Vk (A).all, To_Vk (B).all));
+   --  Tranche transposée (SPEC, 4.9) : la copie va rangée par rangée.
+   type Tile is array (0 .. VK_DIM * VK_TILE - 1) of F32;  --  rangée K, vecteur J : K * VK_TILE + J
+   type Tile_Ptr is access all Tile;
+   function To_Tile is new Ada.Unchecked_Conversion (Address, Tile_Ptr);
+   type Vectors is array (0 .. VK_TILE * VK_DIM - 1) of F32;  --  les vecteurs de la base, à la suite
+   type Vectors_Ptr is access all Vectors;
+   function To_Vectors is new Ada.Unchecked_Conversion (Address, Vectors_Ptr);
 
-   function Dot_Query (Q : Query; B : Address) return F32 is (Dot_Vec (Vk_Vec (Q), To_Vk (B).all));
+   procedure Vk_Transpose (V : Address; N : I64; T : Address) is
+      Src : constant Vectors_Ptr := To_Vectors (V);
+      Dst : constant Tile_Ptr := To_Tile (T);
+   begin
+      for K in 0 .. VK_DIM - 1 loop
+         for J in 0 .. VK_TILE - 1 loop
+            Dst (K * VK_TILE + J) := (if I64 (J) < N then Src (J * VK_DIM + K) else 0.0);
+         end loop;
+      end loop;
+   end Vk_Transpose;
+
+   function Vk_Front return I64 is (2);
+
+   --  Distances d'une requête, puis de deux menées de front, aux VK_TILE vecteurs de la tranche : la composante K de
+   --  la requête multiplie la rangée K, et VK_TILE accumulateurs portent les produits scalaires, sans voies ni
+   --  réduction ; la boucle intérieure se vectorise sans réordonner un seul calcul. À deux requêtes, chaque rangée,
+   --  lue une fois, sert les deux. Les accumulateurs sont des objets locaux, qu'aucun pointeur ne peut désigner.
+   type Row is array (0 .. VK_TILE - 1) of F32;
+   type Row_Ptr is access all Row;
+   function To_Row is new Ada.Unchecked_Conversion (Address, Row_Ptr);
+   type Two_Rows is array (0 .. 2 * VK_TILE - 1) of F32;
+   type Two_Rows_Ptr is access all Two_Rows;
+   function To_Two_Rows is new Ada.Unchecked_Conversion (Address, Two_Rows_Ptr);
+   type Two_Queries is array (0 .. 2 * VK_DIM - 1) of F32;
+   type Two_Queries_Ptr is access all Two_Queries;
+   function To_Two_Queries is new Ada.Unchecked_Conversion (Address, Two_Queries_Ptr);
+   type Two_Norms is array (0 .. 1) of F32;
+   type Two_Norms_Ptr is access all Two_Norms;
+   function To_Two_Norms is new Ada.Unchecked_Conversion (Address, Two_Norms_Ptr);
+
+   procedure Vk_One (T, Q, Norm, Qn, Dist : Address) is
+      Tl : constant Tile_Ptr := To_Tile (T);
+      X : constant Vk_Ptr := To_Vk (Q);
+      Nm : constant Row_Ptr := To_Row (Norm);
+      Xn : constant F32 := To_Two_Norms (Qn) (0);
+      D : constant Row_Ptr := To_Row (Dist);
+      A : Row := [others => 0.0];
+      C : F32;
+   begin
+      for K in 0 .. VK_DIM - 1 loop
+         C := X (K);
+         for J in Row'Range loop
+            A (J) := A (J) + C * Tl (K * VK_TILE + J);
+         end loop;
+      end loop;
+      for J in Row'Range loop
+         D (J) := Xn + Nm (J) - 2.0 * A (J);
+      end loop;
+   end Vk_One;
+
+   procedure Vk_Many (T, Q, Norm, Qn, Dist : Address) is
+      Tl : constant Tile_Ptr := To_Tile (T);
+      X : constant Two_Queries_Ptr := To_Two_Queries (Q);
+      Nm : constant Row_Ptr := To_Row (Norm);
+      Xn : constant Two_Norms := To_Two_Norms (Qn).all;
+      D : constant Two_Rows_Ptr := To_Two_Rows (Dist);
+      A, B : Row := [others => 0.0];
+      C, E : F32;
+   begin
+      for K in 0 .. VK_DIM - 1 loop
+         C := X (K);
+         E := X (VK_DIM + K);
+         for J in Row'Range loop
+            A (J) := A (J) + C * Tl (K * VK_TILE + J);
+            B (J) := B (J) + E * Tl (K * VK_TILE + J);
+         end loop;
+      end loop;
+      for J in Row'Range loop
+         D (J) := Xn (0) + Nm (J) - 2.0 * A (J);
+         D (VK_TILE + J) := Xn (1) + Nm (J) - 2.0 * B (J);
+      end loop;
+   end Vk_Many;
+
+   --  Nombre de distances de la tranche qui ne dépassent pas W.
+   function Vk_Reach (Dist : Address; W : F32) return U64 is
+      D : constant Row_Ptr := To_Row (Dist);
+      C : U32 := 0;
+   begin
+      for J in Row'Range loop
+         C := C + Boolean'Pos (D (J) <= W);
+      end loop;
+      return U64 (C);
+   end Vk_Reach;
 
    ------------------------------------------------------------------------------------------------ sélection
    --  1 si Lo <= V <= Hi, 0 sinon, par l'arithmétique seule : V - Lo et Hi - V, calculés sur 64 bits, sont tous deux

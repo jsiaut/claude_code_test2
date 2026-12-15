@@ -729,11 +729,20 @@ package body Engine is
       --  Deltas : Outp porte les écarts d'un vecteur de N lignes ; il reçoit ses valeurs, la première étant celle
       --  du jalon.
       procedure Prefix_Sum (Outp : in out I32_Vec; N : I64; First : I32);
-      --  Produit scalaire de deux vecteurs de VK, en simple précision, lus à leurs adresses.
+      --  Produit scalaire de deux vecteurs de VK, en simple précision, lus à leurs adresses ; il sert aux normes.
       function Dot (A, B : Address) return F32 with Inline;
-      --  La requête de VK, copiée dans un objet local, et son produit avec un vecteur lu à son adresse.
-      type Query is array (0 .. VK_DIM - 1) of F32 with Alignment => 64;
-      function Dot_Query (Q : Query; B : Address) return F32 with Inline;
+      --  VK, la tranche transposée (SPEC, 4.9). T reçoit les N vecteurs lus en V, composante par composante
+      --  (T (K * VK_TILE + J) : composante K du vecteur J), complétés par des zéros jusqu'à VK_TILE.
+      procedure Vk_Transpose (V : Address; N : I64; T : Address);
+      --  Requêtes menées de front devant une tranche : 2 au niveau portable, 4 au niveau spécialisé.
+      function Vk_Front return I64 with Inline;
+      --  Distances d'une requête, puis de Vk_Front requêtes qui se suivent, aux VK_TILE vecteurs de la tranche T :
+      --  Q les requêtes, Qn leurs normes, Norm celles des vecteurs ; Dist reçoit VK_TILE distances par requête.
+      procedure Vk_One (T, Q, Norm, Qn, Dist : Address);
+      procedure Vk_Many (T, Q, Norm, Qn, Dist : Address);
+      --  Distances d'une tranche qui ne dépassent pas W : leur nombre au niveau portable, leur masque (un bit par
+      --  vecteur) au niveau spécialisé ; zéro quand il n'y en a aucune.
+      function Vk_Reach (Dist : Address; W : F32) return U64 with Inline;
       --  Positions (Base + I) des valeurs V (I) comprises entre Lo et Hi, bornes comprises ; sans branchement.
       function Sel_Between (V : I32_Vec; N : I64; Lo, Hi : I32; Base : I64; Pos : in out I32_Vec) return I64;
       --  Parmi N entrées (position, charge) : garde celles dont la valeur V (I) est entre Lo et Hi.
@@ -2340,10 +2349,10 @@ package body Engine is
 
    --  ================================================================================================ VK
    --  Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours
-   --  exhaustif de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs,
-   --  pour chaque requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du
-   --  vecteur - 2 x produit. Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance,
-   --  identifiant).
+   --  exhaustif de la base. Par tranche de VK_TILE vecteurs de base : leurs normes, la tranche transposée (SPEC,
+   --  4.9), puis, pour Vk_Front requêtes à la fois, leurs distances aux vecteurs de la tranche (norme de la requête
+   --  + norme du vecteur - 2 x produit). Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par
+   --  (distance, identifiant). La transposition, les distances et leur filtre sont du niveau.
    type Near is record
       D : F32;
       Id : I32;
@@ -2379,39 +2388,53 @@ package body Engine is
    function Vk_Vector (C : Col; Row : I64) return Address is
      (C.Data (0)'Address + Storage_Offset (4 * VK_DIM * Row)) with Inline;
 
-   --  Une requête devant une tranche de N vecteurs, dont le premier a l'identifiant Id0 ; O : ses dix meilleurs.
-   --  Le langage n'a pas de quoi dire que deux adresses ne se recouvrent pas : la requête est copiée dans un objet
-   --  local, qu'aucun pointeur ne peut désigner, et le compilateur la garde dans des registres d'un vecteur à l'autre
-   --  (lue par son adresse, elle est relue après chaque écriture possible dans les dix meilleurs).
-   procedure Vk_Query_Tile
-     (X : Address; Xn : F32; V : Address; Norm : F32_Ptr; T, N : I64; Id0 : I32; Best : Near_Ptr; O : I64) is
-      type Query_Ptr is access all Level.Query;
-      function To_Query is new Ada.Unchecked_Conversion (Address, Query_Ptr);
-      Q : constant Level.Query := To_Query (X).all;
-      D : F32;
+   --  Les distances d'une requête aux N vecteurs d'une tranche, dont le premier a l'identifiant Id0, devant ses dix
+   --  meilleurs, qui commencent en O. Si toutes dépassent celle du dixième, rien à faire : Vk_Reach rend zéro. Sinon
+   --  elles sont présentées dans l'ordre des identifiants, comme si les vecteurs étaient venus un par un : toutes au
+   --  niveau portable, celles du masque au niveau spécialisé.
+   procedure Vk_Offer (Dist : F32_Ptr; P, N : I64; Id0 : I32; Best : Near_Ptr; O : I64) is
+      M : U64 := Level.Vk_Reach (Dist (P)'Address, Best (O + VK_K - 1).D);
+      I : I64;
       Id : I32;
    begin
-      for I in 0 .. N - 1 loop
-         D := Xn + Norm (T + I) - 2.0 * Level.Dot_Query (Q, V + Storage_Offset (4 * VK_DIM * I));
-         Id := Id0 + I32 (I);
-         if D <= Best (O + VK_K - 1).D then  --  presque toujours faux : le test complet n'est fait qu'ensuite
-            if Near_Before (D, Id, Best (O + VK_K - 1)) then
-               Near_Insert (Best, O, D, Id);
-            end if;
+      if M = 0 then
+         return;
+      end if;
+      if Level.Special then
+         if N < 64 then
+            M := M and (Shift_Left (U64'(1), Natural (N)) - 1);
          end if;
-      end loop;
-   end Vk_Query_Tile;
+         while M /= 0 loop
+            I := I64 (Ctz (M));
+            Id := Id0 + I32 (I);
+            if Near_Before (Dist (P + I), Id, Best (O + VK_K - 1)) then
+               Near_Insert (Best, O, Dist (P + I), Id);
+            end if;
+            M := M and (M - 1);
+         end loop;
+      else
+         for J in 0 .. N - 1 loop
+            Id := Id0 + I32 (J);
+            if Near_Before (Dist (P + J), Id, Best (O + VK_K - 1)) then
+               Near_Insert (Best, O, Dist (P + J), Id);
+            end if;
+         end loop;
+      end if;
+   end Vk_Offer;
 
    procedure Vk_Task (Tid : Natural) is
       Mine : constant I64 := I64 (Tid) * Vk_Nq * VK_K;
-      Norm : constant F32_Ptr := To_F32 (Arena_Alloc (Arenas (Tid), 4 * VEC));
+      Front : constant I64 := Level.Vk_Front;
+      Norm : constant F32_Ptr := To_F32 (Arena_Alloc (Arenas (Tid), 4 * VK_TILE));
+      Tile : constant Address := Arena_Alloc (Arenas (Tid), 4 * VK_DIM * VK_TILE);  --  la tranche transposée : 32 Kio
+      Dist : constant F32_Ptr := To_F32 (Arena_Alloc (Arenas (Tid), 4 * VK_TILE * Front));
       Best : constant Near_Ptr := Vk_Best;  --  copies locales : le compilateur ne relit pas ces globales à chaque tour
       Qn : constant F32_Ptr := Vk_Qn;
       Nq : constant I64 := Vk_Nq;
       Bv : constant Address := Vk_Vector (Vk_Base, 0);
       Qv : constant Address := Vk_Vector (Vk_Query, 0);
-      M, Row, N, T, Te : I64;
-      V : Address;
+      M, Row, N, T, Tn, Q : I64;
+      V, X : Address;
    begin
       for I in Mine .. Mine + Nq * VK_K - 1 loop
          Best (I) := No_Near;
@@ -2421,17 +2444,33 @@ package body Engine is
          exit when M < 0;
          Row := M * VEC;
          N := I64'Min (Vk_Base.Nrows - Row, VEC);
-         for I in 0 .. N - 1 loop
-            V := Bv + Storage_Offset (4 * VK_DIM * (Row + I));
-            Norm (I) := Dot (V, V);
-         end loop;
          T := 0;
          while T < N loop  --  tranche de vecteurs qui tient dans le cache de premier niveau
-            Te := I64'Min (T + VK_TILE, N);
-            for Q in 0 .. Nq - 1 loop
-               Vk_Query_Tile
-                 (Qv + Storage_Offset (4 * VK_DIM * Q), Qn (Q), Bv + Storage_Offset (4 * VK_DIM * (Row + T)),
-                  Norm, T, Te - T, I32 (Row + T), Best, Mine + Q * VK_K);
+            Tn := I64'Min (VK_TILE, N - T);
+            V := Bv + Storage_Offset (4 * VK_DIM * (Row + T));
+            for I in 0 .. I64'(VK_TILE - 1) loop  --  normes : chaque vecteur avec lui-même ; au-delà de Tn, zéro
+               if I < Tn then
+                  X := V + Storage_Offset (4 * VK_DIM * I);
+                  Norm (I) := Dot (X, X);
+               else
+                  Norm (I) := 0.0;
+               end if;
+            end loop;
+            Level.Vk_Transpose (V, Tn, Tile);
+            Q := 0;
+            while Q + Front <= Nq loop
+               X := Qv + Storage_Offset (4 * VK_DIM * Q);
+               Level.Vk_Many (Tile, X, Norm (0)'Address, Qn (Q)'Address, Dist (0)'Address);
+               for Z in 0 .. Front - 1 loop
+                  Vk_Offer (Dist, Z * VK_TILE, Tn, I32 (Row + T), Best, Mine + (Q + Z) * VK_K);
+               end loop;
+               Q := Q + Front;
+            end loop;
+            while Q < Nq loop
+               X := Qv + Storage_Offset (4 * VK_DIM * Q);
+               Level.Vk_One (Tile, X, Norm (0)'Address, Qn (Q)'Address, Dist (0)'Address);
+               Vk_Offer (Dist, 0, Tn, I32 (Row + T), Best, Mine + Q * VK_K);
+               Q := Q + 1;
             end loop;
             T := T + VK_TILE;
          end loop;
