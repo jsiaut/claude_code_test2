@@ -1951,10 +1951,11 @@ c20Open env = do
 
 -- ================================================================================================ VK
 -- Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
--- de la base. Morceaux de vec vecteurs de base : leurs normes, puis, par tranche de vkTile vecteurs, pour chaque
--- requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
--- Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant) : dix couples de
--- 8 octets, un flottant puis un entier de 32 bits.
+-- de la base. Par tranche de vkTile vecteurs de base : leurs normes, la tranche transposée (SPEC, 4.9), puis, pour
+-- vkFront requêtes à la fois, leurs distances aux vecteurs de la tranche (norme de la requête + norme du vecteur -
+-- 2 x produit). Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant) :
+-- dix couples de 8 octets, un flottant puis un entier de 32 bits. La transposition, les distances et leur filtre sont
+-- du niveau.
 
 -- Le couple (d, ident) précède-t-il le couple de rang j du tableau b ?
 nearBefore :: Float -> Int32 -> P -> Int -> IO Bool
@@ -1995,30 +1996,45 @@ vkOpen env = do
   let task tid = do
         let mine = best `plusPtr` (8 * vkK * nq * tid) :: P
         nearClear mine (nq * vkK)
-        norm <- castPtr <$> arenaAlloc (arenaOf env tid) (4 * vec) :: IO (Ptr Float)
+        norm <- castPtr <$> arenaAlloc (arenaOf env tid) (4 * vkTile) :: IO (Ptr Float)
+        tile <- castPtr <$> arenaAlloc (arenaOf env tid) (4 * vkDim * vkTile) :: IO (Ptr Float)  -- la tranche : 32 Kio
+        dist <- castPtr <$> arenaAlloc (arenaOf env tid) (4 * vkFront * vkTile) :: IO (Ptr Float)
+        -- Les distances d'une requête aux tn vecteurs d'une tranche, dont le premier a l'identifiant ident0, devant ses
+        -- dix meilleurs. Si le niveau sait qu'aucune n'atteint celle du dixième, rien à faire ; sinon elles sont
+        -- présentées dans l'ordre des identifiants, comme si les vecteurs étaient venus un par un.
+        let offer :: Ptr Float -> Int -> Int32 -> P -> IO ()
+            offer d tn ident0 b = do
+              w <- peekByteOff b (8 * (vkK - 1)) :: IO Float
+              close <- vkClose d w
+              when close $ forN tn $ \i -> do
+                x <- peekElemOff d i
+                let ident = ident0 + fromIntegral i
+                before <- nearBefore x ident b (vkK - 1)
+                when before (nearInsert b x ident)
         forMorsels env $ \m -> do
           let row = m * vec
               n = min (nb - row) vec
-              v = vector bv row
-          forN n (\i -> let a = vector v i in pokeElemOff norm i (dot a a))
-          let tiles !t
+              tiles !t
                 | t >= n = return ()
                 | otherwise = do  -- tranche de vecteurs qui tient dans le cache de premier niveau
-                    let te = min (t + vkTile) n
-                    forN nq $ \q -> do
-                      xn <- peekElemOff qn q
-                      let x = vector qv q
-                          b = mine `plusPtr` (8 * vkK * q) :: P
-                          go !i
-                            | i >= te = return ()
-                            | otherwise = do
-                                ni <- peekElemOff norm i
-                                let d = xn + ni - 2 * dot x (vector v i)
-                                    ident = fromIntegral (row + i) :: Int32
-                                before <- nearBefore d ident b (vkK - 1)
-                                when before (nearInsert b d ident)
-                                go (i + 1)
-                      go t
+                    let tn = min vkTile (n - t)
+                        v = vector bv (row + t)
+                        ident0 = fromIntegral (row + t) :: Int32
+                    -- normes : chaque vecteur avec lui-même ; une tranche incomplète : celles des zéros
+                    forN vkTile (\i -> pokeElemOff norm i (if i < tn then let a = vector v i in dot a a else 0))
+                    vkTranspose v tn tile
+                    let fronts !q
+                          | q + vkFront <= nq = do
+                              vkMany tile (vector qv q) norm (qn `plusPtr` (4 * q)) dist
+                              forN vkFront $ \z ->
+                                offer (dist `plusPtr` (4 * vkTile * z)) tn ident0 (mine `plusPtr` (8 * vkK * (q + z)))
+                              fronts (q + vkFront)
+                          | q < nq = do
+                              vkOne tile (vector qv q) norm (qn `plusPtr` (4 * q)) dist
+                              offer dist tn ident0 (mine `plusPtr` (8 * vkK * q))
+                              fronts (q + 1)
+                          | otherwise = return ()
+                    fronts 0
                     tiles (t + vkTile)
           tiles 0
   return $ do
