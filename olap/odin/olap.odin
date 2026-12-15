@@ -2180,10 +2180,11 @@ c20_run :: proc "contextless" () {
 
 // ================================================================================================ VK
 // Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
-// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
-// requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
-// Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant). Les produits
-// d'une tranche passent par Dots, du niveau : annoncés (dots_prepare), puis demandés un à un (dots_at).
+// de la base. Morceaux de VEC vecteurs de base, par tranches de VK_TILE vecteurs : les normes de la tranche, puis la
+// tranche, transposée une fois (SPEC, 4.9), et les distances de chaque requête à ses vecteurs : norme de la requête +
+// norme du vecteur - 2 x produit. Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par
+// (distance, identifiant). Les normes passent par Dots, du niveau : produits annoncés (dots_prepare), puis demandés
+// un à un (dots_at).
 Near :: struct {
 	d:  f32,
 	id: i32,
@@ -2217,23 +2218,30 @@ near_clear :: proc "contextless" (b: [^]Near, n: int) {
 	}
 }
 
-// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id. Les quatre pointeurs sont
-// déclarés sans recouvrement : le compilateur peut alors garder la requête dans des registres d'un vecteur à l'autre
-// (sans cela, toute écriture dans les dix meilleurs l'oblige à la relire).
-vk_tile :: #force_inline proc "contextless" (
-	#no_alias x: [^]f32,
-	xn: f32,
-	#no_alias v, norm: [^]f32,
-	n: int,
-	id: i32,
-	#no_alias b: [^]Near,
-) {
-	dots: Dots = ---
-	dots_prepare(&dots, x, 0, v, n)
-	for i in 0 ..< n {
-		d := xn + norm[i] - 2 * dots_at(&dots, i)
-		if near_before(d, id + i32(i), &b[VK_K - 1]) {
-			near_insert(b, d, id + i32(i))
+// Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id, devant ses dix
+// meilleurs. Si toutes dépassent celle du dixième, rien à faire : un compte au niveau portable, le masque d'une
+// comparaison au niveau spécialisé. Sinon elles sont présentées dans l'ordre des identifiants, comme si les vecteurs
+// étaient venus un par un.
+vk_offer :: #force_inline proc "contextless" (#no_alias dist: [^]f32, n: int, id: i32, #no_alias b: [^]Near) {
+	when SPECIAL {
+		m := vk_mask(dist, b[VK_K - 1].d)
+		if n < 64 {
+			m &= (u64(1) << uint(n)) - 1
+		}
+		for ; m != 0; m &= m - 1 {
+			i := int(intrinsics.count_trailing_zeros(m))
+			if near_before(dist[i], id + i32(i), &b[VK_K - 1]) {
+				near_insert(b, dist[i], id + i32(i))
+			}
+		}
+	} else {
+		if vk_reach(dist, b[VK_K - 1].d) == 0 {
+			return
+		}
+		for i in 0 ..< n {
+			if near_before(dist[i], id + i32(i), &b[VK_K - 1]) {
+				near_insert(b, dist[i], id + i32(i))
+			}
 		}
 	}
 }
@@ -2242,6 +2250,8 @@ vk_task :: proc "contextless" (tid: int) {
 	best := vk.best[tid * vk.nq * VK_K:]
 	near_clear(best, vk.nq * VK_K)
 	norm: [VK_TILE]f32 = ---
+	tile: [VK_DIM * VK_TILE]f32 = --- // la tranche transposée : 32 Kio
+	dist: [VK_FRONT * VK_TILE]f32 = ---
 	dots: Dots = ---
 	for {
 		m := take(&vk.ctr)
@@ -2253,12 +2263,25 @@ vk_task :: proc "contextless" (tid: int) {
 		for t := 0; t < n; t += VK_TILE { // tranche de vecteurs qui tient dans le cache de premier niveau
 			tn := min(n - t, VK_TILE)
 			v := vk.bv[(row + t) * VK_DIM:]
+			id := i32(row + t)
 			dots_prepare(&dots, v, VK_DIM, v, tn) // normes : chaque vecteur avec lui-même
 			for i in 0 ..< tn {
 				norm[i] = dots_at(&dots, i)
 			}
-			for q in 0 ..< vk.nq {
-				vk_tile(vk.qv[q * VK_DIM:], vk.qn[q], v, &norm[0], tn, i32(row + t), best[q * VK_K:])
+			for i in tn ..< VK_TILE { // tranche incomplète : normes des zéros
+				norm[i] = 0
+			}
+			vk_transpose(v, tn, &tile[0])
+			q := 0
+			for ; q + VK_FRONT <= vk.nq; q += VK_FRONT {
+				vk_front(&tile[0], vk.qv[q * VK_DIM:], &norm[0], vk.qn[q:], &dist[0])
+				for z in 0 ..< VK_FRONT {
+					vk_offer(&dist[z * VK_TILE], tn, id, best[(q + z) * VK_K:])
+				}
+			}
+			for ; q < vk.nq; q += 1 {
+				vk_one(&tile[0], vk.qv[q * VK_DIM:], &norm[0], vk.qn[q:], &dist[0])
+				vk_offer(&dist[0], tn, id, best[q * VK_K:])
 			}
 		}
 	}

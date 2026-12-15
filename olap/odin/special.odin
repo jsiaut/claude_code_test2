@@ -7,7 +7,8 @@
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
 //   5. préchargement des cases et des octets à venir (dans olap.odin, sous SPECIAL) ;
-//   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   6. VK : produit scalaire à seize voies dans un registre, multiplication et addition fusionnées (les normes) ;
+//      tranche transposée dans les registres, quatre requêtes de front, candidates par le masque d'une comparaison ;
 //   7. somme préfixe des deltas : seize valeurs à la fois, par additions du registre décalé.
 //
 // Tout est écrit avec les vecteurs du langage (#simd[N]T, core:simd) et ses intrinsèques (compression, écriture non
@@ -149,7 +150,7 @@ when SPECIAL {
 		}
 	}
 
-	// ------------------------------------------------------------------------------------------------ 6. produit scalaire
+	// ------------------------------------------------------------------------------------------------ 6. VK
 	dot :: #force_inline proc "contextless" (a, b: [^]f32) -> f32 {
 		s: F16
 		for k := 0; k < VK_DIM; k += 16 {
@@ -172,6 +173,108 @@ when SPECIAL {
 
 	dots_at :: #force_inline proc "contextless" (d: ^Dots, i: int) -> f32 {
 		return dot(d.a[i * d.astep:], d.b[i * VK_DIM:])
+	}
+
+	// Tranche transposée (SPEC, 4.9) : t porte les 64 vecteurs d'une tranche composante par composante, quatre
+	// registres par ligne. Seize vecteurs sur seize composantes se transposent dans les registres : voies entrelacées
+	// par paires, puis par quatre, puis quarts de registre échangés.
+	VK_FRONT :: 4 // requêtes menées de front devant une tranche
+
+	transpose16 :: #force_inline proc "contextless" (r: ^[16]F16) {
+		t, u: [16]F16 = ---, ---
+		for i := 0; i < 16; i += 2 {
+			t[i] = simd.shuffle(r[i], r[i + 1], 0, 16, 1, 17, 4, 20, 5, 21, 8, 24, 9, 25, 12, 28, 13, 29)
+			t[i + 1] = simd.shuffle(r[i], r[i + 1], 2, 18, 3, 19, 6, 22, 7, 23, 10, 26, 11, 27, 14, 30, 15, 31)
+		}
+		for i := 0; i < 16; i += 4 {
+			u[i] = simd.shuffle(t[i], t[i + 2], 0, 1, 16, 17, 4, 5, 20, 21, 8, 9, 24, 25, 12, 13, 28, 29)
+			u[i + 1] = simd.shuffle(t[i], t[i + 2], 2, 3, 18, 19, 6, 7, 22, 23, 10, 11, 26, 27, 14, 15, 30, 31)
+			u[i + 2] = simd.shuffle(t[i + 1], t[i + 3], 0, 1, 16, 17, 4, 5, 20, 21, 8, 9, 24, 25, 12, 13, 28, 29)
+			u[i + 3] = simd.shuffle(t[i + 1], t[i + 3], 2, 3, 18, 19, 6, 7, 22, 23, 10, 11, 26, 27, 14, 15, 30, 31)
+		}
+		for e in 0 ..< 4 {
+			ab_lo := simd.shuffle(u[e], u[4 + e], 0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27)
+			ab_hi := simd.shuffle(u[e], u[4 + e], 4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31)
+			cd_lo := simd.shuffle(u[8 + e], u[12 + e], 0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27)
+			cd_hi := simd.shuffle(u[8 + e], u[12 + e], 4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31)
+			r[e] = simd.shuffle(ab_lo, cd_lo, 0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27)
+			r[4 + e] = simd.shuffle(ab_hi, cd_hi, 0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27)
+			r[8 + e] = simd.shuffle(ab_lo, cd_lo, 4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31)
+			r[12 + e] = simd.shuffle(ab_hi, cd_hi, 4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31)
+		}
+	}
+
+	vk_transpose :: proc "contextless" (v: [^]f32, n: int, t: [^]f32) {
+		if n < VK_TILE { // tranche incomplète, la dernière d'une table : copie, complétée par des zéros
+			for k in 0 ..< VK_DIM {
+				for j in 0 ..< VK_TILE {
+					t[k * VK_TILE + j] = v[j * VK_DIM + k] if j < n else 0
+				}
+			}
+			return
+		}
+		for jb := 0; jb < VK_TILE; jb += 16 {
+			for kb := 0; kb < VK_DIM; kb += 16 {
+				r: [16]F16 = ---
+				for i in 0 ..< 16 {
+					r[i] = load(F16, &v[(jb + i) * VK_DIM + kb])
+				}
+				transpose16(&r)
+				for d in 0 ..< 16 {
+					intrinsics.unaligned_store((^F16)(&t[(kb + d) * VK_TILE + jb]), r[d])
+				}
+			}
+		}
+	}
+
+	// Distances d'une requête, puis de quatre menées de front, aux 64 vecteurs de la tranche. Chaque composante d'une
+	// requête, diffusée dans un registre, multiplie une ligne de t ; quatre registres d'accumulateurs par requête sont
+	// ses 64 produits scalaires, sans réduction. À quatre requêtes, chaque ligne, lue une fois, sert les quatre.
+	vk_one :: proc "contextless" (t, q, norm, qn, dist: [^]f32) {
+		s: [4]F16
+		for k in 0 ..< VK_DIM {
+			x := F16(q[k])
+			for i in 0 ..< 4 {
+				s[i] = simd.fused_mul_add(x, load(F16, &t[k * VK_TILE + 16 * i]), s[i])
+			}
+		}
+		two, n := F16(-2), F16(qn[0])
+		for i in 0 ..< 4 {
+			d := simd.fused_mul_add(two, s[i], n + load(F16, &norm[16 * i]))
+			intrinsics.unaligned_store((^F16)(&dist[16 * i]), d)
+		}
+	}
+
+	vk_front :: proc "contextless" (t, q, norm, qn, dist: [^]f32) {
+		s: [16]F16
+		for k in 0 ..< VK_DIM {
+			t0, t1 := load(F16, &t[k * VK_TILE]), load(F16, &t[k * VK_TILE + 16])
+			t2, t3 := load(F16, &t[k * VK_TILE + 32]), load(F16, &t[k * VK_TILE + 48])
+			#unroll for z in 0 ..< 4 {
+				x := F16(q[z * VK_DIM + k])
+				s[4 * z] = simd.fused_mul_add(x, t0, s[4 * z])
+				s[4 * z + 1] = simd.fused_mul_add(x, t1, s[4 * z + 1])
+				s[4 * z + 2] = simd.fused_mul_add(x, t2, s[4 * z + 2])
+				s[4 * z + 3] = simd.fused_mul_add(x, t3, s[4 * z + 3])
+			}
+		}
+		two := F16(-2)
+		for z in 0 ..< 4 {
+			n := F16(qn[z])
+			for i in 0 ..< 4 {
+				d := simd.fused_mul_add(two, s[4 * z + i], n + load(F16, &norm[16 * i]))
+				intrinsics.unaligned_store((^F16)(&dist[z * VK_TILE + 16 * i]), d)
+			}
+		}
+	}
+
+	// Masque des distances de la tranche qui ne dépassent pas w : un bit par vecteur.
+	vk_mask :: #force_inline proc "contextless" (dist: [^]f32, w: f32) -> (m: u64) {
+		x := F16(w)
+		for i in 0 ..< 4 {
+			m |= u64(transmute(u16)simd.extract_msbs(simd.lanes_le(load(F16, &dist[16 * i]), x))) << uint(16 * i)
+		}
+		return
 	}
 
 	// ------------------------------------------------------------------------------------------------ 1. sélection

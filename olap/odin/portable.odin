@@ -71,6 +71,58 @@ when !SPECIAL {
 		return s[0]
 	}
 
+	// Tranche transposée de VK (SPEC, 4.9) : t porte les VK_TILE vecteurs d'une tranche composante par composante, la
+	// ligne k étant la composante k des vecteurs. Une tranche de n vecteurs seulement est complétée par des zéros. La
+	// copie va ligne par ligne, écritures à la suite, comme dans la référence.
+	VK_FRONT :: 2 // requêtes menées de front devant une tranche
+
+	vk_transpose :: proc "contextless" (#no_alias v: [^]f32, n: int, #no_alias t: [^]f32) {
+		for k in 0 ..< VK_DIM {
+			for j in 0 ..< VK_TILE {
+				t[k * VK_TILE + j] = v[j * VK_DIM + k] if j < n else 0
+			}
+		}
+	}
+
+	// Distances d'une requête, puis de deux menées de front, aux vecteurs de la tranche. Chaque composante de la
+	// requête multiplie une ligne de t ; les accumulateurs sont les produits scalaires : ni voies ni réduction, et la
+	// boucle sur j se vectorise sans réordonner d'additions. À deux requêtes, chaque ligne, lue une fois, sert les deux.
+	vk_one :: proc "contextless" (#no_alias t, q, norm, qn, dist: [^]f32) {
+		a: [VK_TILE]f32
+		for k in 0 ..< VK_DIM {
+			x := q[k]
+			for j in 0 ..< VK_TILE {
+				a[j] = intrinsics.fused_mul_add(x, t[k * VK_TILE + j], a[j])
+			}
+		}
+		for j in 0 ..< VK_TILE {
+			dist[j] = qn[0] + norm[j] - 2 * a[j]
+		}
+	}
+
+	vk_front :: proc "contextless" (#no_alias t, q, norm, qn, dist: [^]f32) {
+		a, b: [VK_TILE]f32
+		for k in 0 ..< VK_DIM {
+			x, y := q[k], q[VK_DIM + k]
+			for j in 0 ..< VK_TILE {
+				a[j] = intrinsics.fused_mul_add(x, t[k * VK_TILE + j], a[j])
+				b[j] = intrinsics.fused_mul_add(y, t[k * VK_TILE + j], b[j])
+			}
+		}
+		for j in 0 ..< VK_TILE {
+			dist[j] = qn[0] + norm[j] - 2 * a[j]
+			dist[VK_TILE + j] = qn[1] + norm[j] - 2 * b[j]
+		}
+	}
+
+	// Nombre de distances de la tranche qui ne dépassent pas w : nul presque toujours, et la boucle se vectorise.
+	vk_reach :: #force_inline proc "contextless" (dist: [^]f32, w: f32) -> (c: u32) {
+		for j in 0 ..< VK_TILE {
+			c += u32(dist[j] <= w)
+		}
+		return
+	}
+
 	// Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.
 	sel_between :: #force_inline proc "contextless" (v: [^]i32, n: u32, lo, hi: i32, base: u32, pos: [^]i32) -> u32 {
 		k: u32 = 0
