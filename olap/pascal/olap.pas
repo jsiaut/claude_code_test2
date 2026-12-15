@@ -23,6 +23,7 @@ const
   VK_DIM = 128;               { VK : composantes d'un vecteur }
   VK_K = 10;                  { VK : voisins gardés }
   VK_TILE = 64;               { VK : vecteurs d'une tranche }
+  VK_FRONT = 2;               { VK : requêtes menées de front devant une tranche }
   NPART = 1 shl PBITS;        { partitions des grandes tables }
   MAXT = 64;                  { fils au plus }
   ARENA_BLOCK = 32 shl 20;    { octets d'un bloc d'arène }
@@ -2748,9 +2749,9 @@ end;
 
 { ================================================================================================ VK }
 { Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
-  de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
-  requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
-  Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant). }
+  de la base. Par tranche de VK_TILE vecteurs de base : leurs normes, la tranche transposée (SPEC, 4.9), puis, pour
+  VK_FRONT requêtes à la fois, leurs distances aux vecteurs de la tranche (norme de la requête + norme du vecteur -
+  2 x produit). Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant). }
 type
   TNear = record
     d: Single;
@@ -2770,9 +2771,9 @@ var
 {$PUSH}{$OPTIMIZATION FASTMATH}
 
 { Les seize voies du produit scalaire de a et b, en simple précision, écrites à l : la composante k va à la voie
-  k mod 16. Le produit est en deux temps, comme en D, Odin, Swift ou Chapel : écrites en mémoire, les seize voies
-  donnent au vectoriseur de LLVM de quoi les assembler ; rendues par une somme, il ne les assemble que deux par deux.
-  La multiplication et l'addition sont fusionnées par FMASingle, l'opération de la bibliothèque du langage. }
+  k mod 16. Le produit, qui sert aux normes, est en deux temps : écrites en mémoire, les seize voies donnent au
+  vectoriseur de LLVM de quoi les assembler ; rendues par une somme, il ne les assemble que deux par deux. La
+  multiplication et l'addition sont fusionnées par FMASingle, l'opération de la bibliothèque du langage. }
 procedure DotLanes(l, a, b: PF32); inline;
 var
   s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15: Single;
@@ -2812,7 +2813,7 @@ begin
     + (((l[1] + l[9]) + (l[5] + l[13])) + ((l[3] + l[11]) + (l[7] + l[15])));
 end;
 
-{ Produit scalaire de deux vecteurs : pour les normes, hors de la boucle chaude. }
+{ Produit scalaire de deux vecteurs. }
 function Dot(a, b: PF32): Single;
 var
   l: array[0..15] of Single;
@@ -2851,19 +2852,109 @@ begin
   end;
 end;
 
+{ Tranche transposée : t porte les VK_TILE vecteurs d'une tranche composante par composante (t[k * VK_TILE + j] =
+  composante k du vecteur j), une tranche incomplète complétée par des zéros. La copie va rangée par rangée. }
+procedure VkTranspose(v: PF32; n: Int32; t: PF32);
+var
+  j, k: Int32;
+begin
+  for k := 0 to VK_DIM - 1 do
+    for j := 0 to VK_TILE - 1 do
+      if j < n then
+        t[k * VK_TILE + j] := v[j * VK_DIM + k]
+      else
+        t[k * VK_TILE + j] := 0;
+end;
+
+{ Distances d'une requête, puis de deux menées de front, aux VK_TILE vecteurs de la tranche : la composante k de la
+  requête multiplie la rangée k, et VK_TILE accumulateurs portent les produits scalaires, sans voies ni réduction ;
+  la boucle intérieure se vectorise sans réordonner un seul calcul. À deux requêtes, chaque rangée, lue une fois,
+  sert les deux. Les accumulateurs sont des tableaux locaux : le compilateur sait qu'ils ne recouvrent rien (le
+  langage n'a pas d'attribut de non-recouvrement). }
+procedure VkOne(t, q, norm, qn, dist: PF32);
+var
+  a: array[0..VK_TILE - 1] of Single;
+  r: PF32;
+  x, n: Single;
+  j, k: Int32;
+begin
+  for j := 0 to VK_TILE - 1 do
+    a[j] := 0;
+  for k := 0 to VK_DIM - 1 do
+  begin
+    x := q[k];
+    r := t + k * VK_TILE;
+    for j := 0 to VK_TILE - 1 do
+      a[j] := FMASingle(x, r[j], a[j]);
+  end;
+  n := qn[0];
+  for j := 0 to VK_TILE - 1 do
+    dist[j] := n + norm[j] - 2.0 * a[j];
+end;
+
+procedure VkFront(t, q, norm, qn, dist: PF32);
+var
+  a, b: array[0..VK_TILE - 1] of Single;
+  r: PF32;
+  x, y, n0, n1: Single;
+  j, k: Int32;
+begin
+  for j := 0 to VK_TILE - 1 do
+  begin
+    a[j] := 0;
+    b[j] := 0;
+  end;
+  for k := 0 to VK_DIM - 1 do
+  begin
+    x := q[k];
+    y := q[VK_DIM + k];
+    r := t + k * VK_TILE;
+    for j := 0 to VK_TILE - 1 do
+    begin
+      a[j] := FMASingle(x, r[j], a[j]);
+      b[j] := FMASingle(y, r[j], b[j]);
+    end;
+  end;
+  n0 := qn[0];
+  n1 := qn[1];
+  for j := 0 to VK_TILE - 1 do
+  begin
+    dist[j] := n0 + norm[j] - 2.0 * a[j];
+    dist[VK_TILE + j] := n1 + norm[j] - 2.0 * b[j];
+  end;
+end;
+
+{ Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id0, devant ses dix
+  meilleurs. Si toutes dépassent celle du dixième, rien à faire : un compte le dit. Sinon elles sont présentées dans
+  l'ordre des identifiants, comme si les vecteurs étaient venus un par un. }
+procedure VkOffer(dist: PF32; n, id0: Int32; b: PNear);
+var
+  w: Single;
+  c, i: Int32;
+begin
+  w := b[VK_K - 1].d;
+  c := 0;
+  for i := 0 to VK_TILE - 1 do
+    c := c + Ord(dist[i] <= w);
+  if c = 0 then
+    Exit;
+  for i := 0 to n - 1 do
+    if NearBefore(dist[i], id0 + i, b[VK_K - 1]) then
+      NearInsert(b, dist[i], id0 + i);
+end;
+
 procedure VkTask(tid: Int32);
 var
-  mine, bq: PNear;
-  norm, v, x, lanes: PF32;
+  mine: PNear;
+  norm, tile, dist, v: PF32;
   m, row: Int64;
-  n, t, te, q, i, id: Int32;
-  xn, d: Single;
-  xq: array[0..VK_DIM - 1] of Single;
+  n, t, tn, q, i, z, id: Int32;
 begin
   mine := vk_best + Int64(tid) * vk_nq * VK_K;
   NearClear(mine, vk_nq * VK_K);
-  norm := ArenaAlloc(arena[tid], VEC * SizeOf(Single));
-  lanes := ArenaAlloc(arena[tid], VK_TILE * 16 * SizeOf(Single));
+  norm := ArenaAlloc(arena[tid], VK_TILE * SizeOf(Single));
+  tile := ArenaAlloc(arena[tid], VK_DIM * VK_TILE * SizeOf(Single));  { la tranche transposée : 32 Kio }
+  dist := ArenaAlloc(arena[tid], VK_FRONT * VK_TILE * SizeOf(Single));
   while true do
   begin
     m := Take;
@@ -2874,32 +2965,33 @@ begin
       n := Int64(vk_base.nrows) - row
     else
       n := VEC;
-    v := vk_bv + row * VK_DIM;
-    for i := 0 to n - 1 do
-      norm[i] := Dot(v + i * VK_DIM, v + i * VK_DIM);
     t := 0;
     while t < n do  { tranche de vecteurs qui tient dans le cache de premier niveau }
     begin
-      te := t + VK_TILE;
-      if te > n then
-        te := n;
-      for q := 0 to vk_nq - 1 do
+      tn := n - t;
+      if tn > VK_TILE then
+        tn := VK_TILE;
+      v := vk_bv + (row + t) * VK_DIM;
+      id := row + t;
+      for i := 0 to VK_TILE - 1 do  { normes : chaque vecteur avec lui-même ; tranche incomplète : celles des zéros }
+        if i < tn then
+          norm[i] := Dot(v + i * VK_DIM, v + i * VK_DIM)
+        else
+          norm[i] := 0;
+      VkTranspose(v, tn, tile);
+      q := 0;
+      while q + VK_FRONT <= vk_nq do
       begin
-        { La requête est copiée dans un tableau local : le compilateur sait qu'il ne recouvre rien, et garde ses
-          composantes dans des registres d'un produit à l'autre (le langage n'a pas d'attribut de non-recouvrement). }
-        Move((vk_qv + q * VK_DIM)^, xq, SizeOf(xq));
-        x := @xq[0];
-        xn := vk_qn[q];
-        bq := mine + q * VK_K;
-        for i := t to te - 1 do  { premier temps : les seize voies de chaque produit de la tranche }
-          DotLanes(lanes + (i - t) * 16, x, v + i * VK_DIM);
-        for i := t to te - 1 do  { second temps : leur réduction, puis la comparaison }
-        begin
-          d := xn + norm[i] - 2.0 * LanesSum(lanes + (i - t) * 16);
-          id := row + i;
-          if NearBefore(d, id, bq[VK_K - 1]) then
-            NearInsert(bq, d, id);
-        end;
+        VkFront(tile, vk_qv + q * VK_DIM, norm, vk_qn + q, dist);
+        for z := 0 to VK_FRONT - 1 do
+          VkOffer(dist + z * VK_TILE, tn, id, mine + (q + z) * VK_K);
+        q := q + VK_FRONT;
+      end;
+      while q < vk_nq do
+      begin
+        VkOne(tile, vk_qv + q * VK_DIM, norm, vk_qn + q, dist);
+        VkOffer(dist, tn, id, mine + q * VK_K);
+        Inc(q);
       end;
       t := t + VK_TILE;
     end;
