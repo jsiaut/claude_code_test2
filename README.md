@@ -642,11 +642,11 @@ l'échauffement écarte ; il n'entre pas dans la note.
 | julia | 2558 | 415 | 0 | 18144 | pointeurs bruts : 302 ; fonctions natives : 11 ; bornes non vérifiées : 75 ; IR de LLVM en ligne : 19 | 257 | 4 |
 | mojo | 2485 | 0 | 0 | 16659 | pointeurs non vérifiés : 381 ; adresses entières : 1 ; fonctions du système : 9 ; module privé de l'exécutif : 1 ; intrinsèque de LLVM par son nom, assembleur en ligne : 3 | 87 | 3 |
 | nim | 1984 | 299 | 0 | 16934 | cast : 88 ; addr : 125 ; fonctions importées : 58 ; gcsafe forcé : 20 | 129 | 49 |
-| odin | 2711 | 362 | 0 | 17472 | conversions de pointeurs : 62 ; fonctions du système déclarées : 12 | 91 | 1 |
+| odin | 2703 | 362 | 0 | 17464 | conversions de pointeurs : 62 ; fonctions du système déclarées : 12 | 91 | 1 |
 | oxcaml | 2350 | 385 | 2260 | 21372 | accès par adresse : 252 ; primitives du compilateur : 63 ; fonctions C appelées directement : 7 ; Obj.magic : 2 | 286 | 43 |
 | pascal | 2910 | 0 | 3042 | 15379 | pointeurs (^ et @) : 659 ; fonctions du système : 3 | 0 | 0 |
 | rust | 2547 | 390 | 0 | 19124 | unsafe : 199 ; accès sans borne : 23 ; fonctions du système : 1 | 151 | 151 |
-| swift | 2294 | 366 | 2488 | 19085 | pointeurs non vérifiés : 264 ; mémoire réinterprétée : 57 ; état partagé hors contrôle : 21 ; intrinsèques de clang, module Builtin : 78 | 179 | 76 |
+| swift | 2293 | 366 | 2488 | 19036 | pointeurs non vérifiés : 264 ; mémoire réinterprétée : 57 ; état partagé hors contrôle : 21 ; intrinsèques de clang, module Builtin : 78 | 179 | 76 |
 | zig | 2284 | 2 | 0 | 17389 | conversions de pointeurs : 58 ; appels du système : 9 ; assembleur : 3 | 60 | 3 |
 
 Lignes non vides hors commentaires ; octets du même texte compressé par zlib ; occurrences des constructions qui
@@ -655,8 +655,8 @@ instruction de x86 (`olap/tools/count.py`). Les vingt textes pèsent de 16 à 22
 demande à peu près le même volume de code dans chaque langage, et aucun portage ne se passe d'échappatoire. Le niveau
 spécialisé de Mojo est dans le même fichier que son niveau portable, celui de Zig presque entièrement : la troisième
 colonne ne les compte pas. La mesure est grossière ; elle ne départage que des écarts francs. Ce relevé et le suivant
-décrivent le code du jour, celui d'après la révision de VK (15 décembre) : elle a ajouté 2 767 lignes écrites à la main
-aux 44 616 de la campagne, soit 6 %, dont 1 513 dans les fichiers des niveaux spécialisés.
+décrivent le code du jour, celui d'après la révision de VK (15 décembre) : elle a ajouté 2 758 lignes écrites à la main
+aux 44 616 de la campagne  soit 6 %, dont 1 513 dans les fichiers des niveaux spécialisés.
 
 ### Ce qui se recompilerait pour ARM
 

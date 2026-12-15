@@ -5,15 +5,15 @@
 #   1. analyse : olap/tools/analyze.py recalcule le rapport et l'analyse de la campagne publiée (results/olap_g) et de
 #      celle du 1er décembre (results/olap_f), dont elle est rapprochée ; ils doivent être identiques, à l'octet près,
 #      à ceux du dépôt ;
-#   2. résultats : chaque processus retenu de ces deux campagnes et des dix campagnes à part (results/witness à
-#      results/witness10 ; la dixième ne mesure que VK) a rendu, à chaque exécution, l'empreinte du résultat de
-#      référence de sa requête (olap/expected/full) ;
+#   2. résultats : chaque processus retenu de ces deux campagnes et des onze campagnes à part (results/witness à
+#      results/witness11 ; les deux dernières ne mesurent que VK) a rendu, à chaque exécution, l'empreinte du résultat
+#      de référence de sa requête (olap/expected/full) ;
 #   3. implémentations : chaque répertoire de olap/ qui a un build.sh a sa liste de contrôle (sauf la référence C, que
 #      décrit la spécification) ; le relevé de la taille du code (results/olap_g/code.md) est celui que redonne
 #      olap/tools/count.py, hors la colonne des octets compressés, qui dépend de la bibliothèque zlib que Python lie ;
 #      le relevé ARM (results/olap_g/arm.md), que le garde-fou ne refait pas puisqu'il compile, porte les mêmes comptes
 #      de primitives ;
-#   4. à côté : les tableaux des témoins (witness.md de la campagne publiée et des dix campagnes à part), le
+#   4. à côté : les tableaux des témoins (witness.md de la campagne publiée et des onze campagnes à part), le
 #      rapprochement des deux campagnes (results/olap_g/compare.md) et les campagnes réunies (results/pool.md) sont
 #      ceux que redonnent olap/tools/witness.py, compare.py et pool.py ;
 #   5. README : chaque ligne du classement du rapport, du classement au meilleur niveau, des deux relevés, des
@@ -28,7 +28,7 @@ PY=${OLAP_PYTHON:-/opt/olap-venv/bin/python}
 C=results/olap_g
 BEFORE=results/olap_f
 SIDE="results/witness results/witness2 results/witness3 results/witness4 results/witness5 results/witness6 results/witness7 results/witness8 results/witness9"
-SIDE_VK=results/witness10
+SIDE_VK="results/witness10 results/witness11"
 POOL="results/olap_c results/olap_d results/olap_e results/olap_f results/olap_g"
 QUERIES=12
 fail=0
@@ -54,7 +54,7 @@ done
 
 echo "2. résultats"
 for campaign in $C $BEFORE $SIDE $SIDE_VK; do
-  if [ $campaign = $SIDE_VK ]; then n=1; else n=$QUERIES; fi
+  case " $SIDE_VK " in *" $campaign "*) n=1 ;; *) n=$QUERIES ;; esac
   if $PY - $campaign $n > "$T/sums.out" 2>&1 << 'EOF'
 import json, os, sys
 def fnv1a(b):
