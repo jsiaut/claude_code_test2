@@ -2448,15 +2448,16 @@ def c20_run(c: Ctx, mut res: List[UInt8]):
 
 # ================================================================================================ VK
 # Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
-# de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
-# requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
-# Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant) : dix couples de
-# 8 octets, un flottant puis un entier de 32 bits. Colonnes : 0 base, 1 query ; c.shared porte l'adresse des normes
-# des requêtes, puis celle des dix meilleurs.
+# de la base. Par tranche de VK_TILE vecteurs de base : leurs normes, la tranche transposée (SPEC, 4.9), puis, pour
+# VK_FRONT requêtes à la fois, leurs distances aux vecteurs de la tranche (norme de la requête + norme du vecteur -
+# 2 x produit). Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant) :
+# dix couples de 8 octets, un flottant puis un entier de 32 bits. Colonnes : 0 base, 1 query ; c.shared porte
+# l'adresse des normes des requêtes, puis celle des dix meilleurs.
+comptime VK_FRONT = 4 if SPECIAL else 2  # requêtes menées de front devant une tranche
 
-# Produit scalaire de deux vecteurs de VK, en simple précision. Niveau portable, seize voies : la composante k va à
-# l'accumulateur k mod 16 ; puis réduction par moitiés. Niveau spécialisé : seize voies dans un registre,
-# multiplication et addition fusionnées.
+# Produit scalaire de deux vecteurs de VK, en simple précision ; il ne sert qu'aux normes. Niveau portable, seize
+# voies : la composante k va à l'accumulateur k mod 16 ; puis réduction par moitiés. Niveau spécialisé : seize voies
+# dans un registre, multiplication et addition fusionnées.
 @inline(.always)
 def dot(a: PF, b: PF) -> Float32:
     comptime if SPECIAL:
@@ -2497,50 +2498,154 @@ def near_clear(b: P, n: Int):
         pf(b, 8 * i)[unsafe_offset=0] = Float32.MAX
         w32(b, 8 * i + 4, 0x7FFFFFFF)
 
-# Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0. Le langage n'a pas de quoi dire
-# que deux pointeurs ne se recouvrent pas : la requête est d'abord chargée dans des valeurs locales, que le compilateur
-# garde dans des registres d'un vecteur à l'autre (lue par son pointeur, elle est relue après chaque écriture possible
-# dans les dix meilleurs). Niveau spécialisé : huit registres, et le produit fait au moment de la comparaison, comme
-# la référence. Niveau portable, en deux temps : les seize voies de chaque produit sont écrites dans lanes, puis
-# réduites par moitiés au moment de la comparaison ; d'un seul tenant, le compilateur traduit la réduction du registre
-# en treize permutations. L'accumulation y est déroulée à la compilation : en boucle, que le compilateur ne déroule
-# pas, la requête resterait relue en mémoire à chaque tour.
-def vk_tile(x: PF, xn: Float32, v: PF, norm: PF, n: Int, id0: Int, b: P, lanes: PF):
+# Tranche transposée : t porte les VK_TILE vecteurs d'une tranche composante par composante (t[k * VK_TILE + j] =
+# composante k du vecteur j), une tranche incomplète complétée par des zéros. Niveau portable : la copie va rangée
+# par rangée, chaque rangée déroulée à la compilation. Niveau spécialisé : seize vecteurs sur seize composantes se
+# transposent dans les registres, voies entrelacées par paires, puis par quatre, puis quarts de registre échangés.
+@inline(.always)
+def transpose16(mut r: Array[F16, 16]):
+    var t = Array[F16, 16](fill=F16(0))
+    var u = Array[F16, 16](fill=F16(0))
+    comptime for i in range(0, 16, 2):
+        t[i] = r[i].shuffle[0, 16, 1, 17, 4, 20, 5, 21, 8, 24, 9, 25, 12, 28, 13, 29](r[i + 1])
+        t[i + 1] = r[i].shuffle[2, 18, 3, 19, 6, 22, 7, 23, 10, 26, 11, 27, 14, 30, 15, 31](r[i + 1])
+    comptime for i in range(0, 16, 4):
+        u[i] = t[i].shuffle[0, 1, 16, 17, 4, 5, 20, 21, 8, 9, 24, 25, 12, 13, 28, 29](t[i + 2])
+        u[i + 1] = t[i].shuffle[2, 3, 18, 19, 6, 7, 22, 23, 10, 11, 26, 27, 14, 15, 30, 31](t[i + 2])
+        u[i + 2] = t[i + 1].shuffle[0, 1, 16, 17, 4, 5, 20, 21, 8, 9, 24, 25, 12, 13, 28, 29](t[i + 3])
+        u[i + 3] = t[i + 1].shuffle[2, 3, 18, 19, 6, 7, 22, 23, 10, 11, 26, 27, 14, 15, 30, 31](t[i + 3])
+    comptime for e in range(4):
+        var ab_lo = u[e].shuffle[0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27](u[4 + e])
+        var ab_hi = u[e].shuffle[4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31](u[4 + e])
+        var cd_lo = u[8 + e].shuffle[0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27](u[12 + e])
+        var cd_hi = u[8 + e].shuffle[4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31](u[12 + e])
+        r[e] = ab_lo.shuffle[0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27](cd_lo)
+        r[4 + e] = ab_hi.shuffle[0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27](cd_hi)
+        r[8 + e] = ab_lo.shuffle[4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31](cd_lo)
+        r[12 + e] = ab_hi.shuffle[4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31](cd_hi)
+
+def vk_transpose(v: PF, n: Int, t: PF):
     comptime if SPECIAL:
-        var q = Array[F16, 8](fill=F16(0))
-        comptime for k in range(8):
-            q[k] = x.unsafe_load[width=16, alignment=4](16 * k)
-        for i in range(n):
-            var y = v.unsafe_offset(i * VK_DIM)
-            var acc = F16(0)
-            comptime for k in range(8):
-                acc = q[k].fma(y.unsafe_load[width=16, alignment=4](16 * k), acc)
-            var d = xn + norm[unsafe_offset=i] - 2.0 * acc.reduce_add()
+        if n == VK_TILE:  # sinon, tranche incomplète, la dernière d'une table : la copie qui suit
+            var r = Array[F16, 16](fill=F16(0))
+            for jb in range(0, VK_TILE, 16):
+                for kb in range(0, VK_DIM, 16):
+                    comptime for i in range(16):
+                        r[i] = v.unsafe_load[width=16, alignment=4]((jb + i) * VK_DIM + kb)
+                    transpose16(r)
+                    comptime for d in range(16):
+                        t.unsafe_store[alignment=4]((kb + d) * VK_TILE + jb, r[d])
+            return
+    else:
+        if n == VK_TILE:
+            for k in range(VK_DIM):
+                comptime for j in range(VK_TILE):
+                    t[unsafe_offset=k * VK_TILE + j] = v[unsafe_offset=j * VK_DIM + k]
+            return
+    for k in range(VK_DIM):
+        for j in range(VK_TILE):
+            if j < n:
+                t[unsafe_offset=k * VK_TILE + j] = v[unsafe_offset=j * VK_DIM + k]
+            else:
+                t[unsafe_offset=k * VK_TILE + j] = 0
+
+# Distances d'une requête, puis de VK_FRONT menées de front, aux VK_TILE vecteurs de la tranche : la composante k de
+# la requête multiplie la rangée k, et VK_TILE accumulateurs portent les produits scalaires, sans voies ni réduction.
+# À plusieurs requêtes, chaque rangée, lue une fois, les sert toutes. Niveau portable : les accumulateurs sont des
+# tableaux locaux, et chaque rangée est déroulée à la compilation, sans réordonner un seul calcul : c'est le code
+# déroulé que le compilateur vectorise (écrite en boucle, la rangée reste scalaire, et VK prend huit fois plus de
+# temps) ; les distances sont calculées dans ces tableaux avant d'être écrites, le langage n'ayant pas de quoi dire
+# que deux pointeurs ne se recouvrent pas. Niveau spécialisé : chaque composante, diffusée dans un registre,
+# multiplie les quatre registres de la rangée.
+def vk_one(t: PF, q: PF, norm: PF, qn: PF, dist: PF):
+    comptime if SPECIAL:
+        var s = Array[F16, 4](fill=F16(0))
+        for k in range(VK_DIM):
+            var x = F16(q[unsafe_offset=k])
+            comptime for i in range(4):
+                s[i] = x.fma(t.unsafe_load[width=16, alignment=4](k * VK_TILE + 16 * i), s[i])
+        var n = F16(qn[unsafe_offset=0])
+        comptime for i in range(4):
+            var d = n + norm.unsafe_load[width=16, alignment=4](16 * i) - F16(2.0) * s[i]
+            dist.unsafe_store[alignment=4](16 * i, d)
+    else:
+        var a = Array[Float32, VK_TILE](fill=0)
+        for k in range(VK_DIM):
+            var x = q[unsafe_offset=k]
+            comptime for j in range(VK_TILE):
+                a[j] += x * t[unsafe_offset=k * VK_TILE + j]
+        var n = qn[unsafe_offset=0]
+        comptime for j in range(VK_TILE):
+            a[j] = n + norm[unsafe_offset=j] - 2.0 * a[j]
+        comptime for j in range(VK_TILE):
+            dist[unsafe_offset=j] = a[j]
+
+def vk_front(t: PF, q: PF, norm: PF, qn: PF, dist: PF):
+    comptime if SPECIAL:
+        var s = Array[F16, 16](fill=F16(0))
+        for k in range(VK_DIM):
+            var t0 = t.unsafe_load[width=16, alignment=4](k * VK_TILE)
+            var t1 = t.unsafe_load[width=16, alignment=4](k * VK_TILE + 16)
+            var t2 = t.unsafe_load[width=16, alignment=4](k * VK_TILE + 32)
+            var t3 = t.unsafe_load[width=16, alignment=4](k * VK_TILE + 48)
+            comptime for z in range(4):
+                var x = F16(q[unsafe_offset=z * VK_DIM + k])
+                s[4 * z] = x.fma(t0, s[4 * z])
+                s[4 * z + 1] = x.fma(t1, s[4 * z + 1])
+                s[4 * z + 2] = x.fma(t2, s[4 * z + 2])
+                s[4 * z + 3] = x.fma(t3, s[4 * z + 3])
+        comptime for z in range(4):
+            var n = F16(qn[unsafe_offset=z])
+            comptime for i in range(4):
+                var d = n + norm.unsafe_load[width=16, alignment=4](16 * i) - F16(2.0) * s[4 * z + i]
+                dist.unsafe_store[alignment=4](z * VK_TILE + 16 * i, d)
+    else:
+        var a = Array[Float32, VK_TILE](fill=0)
+        var b = Array[Float32, VK_TILE](fill=0)
+        for k in range(VK_DIM):
+            var x = q[unsafe_offset=k]
+            var y = q[unsafe_offset=VK_DIM + k]
+            comptime for j in range(VK_TILE):
+                a[j] += x * t[unsafe_offset=k * VK_TILE + j]
+            comptime for j in range(VK_TILE):
+                b[j] += y * t[unsafe_offset=k * VK_TILE + j]
+        var n0 = qn[unsafe_offset=0]
+        var n1 = qn[unsafe_offset=1]
+        comptime for j in range(VK_TILE):
+            a[j] = n0 + norm[unsafe_offset=j] - 2.0 * a[j]
+        comptime for j in range(VK_TILE):
+            b[j] = n1 + norm[unsafe_offset=j] - 2.0 * b[j]
+        comptime for j in range(VK_TILE):
+            dist[unsafe_offset=j] = a[j]
+        comptime for j in range(VK_TILE):
+            dist[unsafe_offset=VK_TILE + j] = b[j]
+
+# Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id0, devant ses dix
+# meilleurs. Si toutes dépassent celle du dixième, rien à faire : un compte au niveau portable, le masque d'une
+# comparaison au niveau spécialisé. Sinon elles sont présentées dans l'ordre des identifiants, comme si les vecteurs
+# étaient venus un par un.
+def vk_offer(dist: PF, n: Int, id0: Int, b: P):
+    var w = pf(b, 8 * (VK_K - 1))[unsafe_offset=0]
+    comptime if SPECIAL:
+        var m = UInt64(0)
+        comptime for i in range(4):
+            m |= UInt64(pack_bits(dist.unsafe_load[width=16, alignment=4](16 * i).le(F16(w)))) << UInt64(16 * i)
+        if n < 64:
+            m &= (UInt64(1) << UInt64(n)) - 1
+        while m != 0:
+            var i = Int(count_trailing_zeros(m))
+            var d = dist[unsafe_offset=i]
             if near_before(d, id0 + i, b, VK_K - 1):
                 near_insert(b, d, id0 + i)
+            m &= m - 1
     else:
-        var q = Array[Float32, VK_DIM](fill=0)
         var c = 0
-        while c < VK_DIM:  # copie par blocs de seize, que le compilateur vectorise
-            comptime for j in range(16):
-                q[c + j] = x[unsafe_offset=c + j]
-            c += 16
+        comptime for j in range(VK_TILE):
+            c += Int(dist[unsafe_offset=j] <= w)
+        if c == 0:
+            return
         for i in range(n):
-            var y = v.unsafe_offset(i * VK_DIM)
-            var s = Array[Float32, 16](fill=0)
-            comptime for k in range(0, VK_DIM, 16):
-                comptime for j in range(16):
-                    s[j] += q[k + j] * y[unsafe_offset=k + j]
-            comptime for j in range(16):
-                lanes[unsafe_offset=16 * i + j] = s[j]
-        for i in range(n):
-            var l = lanes.unsafe_offset(16 * i)
-            var s = Array[Float32, 16](fill=0)
-            comptime for j in range(8):
-                s[j] = l[unsafe_offset=j] + l[unsafe_offset=j + 8]
-            comptime for j in range(4):
-                s[j] += s[j + 4]
-            var d = xn + norm[unsafe_offset=i] - 2.0 * ((s[0] + s[2]) + (s[1] + s[3]))
+            var d = dist[unsafe_offset=i]
             if near_before(d, id0 + i, b, VK_K - 1):
                 near_insert(b, d, id0 + i)
 
@@ -2552,25 +2657,35 @@ def vk_task(c: Ctx, tid: Int):
     var qn = pf(rp(c.shared, 0), 0)
     var mine = at(rp(c.shared, 8), 8 * VK_K * nq * tid)
     near_clear(mine, nq * VK_K)
-    var norm = pf(arena_alloc(arena_of(c, tid), 4 * VEC), 0)
-    var lanes = pf(arena_alloc(arena_of(c, tid), 4 * 16 * VK_TILE), 0)
+    var norm = pf(arena_alloc(arena_of(c, tid), 4 * VK_TILE), 0)
+    var tile = pf(arena_alloc(arena_of(c, tid), 4 * VK_DIM * VK_TILE), 0)  # la tranche transposée : 32 Kio
+    var dist = pf(arena_alloc(arena_of(c, tid), 4 * VK_FRONT * VK_TILE), 0)
     while True:
         var m = take(c)
         if m < 0:
             break
         var row = m * VEC
         var n = min(base.nrows - row, VEC)
-        var v = bv.unsafe_offset(row * VK_DIM)
-        for i in range(n):
-            norm[unsafe_offset=i] = dot(v.unsafe_offset(i * VK_DIM), v.unsafe_offset(i * VK_DIM))
         var t = 0
         while t < n:  # tranche de vecteurs qui tient dans le cache de premier niveau
-            var te = min(t + VK_TILE, n)
-            for q in range(nq):
-                vk_tile(
-                    qv.unsafe_offset(q * VK_DIM), qn[unsafe_offset=q], v.unsafe_offset(t * VK_DIM),
-                    norm.unsafe_offset(t), te - t, row + t, at(mine, 8 * VK_K * q), lanes,
-                )
+            var tn = min(VK_TILE, n - t)
+            var v = bv.unsafe_offset((row + t) * VK_DIM)
+            for i in range(VK_TILE):  # normes : chaque vecteur avec lui-même ; tranche incomplète : celles des zéros
+                if i < tn:
+                    norm[unsafe_offset=i] = dot(v.unsafe_offset(i * VK_DIM), v.unsafe_offset(i * VK_DIM))
+                else:
+                    norm[unsafe_offset=i] = 0
+            vk_transpose(v, tn, tile)
+            var q = 0
+            while q + VK_FRONT <= nq:
+                vk_front(tile, qv.unsafe_offset(q * VK_DIM), norm, qn.unsafe_offset(q), dist)
+                for z in range(VK_FRONT):
+                    vk_offer(dist.unsafe_offset(z * VK_TILE), tn, row + t, at(mine, 8 * VK_K * (q + z)))
+                q += VK_FRONT
+            while q < nq:
+                vk_one(tile, qv.unsafe_offset(q * VK_DIM), norm, qn.unsafe_offset(q), dist)
+                vk_offer(dist, tn, row + t, at(mine, 8 * VK_K * q))
+                q += 1
             t += VK_TILE
 
 def vk_open(mut c: Ctx, data: String) raises:
