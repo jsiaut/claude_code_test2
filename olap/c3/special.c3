@@ -6,7 +6,8 @@
 //   2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   5. préchargement des cases et des octets à venir (dans olap.c3, sous SPECIAL) ;
-//   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   6. VK : la tranche transposée par registres, quatre requêtes de front, le masque d'une comparaison ; pour les
+//      normes, le produit scalaire à seize voies dans un registre, multiplication et addition fusionnées ;
 //   7. somme préfixe des deltas : seize valeurs à la fois, par additions du registre décalé.
 //
 // Tout est écrit avec les vecteurs du langage (int[<16>], char[<64>]) et les macros de sa bibliothèque. Le langage
@@ -171,33 +172,174 @@ fn void prefix_sum(int* out, uint n, int first) @inline
 	}
 }
 
-// ------------------------------------------------------------------------------------------------ 6. produit scalaire
-// Seize voies dans un registre, multiplication et addition fusionnées ; réduction par moitiés.
+// ------------------------------------------------------------------------------------------------ 6. VK
+// Produit scalaire : seize voies dans un registre, multiplication et addition fusionnées ; réduction par moitiés.
+macro float[<16>] f16(float* p) => mem::load((float[<16>]*)p, 1);
+
 fn float dot(float* a, float* b) @inline
 {
 	float[<16>] s;
-	for (uint k = 0; k < VK_DIM; k += 16)
-	{
-		s = math::fma(mem::load((float[<16>]*)(a + k), 1), mem::load((float[<16>]*)(b + k), 1), s);
-	}
+	for (uint k = 0; k < VK_DIM; k += 16) s = math::fma(f16(a + k), f16(b + k), s);
 	float[<8>] h = swizzle(s, 0, 1, 2, 3, 4, 5, 6, 7) + swizzle(s, 8, 9, 10, 11, 12, 13, 14, 15);
 	float[<4>] q = swizzle(h, 0, 1, 2, 3) + swizzle(h, 4, 5, 6, 7);
 	float[<2>] p = swizzle(q, 0, 1) + swizzle(q, 2, 3);
 	return p[0] + p[1];
 }
 
-// Produits scalaires d'une tranche de VK. Rien n'est calculé d'avance : chaque produit est fait au moment où il est
-// demandé, comme dans la référence.
+// Normes d'une tranche de VK : le produit de chaque vecteur de v avec lui-même. Rien n'est calculé d'avance : chaque
+// produit est fait au moment où il est demandé, comme dans la référence.
 struct Dots
 {
-	float* a, b;
-	usz astep;
+	float* v;
 }
 
-// Un même vecteur x devant chacun des vecteurs de v ; puis chacun des vecteurs de v avec lui-même.
-fn void Dots.one(&self, float* x, float* v, uint n) @inline => *self = { x, v, 0 };
-fn void Dots.each(&self, float* v, uint n) @inline => *self = { v, v, VK_DIM };
-fn float Dots.at(&self, uint i) @inline => dot(self.a + i * self.astep, self.b + (usz)i * VK_DIM);
+fn void Dots.each(&self, float* v, uint n) @inline => self.v = v;
+fn float Dots.at(&self, uint i) @inline => dot(self.v + (usz)i * VK_DIM, self.v + (usz)i * VK_DIM);
+
+// Tranche transposée (SPEC, 4.9) : t porte les 64 vecteurs d'une tranche composante par composante, quatre registres
+// par rangée. Seize vecteurs sur seize composantes se transposent dans les registres : voies entrelacées par paires,
+// puis par quatre, puis quarts de registre échangés.
+const VK_FRONT = 4;  // requêtes menées de front devant une tranche
+
+macro float[<16>] pairs_low(float[<16>] a, float[<16>] b)
+{
+	return swizzle2(a, b, 0, 16, 1, 17, 4, 20, 5, 21, 8, 24, 9, 25, 12, 28, 13, 29);
+}
+
+macro float[<16>] pairs_high(float[<16>] a, float[<16>] b)
+{
+	return swizzle2(a, b, 2, 18, 3, 19, 6, 22, 7, 23, 10, 26, 11, 27, 14, 30, 15, 31);
+}
+
+macro float[<16>] fours_low(float[<16>] a, float[<16>] b)
+{
+	return swizzle2(a, b, 0, 1, 16, 17, 4, 5, 20, 21, 8, 9, 24, 25, 12, 13, 28, 29);
+}
+
+macro float[<16>] fours_high(float[<16>] a, float[<16>] b)
+{
+	return swizzle2(a, b, 2, 3, 18, 19, 6, 7, 22, 23, 10, 11, 26, 27, 14, 15, 30, 31);
+}
+
+macro float[<16>] quarters_even(float[<16>] a, float[<16>] b)
+{
+	return swizzle2(a, b, 0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27);
+}
+
+macro float[<16>] quarters_odd(float[<16>] a, float[<16>] b)
+{
+	return swizzle2(a, b, 4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31);
+}
+
+fn void transpose16(float[<16>]* r) @inline
+{
+	float[<16>][16] t @noinit;
+	float[<16>][16] u @noinit;
+	for (uint i = 0; i < 16; i += 2)
+	{
+		t[i] = pairs_low(r[i], r[i + 1]);
+		t[i + 1] = pairs_high(r[i], r[i + 1]);
+	}
+	for (uint i = 0; i < 16; i += 4)
+	{
+		u[i] = fours_low(t[i], t[i + 2]);
+		u[i + 1] = fours_high(t[i], t[i + 2]);
+		u[i + 2] = fours_low(t[i + 1], t[i + 3]);
+		u[i + 3] = fours_high(t[i + 1], t[i + 3]);
+	}
+	for (uint e = 0; e < 4; e++)
+	{
+		float[<16>] ab_lo = quarters_even(u[e], u[4 + e]);
+		float[<16>] ab_hi = quarters_odd(u[e], u[4 + e]);
+		float[<16>] cd_lo = quarters_even(u[8 + e], u[12 + e]);
+		float[<16>] cd_hi = quarters_odd(u[8 + e], u[12 + e]);
+		r[e] = quarters_even(ab_lo, cd_lo);
+		r[4 + e] = quarters_even(ab_hi, cd_hi);
+		r[8 + e] = quarters_odd(ab_lo, cd_lo);
+		r[12 + e] = quarters_odd(ab_hi, cd_hi);
+	}
+}
+
+fn void vk_transpose(float* v, uint n, float* t) @noinline
+{
+	if (n < VK_TILE)  // tranche incomplète, la dernière d'une table : copie, complétée par des zéros
+	{
+		for (uint k = 0; k < VK_DIM; k++)
+		{
+			for (uint j = 0; j < VK_TILE; j++) t[k * VK_TILE + j] = j < n ? v[(usz)j * VK_DIM + k] : 0.0f;
+		}
+		return;
+	}
+	for (uint jb = 0; jb < VK_TILE; jb += 16)
+	{
+		for (uint kb = 0; kb < VK_DIM; kb += 16)
+		{
+			float[<16>][16] r @noinit;
+			for (uint i = 0; i < 16; i++) r[i] = f16(v + (usz)(jb + i) * VK_DIM + kb);
+			transpose16(&r);
+			for (uint d = 0; d < 16; d++) mem::store((float[<16>]*)(t + (kb + d) * VK_TILE + jb), r[d], 1);
+		}
+	}
+}
+
+// Distances d'une requête, puis de quatre menées de front, aux 64 vecteurs de la tranche. Chaque composante d'une
+// requête, diffusée dans un registre, multiplie une rangée de t ; quatre registres d'accumulateurs par requête sont
+// ses 64 produits scalaires, sans réduction. À quatre requêtes, chaque rangée, lue une fois, sert les quatre.
+fn void vk_one(float* t, float* q, float* norm, float* qn, float* dist) @noinline
+{
+	float[<16>][4] s;
+	for (uint k = 0; k < VK_DIM; k++)
+	{
+		float[<16>] x = q[k];
+		for (uint i = 0; i < 4; i++) s[i] = math::fma(x, f16(t + k * VK_TILE + 16 * i), s[i]);
+	}
+	float[<16>] two = -2.0f;
+	float[<16>] n = qn[0];
+	for (uint i = 0; i < 4; i++)
+	{
+		mem::store((float[<16>]*)(dist + 16 * i), math::fma(two, s[i], n + f16(norm + 16 * i)), 1);
+	}
+}
+
+fn void vk_front(float* t, float* q, float* norm, float* qn, float* dist) @noinline
+{
+	float[<16>][16] s;
+	for (uint k = 0; k < VK_DIM; k++)
+	{
+		float[<16>] t0 = f16(t + k * VK_TILE);
+		float[<16>] t1 = f16(t + k * VK_TILE + 16);
+		float[<16>] t2 = f16(t + k * VK_TILE + 32);
+		float[<16>] t3 = f16(t + k * VK_TILE + 48);
+		$for var $z = 0; $z < 4; $z++:
+		{
+			float[<16>] x = q[$z * VK_DIM + k];
+			s[4 * $z] = math::fma(x, t0, s[4 * $z]);
+			s[4 * $z + 1] = math::fma(x, t1, s[4 * $z + 1]);
+			s[4 * $z + 2] = math::fma(x, t2, s[4 * $z + 2]);
+			s[4 * $z + 3] = math::fma(x, t3, s[4 * $z + 3]);
+		}
+		$endfor
+	}
+	float[<16>] two = -2.0f;
+	for (uint z = 0; z < 4; z++)
+	{
+		float[<16>] n = qn[z];
+		for (uint i = 0; i < 4; i++)
+		{
+			float[<16>] d = math::fma(two, s[4 * z + i], n + f16(norm + 16 * i));
+			mem::store((float[<16>]*)(dist + z * VK_TILE + 16 * i), d, 1);
+		}
+	}
+}
+
+// Masque des distances de la tranche qui ne dépassent pas w : un bit par vecteur.
+fn ulong vk_mask(float* dist, float w) @inline
+{
+	float[<16>] x = w;
+	ulong m = 0;
+	for (uint i = 0; i < 4; i++) m |= (ulong)f16(dist + 16 * i).comp_le(x).mask_to_int() << (16 * i);
+	return m;
+}
 
 // ------------------------------------------------------------------------------------------------ 1. sélection
 // Les vecteurs lus ont seize cases de marge : la dernière lecture est entière, et le masque écarte ce qui dépasse n.
