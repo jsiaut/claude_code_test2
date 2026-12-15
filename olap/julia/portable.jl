@@ -106,11 +106,11 @@ end
     return nothing
 end
 
-# ------------------------------------------------------------------------------------------------ produit scalaire
-# Produit scalaire de deux vecteurs de VK, en simple précision. @simd donne au compilateur le droit de réordonner les
-# additions : il choisit lui-même ses accumulateurs (seize accumulateurs écrits, qu'il n'a pas le droit de réordonner,
-# donnent 1,7 s à un fil contre 0,7) ; muladd lui permet de fusionner la multiplication et l'addition. Toute somme
-# partielle est un entier exact : l'ordre ne change pas le résultat.
+# ------------------------------------------------------------------------------------------------ VK
+# Produit scalaire de deux vecteurs de VK, en simple précision ; il ne sert qu'aux normes. @simd donne au compilateur
+# le droit de réordonner les additions : il choisit lui-même ses accumulateurs (seize accumulateurs écrits, qu'il n'a
+# pas le droit de réordonner, donnent 1,7 s à un fil contre 0,7) ; muladd lui permet de fusionner la multiplication
+# et l'addition. Toute somme partielle est un entier exact : l'ordre ne change pas le résultat.
 @inline function dot(a::Ptr{Float32}, b::Ptr{Float32})
     s = 0.0f0
     @simd for k in 0:VK_DIM-1
@@ -119,15 +119,53 @@ end
     return s
 end
 
-# La requête de VK, chargée une fois dans une valeur immuable, et son produit avec un vecteur lu en place.
-const Query = NTuple{VK_DIM,Float32}
-@inline load_query(x::Ptr{Float32}) = unsafe_load(Ptr{Query}(x))
-@inline function dotq(q::Query, b::Ptr{Float32})
-    s = 0.0f0
-    @inbounds @simd for k in 0:VK_DIM-1
-        s = muladd(q[k+1], at(b, k), s)
+# Tranche transposée (SPEC, 4.9) : t porte les VK_TILE vecteurs d'une tranche composante par composante
+# (t[k * VK_TILE + j] = composante k du vecteur j), une tranche incomplète complétée par des zéros. La copie va rangée
+# par rangée.
+const VK_FRONT = 2  # requêtes menées de front devant une tranche
+function vk_transpose(v::Ptr{Float32}, n::Int, t::Ptr{Float32})
+    for k in 0:VK_DIM-1, j in 0:VK_TILE-1
+        put!(t, k * VK_TILE + j, j < n ? at(v, j * VK_DIM + k) : 0.0f0)
     end
-    return s
+    return nothing
+end
+
+# Distances d'une requête, puis de deux menées de front, aux VK_TILE vecteurs de la tranche : la composante k de la
+# requête multiplie la rangée k, et VK_TILE accumulateurs portent les produits scalaires, sans voies ni réduction ni
+# réordonnancement. À deux requêtes, chaque rangée, lue une fois, sert les deux. Le langage n'a pas de quoi dire que
+# deux pointeurs ne se recouvrent pas : les accumulateurs sont un n-uplet, valeur immuable refaite à chaque rangée,
+# que le compilateur garde dans des registres ; les distances en sont un autre, écrit d'un coup.
+const Row = NTuple{VK_TILE,Float32}
+@inline vk_row(a::Row, x::Float32, r::Ptr{Float32}) = ntuple(j -> muladd(x, at(r, j - 1), a[j]), Val(VK_TILE))
+@inline vk_dist(a::Row, n::Float32, norm::Ptr{Float32}) = ntuple(j -> n + at(norm, j - 1) - 2.0f0 * a[j], Val(VK_TILE))
+function vk_one(t::Ptr{Float32}, q::Ptr{Float32}, norm::Ptr{Float32}, qn::Ptr{Float32}, dist::Ptr{Float32})
+    a = ntuple(_ -> 0.0f0, Val(VK_TILE))
+    for k in 0:VK_DIM-1
+        a = vk_row(a, at(q, k), t + 4 * VK_TILE * k)
+    end
+    unsafe_store!(Ptr{Row}(dist), vk_dist(a, at(qn, 0), norm))
+    return nothing
+end
+function vk_front(t::Ptr{Float32}, q::Ptr{Float32}, norm::Ptr{Float32}, qn::Ptr{Float32}, dist::Ptr{Float32})
+    a = b = ntuple(_ -> 0.0f0, Val(VK_TILE))
+    for k in 0:VK_DIM-1
+        r = t + 4 * VK_TILE * k
+        a = vk_row(a, at(q, k), r)
+        b = vk_row(b, at(q, VK_DIM + k), r)
+    end
+    da, db = vk_dist(a, at(qn, 0), norm), vk_dist(b, at(qn, 1), norm)
+    unsafe_store!(Ptr{Row}(dist), da)
+    unsafe_store!(Ptr{Row}(dist + 4 * VK_TILE), db)
+    return nothing
+end
+
+# Nombre de distances de la tranche qui ne dépassent pas w.
+@inline function vk_reach(dist::Ptr{Float32}, w::Float32)
+    c = 0
+    for j in 0:VK_TILE-1
+        c += at(dist, j) <= w
+    end
+    return c
 end
 
 # ------------------------------------------------------------------------------------------------ sélection, T1

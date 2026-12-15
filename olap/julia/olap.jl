@@ -1958,9 +1958,10 @@ end
 
 # ================================================================================================ VK
 # Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
-# de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour chaque
-# requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur - 2 x produit.
-# Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+# de la base. Par tranche de VK_TILE vecteurs de base : leurs normes, la tranche transposée (SPEC, 4.9), puis, pour
+# VK_FRONT requêtes à la fois, leurs distances aux vecteurs de la tranche (norme de la requête + norme du vecteur -
+# 2 x produit). Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+# La transposition, les distances et leur filtre sont du niveau.
 struct Near
     d::Float32
     id::Int32
@@ -1989,17 +1990,27 @@ const vk = VKState()
     return nothing
 end
 
-# Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id0. Le langage n'a pas de quoi dire
-# que deux pointeurs ne se recouvrent pas : la requête est chargée une fois dans une valeur immuable (load_query, du
-# niveau), que le compilateur garde dans des registres d'un vecteur à l'autre. Lue par son pointeur, elle est relue à
-# chaque produit, toute écriture dans les dix meilleurs pouvant l'avoir changée.
-@inline function vk_tile(x::Ptr{Float32}, xn::Float32, v::Ptr{Float32}, norm::Ptr{Float32}, n::Int, id0::Int32,
-                         b::Ptr{Near})
-    q = load_query(x)
-    for i in 0:n-1
-        d = xn + at(norm, i) - 2.0f0 * dotq(q, v + 4 * VK_DIM * i)
-        id = id0 + i % Int32
-        near_before(d, id, at(b, VK_K - 1)) && near_insert(b, d, id)
+# Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id0, devant ses dix
+# meilleurs. Si toutes dépassent celle du dixième, rien à faire : un compte au niveau portable, le masque d'une
+# comparaison au niveau spécialisé. Sinon elles sont présentées dans l'ordre des identifiants, comme si les vecteurs
+# étaient venus un par un.
+@inline function vk_offer(dist::Ptr{Float32}, n::Int, id0::Int32, b::Ptr{Near})
+    w = at(b, VK_K - 1).d
+    if SPECIAL
+        m = vk_mask(dist, w)
+        n < 64 && (m &= (UInt64(1) << n) - 1)
+        while m != 0
+            i = trailing_zeros(m)
+            d, id = at(dist, i), id0 + i % Int32
+            near_before(d, id, at(b, VK_K - 1)) && near_insert(b, d, id)
+            m &= m - 1
+        end
+    else
+        vk_reach(dist, w) == 0 && return nothing
+        for i in 0:n-1
+            d, id = at(dist, i), id0 + i % Int32
+            near_before(d, id, at(b, VK_K - 1)) && near_insert(b, d, id)
+        end
     end
     return nothing
 end
@@ -2011,23 +2022,36 @@ function vk_task(tid::Int)
     for i in 0:VK_K*nq-1
         put!(mine, i, NO_NEAR)
     end
-    norm = make(ARENA[tid + 1], Float32, VEC)
+    a = ARENA[tid + 1]
+    norm, dist = make(a, Float32, VK_TILE), make(a, Float32, VK_FRONT * VK_TILE)
+    tile = make(a, Float32, VK_DIM * VK_TILE)  # la tranche transposée : 32 Kio
     while true
         m = take()
         m < 0 && break
         row = m * VEC
         n = min(base.nrows - row, VEC)
-        v = bv + 4 * VK_DIM * row
-        for i in 0:n-1
-            a = v + 4 * VK_DIM * i
-            put!(norm, i, dot(a, a))
-        end
         t = 0
         while t < n  # tranche de vecteurs qui tient dans le cache de premier niveau
-            te = min(t + VK_TILE, n)
-            for q in 0:nq-1
-                vk_tile(qv + 4 * VK_DIM * q, at(qn, q), v + 4 * VK_DIM * t, norm + 4 * t, te - t, (row + t) % Int32,
-                        mine + 8 * VK_K * q)
+            tn = min(VK_TILE, n - t)
+            v = bv + 4 * VK_DIM * (row + t)
+            id = (row + t) % Int32
+            for i in 0:VK_TILE-1  # normes : chaque vecteur avec lui-même ; une tranche incomplète : celles des zéros
+                x = v + 4 * VK_DIM * i
+                put!(norm, i, i < tn ? dot(x, x) : 0.0f0)
+            end
+            vk_transpose(v, tn, tile)
+            q = 0
+            while q + VK_FRONT <= nq
+                vk_front(tile, qv + 4 * VK_DIM * q, norm, qn + 4 * q, dist)
+                for z in 0:VK_FRONT-1
+                    vk_offer(dist + 4 * VK_TILE * z, tn, id, mine + 8 * VK_K * (q + z))
+                end
+                q += VK_FRONT
+            end
+            while q < nq
+                vk_one(tile, qv + 4 * VK_DIM * q, norm, qn + 4 * q, dist)
+                vk_offer(dist, tn, id, mine + 8 * VK_K * q)
+                q += 1
             end
             t += VK_TILE
         end

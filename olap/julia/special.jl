@@ -9,7 +9,8 @@
 #   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 #   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
 #   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.jl, sous SPECIAL) ;
-#   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+#   6. VK : la tranche transposée par registres, quatre requêtes de front, le masque d'une comparaison ; pour les
+#      normes, le produit scalaire à seize voies dans un registre, multiplication et addition fusionnées ;
 #   7. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 #
 # Julia a le type vectoriel, pas les opérations : un n-uplet de VecElement est un registre, que unsafe_load et
@@ -215,7 +216,7 @@ end
     return nothing
 end
 
-# ------------------------------------------------------------------------------------------------ 6. produit scalaire
+# ------------------------------------------------------------------------------------------------ 6. VK
 @inline fmadd(a::Vec{16,Float32}, b::Vec{16,Float32}, c::Vec{16,Float32}) = Base.llvmcall(("""
     declare <16 x float> @llvm.fma.v16f32(<16 x float>, <16 x float>, <16 x float>)
     define <16 x float> @entry(<16 x float> %0, <16 x float> %1, <16 x float> %2) alwaysinline {
@@ -229,20 +230,109 @@ end
         ret float %r
     }""", "entry"), Float32, Tuple{Vec{16,Float32}}, x)  # les seize voies, additionnées par moitiés
 
-# Produit scalaire de deux vecteurs de VK : seize voies dans un registre, multiplication et addition fusionnées.
+# Produit scalaire de deux vecteurs de VK : seize voies dans un registre, multiplication et addition fusionnées. Il
+# ne sert qu'aux normes.
 @inline function dot(a::Ptr{Float32}, b::Ptr{Float32})
     s = vfill(Val(16), 0.0f0)
     @nexprs 8 k -> s = fmadd(vload(Vec{16,Float32}, a + 64 * (k - 1)), vload(Vec{16,Float32}, b + 64 * (k - 1)), s)
     return fsum(s)
 end
 
-# La requête de VK, chargée une fois dans huit registres, et son produit avec un vecteur lu en place.
-const Query = NTuple{8,Vec{16,Float32}}
-@inline load_query(x::Ptr{Float32}) = @ntuple 8 k -> vload(Vec{16,Float32}, x + 64 * (k - 1))
-@inline function dotq(q::Query, b::Ptr{Float32})
-    s = vfill(Val(16), 0.0f0)
-    @nexprs 8 k -> s = fmadd(q[k], vload(Vec{16,Float32}, b + 64 * (k - 1)), s)
-    return fsum(s)
+# Tranche transposée (SPEC, 4.9) : t porte les 64 vecteurs d'une tranche composante par composante, quatre registres
+# par rangée. Seize vecteurs sur seize composantes se transposent dans les registres : voies entrelacées par paires,
+# puis par quatre, puis quarts de registre échangés ; chaque étape est un mélange de deux registres à indices
+# constants (shuffle2), dont le compilateur tire l'instruction.
+const VK_FRONT = 4  # requêtes menées de front devant une tranche
+const F16 = Vec{16,Float32}
+@generated function shuffle2(a::F16, b::F16, ::Val{I}) where {I}
+    ir = "%r = shufflevector <16 x float> %0, <16 x float> %1, <16 x i32> <$(join(("i32 $i" for i in I), ", "))>\n" *
+         "ret <16 x float> %r"
+    return :(Base.llvmcall($ir, F16, Tuple{F16,F16}, a, b))
+end
+@inline fadd(a::F16, b::F16) = Base.llvmcall("%r = fadd <16 x float> %0, %1\nret <16 x float> %r", F16, Tuple{F16,F16}, a, b)
+@inline fle(a::F16, b::F16) = Base.llvmcall(  # masque des voies où a ne dépasse pas b
+    "%c = fcmp ole <16 x float> %0, %1\n%r = bitcast <16 x i1> %c to i16\nret i16 %r", UInt16, Tuple{F16,F16}, a, b)
+const PAIRS_LOW = Val((0, 16, 1, 17, 4, 20, 5, 21, 8, 24, 9, 25, 12, 28, 13, 29))
+const PAIRS_HIGH = Val((2, 18, 3, 19, 6, 22, 7, 23, 10, 26, 11, 27, 14, 30, 15, 31))
+const FOURS_LOW = Val((0, 1, 16, 17, 4, 5, 20, 21, 8, 9, 24, 25, 12, 13, 28, 29))
+const FOURS_HIGH = Val((2, 3, 18, 19, 6, 7, 22, 23, 10, 11, 26, 27, 14, 15, 30, 31))
+const QUARTERS_EVEN = Val((0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27))
+const QUARTERS_ODD = Val((4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31))
+@inline function transpose16(r::NTuple{16,F16})
+    @nexprs 8 i -> begin
+        t_{2i-1} = shuffle2(r[2i-1], r[2i], PAIRS_LOW)
+        t_{2i} = shuffle2(r[2i-1], r[2i], PAIRS_HIGH)
+    end
+    @nexprs 4 g -> begin
+        u_{4g-3} = shuffle2(t_{4g-3}, t_{4g-1}, FOURS_LOW)
+        u_{4g-2} = shuffle2(t_{4g-3}, t_{4g-1}, FOURS_HIGH)
+        u_{4g-1} = shuffle2(t_{4g-2}, t_{4g}, FOURS_LOW)
+        u_{4g} = shuffle2(t_{4g-2}, t_{4g}, FOURS_HIGH)
+    end
+    @nexprs 4 e -> begin
+        ablo_e = shuffle2(u_e, u_{e+4}, QUARTERS_EVEN)
+        abhi_e = shuffle2(u_e, u_{e+4}, QUARTERS_ODD)
+        cdlo_e = shuffle2(u_{e+8}, u_{e+12}, QUARTERS_EVEN)
+        cdhi_e = shuffle2(u_{e+8}, u_{e+12}, QUARTERS_ODD)
+        o_e = shuffle2(ablo_e, cdlo_e, QUARTERS_EVEN)
+        o_{e+4} = shuffle2(abhi_e, cdhi_e, QUARTERS_EVEN)
+        o_{e+8} = shuffle2(ablo_e, cdlo_e, QUARTERS_ODD)
+        o_{e+12} = shuffle2(abhi_e, cdhi_e, QUARTERS_ODD)
+    end
+    return @ntuple 16 i -> o_i
+end
+function vk_transpose(v::Ptr{Float32}, n::Int, t::Ptr{Float32})
+    if n < VK_TILE  # tranche incomplète, la dernière d'une table : copie, complétée par des zéros
+        for k in 0:VK_DIM-1, j in 0:VK_TILE-1
+            put!(t, k * VK_TILE + j, j < n ? at(v, j * VK_DIM + k) : 0.0f0)
+        end
+        return nothing
+    end
+    for jb in 0:16:VK_TILE-1, kb in 0:16:VK_DIM-1
+        r = transpose16(@ntuple 16 i -> vload(F16, v + 4 * ((jb + i - 1) * VK_DIM + kb)))
+        @nexprs 16 d -> vstore(t + 4 * ((kb + d - 1) * VK_TILE + jb), r[d])
+    end
+    return nothing
+end
+
+# Distances d'une requête, puis de quatre menées de front, aux 64 vecteurs de la tranche. Chaque composante d'une
+# requête, diffusée dans un registre, multiplie une rangée de t ; quatre registres d'accumulateurs par requête sont
+# ses 64 produits scalaires, sans réduction. À quatre requêtes, chaque rangée, lue une fois, sert les quatre.
+function vk_one(t::Ptr{Float32}, q::Ptr{Float32}, norm::Ptr{Float32}, qn::Ptr{Float32}, dist::Ptr{Float32})
+    @nexprs 4 i -> s_i = vfill(Val(16), 0.0f0)
+    for k in 0:VK_DIM-1
+        x, r = vfill(Val(16), at(q, k)), t + 4 * VK_TILE * k
+        @nexprs 4 i -> s_i = fmadd(x, vload(F16, r + 64 * (i - 1)), s_i)
+    end
+    two, n = vfill(Val(16), -2.0f0), vfill(Val(16), at(qn, 0))
+    @nexprs 4 i -> vstore(dist + 64 * (i - 1), fmadd(two, s_i, fadd(n, vload(F16, norm + 64 * (i - 1)))))
+    return nothing
+end
+function vk_front(t::Ptr{Float32}, q::Ptr{Float32}, norm::Ptr{Float32}, qn::Ptr{Float32}, dist::Ptr{Float32})
+    @nexprs 16 i -> s_i = vfill(Val(16), 0.0f0)
+    for k in 0:VK_DIM-1
+        r = t + 4 * VK_TILE * k
+        @nexprs 4 i -> t_i = vload(F16, r + 64 * (i - 1))
+        @nexprs 4 z -> begin
+            x_z = vfill(Val(16), at(q, (z - 1) * VK_DIM + k))
+            @nexprs 4 i -> s_{4z+i-4} = fmadd(x_z, t_i, s_{4z+i-4})
+        end
+    end
+    two = vfill(Val(16), -2.0f0)
+    @nexprs 4 z -> begin
+        n_z = vfill(Val(16), at(qn, z - 1))
+        @nexprs 4 i -> vstore(dist + 4 * VK_TILE * (z - 1) + 64 * (i - 1),
+                              fmadd(two, s_{4z+i-4}, fadd(n_z, vload(F16, norm + 64 * (i - 1)))))
+    end
+    return nothing
+end
+
+# Masque des distances de la tranche qui ne dépassent pas w : un bit par vecteur.
+@inline function vk_mask(dist::Ptr{Float32}, w::Float32)
+    x = vfill(Val(16), w)
+    m = UInt64(0)
+    @nexprs 4 i -> m |= UInt64(fle(vload(F16, dist + 64 * (i - 1)), x)) << (16 * (i - 1))
+    return m
 end
 
 # ------------------------------------------------------------------------------------------------ 1. sélection
