@@ -601,58 +601,60 @@ l'échauffement écarte ; il n'entre pas dans la note.
 
 | Implémentation | Lignes de code, écrites à la main | dont niveau spécialisé (fichiers à part) | Lignes engendrées | Octets compressés | Échappatoires (occurrences) | Primitives vectorielles explicites | dont propres à x86 |
 |---|---:|---:|---:|---:|---|---:|---:|
-| ada | 3046 | 476 | 0 | 20527 | vérifications coupées : 1 ; conversions non vérifiées (instances) : 28 ; adresses : 46 ; fonctions importées : 49 | 329 | 38 |
-| c | 1684 | 187 | 0 | 16914 | sans objet : le langage ne vérifie rien | 94 | 94 |
-| c3 | 2441 | 255 | 0 | 16147 | conversions de pointeurs : 20 ; fonctions du système déclarées : 6 | 131 | 0 |
-| chapel | 2161 | 348 | 0 | 16442 | pointeurs C : 256 ; déréférencements : 92 ; fonctions du système déclarées : 2 ; types et fonctions de l'en-tête de clang déclarés : 41 | 247 | 130 |
-| cpp | 1616 | 189 | 0 | 15559 | reinterpret_cast : 29 | 85 | 85 |
-| csharp | 1761 | 247 | 1146 | 16715 | unsafe : 14 ; stackalloc, fixed : 11 ; mémoire native, système : 3 | 192 | 44 |
-| d | 2175 | 275 | 0 | 16124 | cast : 190 ; __gshared : 20 ; fonctions du système déclarées : 2 ; IR de LLVM en ligne : 12 | 109 | 9 |
-| fortran | 2651 | 0 | 0 | 15555 | c_f_pointer, transfer : 51 ; fonctions du système : 2 | 0 | 0 |
-| go | 2247 | 240 | 2191 | 15968 | unsafe : 103 ; mémoire hors tas, système : 2 | 86 | 86 |
-| haskell | 1994 | 67 | 3010 | 17312 | accès par adresse : 500 ; fonctions C importées : 5 ; primitives non boxées : 199 | 65 | 0 |
-| java | 1880 | 192 | 1676 | 16597 | accès par adresse (Unsafe, segment FFM) : 264 ; fonctions natives : 4 | 95 | 0 |
-| julia | 2428 | 336 | 0 | 16916 | pointeurs bruts : 276 ; fonctions natives : 11 ; bornes non vérifiées : 76 ; IR de LLVM en ligne : 16 | 242 | 4 |
-| mojo | 2384 | 0 | 0 | 15760 | pointeurs non vérifiés : 354 ; adresses entières : 1 ; fonctions du système : 9 ; module privé de l'exécutif : 1 ; intrinsèque de LLVM par son nom, assembleur en ligne : 3 | 71 | 3 |
-| nim | 1860 | 220 | 0 | 15804 | cast : 88 ; addr : 112 ; fonctions importées : 44 ; gcsafe forcé : 20 | 95 | 36 |
-| odin | 2553 | 273 | 0 | 16388 | conversions de pointeurs : 59 ; fonctions du système déclarées : 11 | 65 | 1 |
-| oxcaml | 2243 | 304 | 2260 | 20044 | accès par adresse : 250 ; primitives du compilateur : 54 ; fonctions C appelées directement : 7 ; Obj.magic : 2 | 247 | 35 |
-| pascal | 2833 | 0 | 3042 | 15210 | pointeurs (^ et @) : 661 ; fonctions du système : 3 | 0 | 0 |
-| rust | 2369 | 272 | 0 | 17799 | unsafe : 191 ; accès sans borne : 23 ; fonctions du système : 1 | 91 | 91 |
-| swift | 2176 | 300 | 2488 | 17805 | pointeurs non vérifiés : 243 ; mémoire réinterprétée : 57 ; état partagé hors contrôle : 21 ; intrinsèques de clang, module Builtin : 60 | 156 | 58 |
-| zig | 2114 | 2 | 0 | 16127 | conversions de pointeurs : 55 ; appels du système : 9 ; assembleur : 3 | 45 | 3 |
+| ada | 3298 | 617 | 0 | 22241 | vérifications coupées : 1 ; conversions non vérifiées (instances) : 37 ; adresses : 66 ; fonctions importées : 70 | 363 | 45 |
+| c | 1803 | 260 | 0 | 18155 | sans objet : le langage ne vérifie rien | 151 | 151 |
+| c3 | 2622 | 377 | 0 | 17304 | conversions de pointeurs : 20 ; fonctions du système déclarées : 6 | 191 | 0 |
+| chapel | 2286 | 443 | 0 | 17470 | pointeurs C : 277 ; déréférencements : 92 ; fonctions du système déclarées : 2 ; types et fonctions de l'en-tête de clang déclarés : 55 | 302 | 180 |
+| cpp | 1738 | 262 | 0 | 16839 | reinterpret_cast : 29 | 142 | 142 |
+| csharp | 1905 | 331 | 1146 | 18050 | unsafe : 14 ; stackalloc, fixed : 12 ; mémoire native, système : 3 | 262 | 76 |
+| d | 2326 | 370 | 0 | 17344 | cast : 197 ; __gshared : 20 ; fonctions du système déclarées : 2 ; IR de LLVM en ligne : 13 | 160 | 9 |
+| fortran | 2688 | 0 | 0 | 15842 | c_f_pointer, transfer : 53 ; fonctions du système : 2 | 0 | 0 |
+| go | 2368 | 321 | 2191 | 17017 | unsafe : 103 ; mémoire hors tas, système : 2 | 106 | 106 |
+| haskell | 2169 | 191 | 3010 | 19196 | accès par adresse : 506 ; fonctions C importées : 5 ; primitives non boxées : 516 | 138 | 0 |
+| java | 2031 | 305 | 1676 | 17982 | accès par adresse (Unsafe, segment FFM) : 252 ; fonctions natives : 4 | 146 | 0 |
+| julia | 2558 | 415 | 0 | 18144 | pointeurs bruts : 302 ; fonctions natives : 11 ; bornes non vérifiées : 75 ; IR de LLVM en ligne : 19 | 257 | 4 |
+| mojo | 2487 | 0 | 0 | 16666 | pointeurs non vérifiés : 381 ; adresses entières : 1 ; fonctions du système : 9 ; module privé de l'exécutif : 1 ; intrinsèque de LLVM par son nom, assembleur en ligne : 3 | 87 | 3 |
+| nim | 1984 | 299 | 0 | 16934 | cast : 88 ; addr : 125 ; fonctions importées : 58 ; gcsafe forcé : 20 | 129 | 49 |
+| odin | 2703 | 362 | 0 | 17463 | conversions de pointeurs : 62 ; fonctions du système déclarées : 15 | 91 | 1 |
+| oxcaml | 2350 | 385 | 2260 | 21372 | accès par adresse : 252 ; primitives du compilateur : 63 ; fonctions C appelées directement : 7 ; Obj.magic : 2 | 286 | 43 |
+| pascal | 2913 | 0 | 3042 | 15561 | pointeurs (^ et @) : 659 ; fonctions du système : 3 | 0 | 0 |
+| rust | 2547 | 390 | 0 | 19124 | unsafe : 199 ; accès sans borne : 23 ; fonctions du système : 1 | 151 | 151 |
+| swift | 2293 | 366 | 2488 | 19036 | pointeurs non vérifiés : 264 ; mémoire réinterprétée : 57 ; état partagé hors contrôle : 21 ; intrinsèques de clang, module Builtin : 78 | 179 | 76 |
+| zig | 2284 | 2 | 0 | 17389 | conversions de pointeurs : 58 ; appels du système : 9 ; assembleur : 3 | 60 | 3 |
 
 Lignes non vides hors commentaires ; octets du même texte compressé par zlib ; occurrences des constructions qui
 sortent de ce que le langage vérifie ou gère ; primitives vectorielles explicites, et celles qui nomment une
-instruction de x86 (`olap/tools/count.py`). Les vingt textes pèsent de 15 à 21 Ko compressés : écrire ce moteur
+instruction de x86 (`olap/tools/count.py`). Les vingt textes pèsent de 16 à 22 Ko compressés : écrire ce moteur
 demande à peu près le même volume de code dans chaque langage, et aucun portage ne se passe d'échappatoire. Le niveau
 spécialisé de Mojo est dans le même fichier que son niveau portable, celui de Zig presque entièrement : la troisième
-colonne ne les compte pas. La mesure est grossière ; elle ne départage que des écarts francs.
+colonne ne les compte pas. La mesure est grossière ; elle ne départage que des écarts francs. Ce relevé et le suivant
+décrivent le code du jour, celui d'après la révision de VK (15 décembre) : elle a ajouté 2 737 lignes écrites à la main
+aux 44 616 de la campagne, soit 6 %, dont 1 513 dans les fichiers des niveaux spécialisés.
 
 ### Ce qui se recompilerait pour ARM
 
 | Implémentation | Primitives vectorielles explicites | dont propres à x86 | Niveau portable pour aarch64 | Niveau spécialisé pour aarch64 |
 |---|---:|---:|---|---|
-| ada | 329 | 38 |  | non essayé : pas de compilateur croisé installé |
-| c | 94 | 94 | non essayé : pas d'en-têtes de la bibliothèque C pour aarch64 | échoue : `/opt/llvm-23/lib/clang/23/include/immintrin.h:14:2: error: "This header is only meant to be used on x86 and x64 architecture"` |
-| c3 | 131 | 0 | compile | compile |
-| chapel | 247 | 130 |  | non essayé : l'exécutif n'est construit que pour x86-64 |
-| cpp | 85 | 85 | non essayé : pas d'en-têtes de la bibliothèque C pour aarch64 | échoue : `/opt/llvm-23/lib/clang/23/include/immintrin.h:14:2: error: "This header is only meant to be used on x86 and x64 architecture"` |
-| csharp | 192 | 44 |  | sans objet : le même code intermédiaire ; ses appels propres à x86 lèveraient une exception à l'exécution |
-| d | 109 | 9 | compile | échoue : `LLVM ERROR: Do not know how to split the result of this operator!` |
+| ada | 363 | 45 |  | non essayé : pas de compilateur croisé installé |
+| c | 151 | 151 | non essayé : pas d'en-têtes de la bibliothèque C pour aarch64 | échoue : `/opt/llvm-23/lib/clang/23/include/immintrin.h:14:2: error: "This header is only meant to be used on x86 and x64 architecture"` |
+| c3 | 191 | 0 | compile | compile |
+| chapel | 302 | 180 |  | non essayé : l'exécutif n'est construit que pour x86-64 |
+| cpp | 142 | 142 | non essayé : pas d'en-têtes de la bibliothèque C pour aarch64 | échoue : `/opt/llvm-23/lib/clang/23/include/immintrin.h:14:2: error: "This header is only meant to be used on x86 and x64 architecture"` |
+| csharp | 262 | 76 |  | sans objet : le même code intermédiaire ; ses appels propres à x86 lèveraient une exception à l'exécution |
+| d | 160 | 9 | compile | échoue : `LLVM ERROR: Do not know how to split the result of this operator!` |
 | fortran | 0 | 0 |  | pas de niveau spécialisé |
-| go | 86 | 86 | compile | échoue : `./special.go:64:19: undefined: archsimd.BroadcastInt32x16` |
-| haskell | 65 | 0 |  | non essayé : pas de compilateur croisé installé |
-| java | 95 | 0 |  | sans objet : le même code intermédiaire s'exécute sur ARM, et l'interface vectorielle du langage est portable |
-| julia | 242 | 4 |  | non essayé : le code est compilé à l'exécution, il n'y a pas de compilation croisée |
-| mojo | 71 | 3 | compile | échoue : `LLVM ERROR: Do not know how to split the result of this operator!` |
-| nim | 95 | 36 | compile | échoue : `/opt/llvm-23/lib/clang/23/include/immintrin.h:14:2: error: "This header is only meant to be used on x86 and x64 architecture"` |
-| odin | 65 | 1 | compile | échoue : `special.odin(343:3) Error: '_mm_sfence' is not declared by 'x86'` |
-| oxcaml | 247 | 35 |  | non essayé : le compilateur installé ne vise que x86-64 |
+| go | 106 | 106 | compile | échoue : `./special.go:65:19: undefined: archsimd.BroadcastInt32x16` |
+| haskell | 138 | 0 |  | non essayé : pas de compilateur croisé installé |
+| java | 146 | 0 |  | sans objet : le même code intermédiaire s'exécute sur ARM, et l'interface vectorielle du langage est portable |
+| julia | 257 | 4 |  | non essayé : le code est compilé à l'exécution, il n'y a pas de compilation croisée |
+| mojo | 87 | 3 | compile | échoue : `LLVM ERROR: Do not know how to split the result of this operator!` |
+| nim | 129 | 49 | compile | échoue : `/opt/llvm-23/lib/clang/23/include/immintrin.h:14:2: error: "This header is only meant to be used on x86 and x64 architecture"` |
+| odin | 91 | 1 | compile | échoue : `special.odin(446:3) Error: '_mm_sfence' is not declared by 'x86'` |
+| oxcaml | 286 | 43 |  | non essayé : le compilateur installé ne vise que x86-64 |
 | pascal | 0 | 0 |  | pas de niveau spécialisé |
-| rust | 91 | 91 |  | non essayé : la bibliothèque standard de la cible n'est pas installée (`rustup target add`) |
-| swift | 156 | 58 |  | non essayé : la bibliothèque standard de la cible n'est pas installée |
-| zig | 45 | 3 | compile | échoue : `error: unknown asm constraint 'v'` |
+| rust | 151 | 151 |  | non essayé : la bibliothèque standard de la cible n'est pas installée (`rustup target add`) |
+| swift | 179 | 76 |  | non essayé : la bibliothèque standard de la cible n'est pas installée |
+| zig | 60 | 3 | compile | échoue : `error: unknown asm constraint 'v'` |
 
 Les niveaux spécialisés sont écrits pour le processeur du banc (AVX-512 ; AVX2 pour OxCaml). Ce relevé dit ce
 qu'il en resterait sur ARM, sans rien exécuter : il n'y a pas de machine ARM ici. `olap/tools/count.py` compte, dans
@@ -666,10 +668,10 @@ portable servant de témoin.
 * **Cinq butent sur quelques lignes**, le reste étant écrit avec les vecteurs du langage : Odin sur une barrière
   d'écriture non temporelle, Zig sur ses trois blocs d'assembleur, Mojo et D sur les trois et les neuf instructions
   qu'ils nomment, où le générateur de code de LLVM s'arrête ; Julia en nomme quatre, sans essai possible.
-* **Cinq ont une couche à réécrire**, que le reste du texte appelle : 35 primitives du compilateur pour OxCaml, 36
-  intrinsèques importées pour Nim, 38 fonctions intégrées de GCC pour Ada, 44 appels pour C#, 58 pour Swift.
+* **Cinq ont une couche à réécrire**, que le reste du texte appelle : 43 primitives du compilateur pour OxCaml, 49
+  intrinsèques importées pour Nim, 45 fonctions intégrées de GCC pour Ada, 76 appels pour C#, 76 pour Swift.
 * **Cinq sont à réécrire en grande partie.** C, C++ et Rust nomment x86 à chaque ligne vectorielle, par les
-  intrinsèques ; Chapel une fois sur deux (130 sur 247), par les intrinsèques de clang qu'il déclare. Go aussi à
+  intrinsèques ; Chapel trois fois sur cinq (180 sur 302), par les intrinsèques de clang qu'il déclare. Go aussi à
   chaque ligne, mais par des types : son paquet vectoriel (`simd/archsimd`) a des types de 128 bits pour arm64, et
   le portage n'emploie que ceux de 256 et de 512 bits, que le paquet n'a que pour x86. Un paquet `simd` à largeur
   indifférente existe à côté, expérimental comme lui ; le portage ne l'a pas essayé.
