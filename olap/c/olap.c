@@ -355,6 +355,9 @@ static inline void smap_add(SMap *m, uint64_t hash, int64_t ikey, uint64_t ref, 
 // Les primitives qui suivent ont une forme portable, ici, et une forme spécialisée, dans olap_special.h.
 typedef struct { int64_t qty, base, disc_price, charge, disc, count, pad[2]; } Agg1;  // un groupe de T1
 enum { VK_DIM = 128 };  // composantes d'un vecteur de VK
+#ifndef VK_TILE
+#define VK_TILE 64  /* vecteurs de base d'une tranche : 32 Kio */
+#endif
 
 #ifdef SPECIAL
 #include "olap_special.h"
@@ -378,6 +381,46 @@ static inline float dot(const float *restrict a, const float *restrict b) {
   for (uint32_t h = 8; h >= 1; h /= 2)  // réduction par moitiés : les voies j et j + h s'additionnent
     for (uint32_t j = 0; j < h; j++) s[j] += s[j + h];
   return s[0];
+}
+
+// Tranche transposée de VK (SPEC, 4.9) : T porte les VK_TILE vecteurs d'une tranche composante par composante, la
+// ligne k étant la composante k des vecteurs. Une tranche de n vecteurs seulement est complétée par des zéros.
+enum { VK_FRONT = 2 };  // requêtes menées de front devant une tranche
+static inline void vk_transpose(const float *restrict v, uint32_t n, float *restrict T) {
+  for (uint32_t j = 0; j < n; j++)
+    for (uint32_t k = 0; k < VK_DIM; k++) T[k * VK_TILE + j] = v[(size_t)j * VK_DIM + k];
+  for (uint32_t j = n; j < VK_TILE; j++)
+    for (uint32_t k = 0; k < VK_DIM; k++) T[k * VK_TILE + j] = 0.0f;
+}
+// Distances d'une requête, puis de deux menées de front, aux vecteurs de la tranche. Chaque composante de la requête
+// multiplie une ligne de T ; les accumulateurs sont les produits scalaires : ni voies ni réduction, et la boucle sur j
+// se vectorise sans réordonner d'additions. À deux requêtes, chaque ligne, lue une fois, sert les deux.
+static inline void vk_one(const float *restrict T, const float *restrict q, const float *restrict norm,
+                          const float *restrict qn, float *restrict dist) {
+  float a[VK_TILE] = {0};
+  for (uint32_t k = 0; k < VK_DIM; k++) {
+    const float x = q[k];
+    for (uint32_t j = 0; j < VK_TILE; j++) a[j] += x * T[k * VK_TILE + j];
+  }
+  for (uint32_t j = 0; j < VK_TILE; j++) dist[j] = qn[0] + norm[j] - 2.0f * a[j];
+}
+static inline void vk_front(const float *restrict T, const float *restrict q, const float *restrict norm,
+                            const float *restrict qn, float *restrict dist) {
+  float a[VK_TILE] = {0}, b[VK_TILE] = {0};
+  for (uint32_t k = 0; k < VK_DIM; k++) {
+    const float x = q[k], y = q[VK_DIM + k];
+    for (uint32_t j = 0; j < VK_TILE; j++) { a[j] += x * T[k * VK_TILE + j]; b[j] += y * T[k * VK_TILE + j]; }
+  }
+  for (uint32_t j = 0; j < VK_TILE; j++) {
+    dist[j] = qn[0] + norm[j] - 2.0f * a[j];
+    dist[VK_TILE + j] = qn[1] + norm[j] - 2.0f * b[j];
+  }
+}
+// Nombre de distances de la tranche qui ne dépassent pas w : nul presque toujours, et la boucle se vectorise.
+static inline uint32_t vk_reach(const float *restrict dist, float w) {
+  uint32_t c = 0;
+  for (uint32_t j = 0; j < VK_TILE; j++) c += dist[j] <= w;
+  return c;
 }
 
 // Sélection. Positions (base + i) des valeurs v[i] comprises entre lo et hi, bornes comprises ; sans branchement.
@@ -1540,13 +1583,11 @@ static double now(void) {
 }
 // ================================================================================================ VK
 // Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
-// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, pour chaque requête, le produit scalaire avec
-// chaque vecteur du morceau ; distance = norme de la requête + norme du vecteur - 2 x produit. Chaque fil garde, par
-// requête, ses dix meilleurs dans un tableau trié par (distance, identifiant).
+// de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, transposée une
+// fois (SPEC, 4.9), les distances de chaque requête aux vecteurs de la tranche : norme de la requête + norme du
+// vecteur - 2 x produit. Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance,
+// identifiant).
 enum { VK_K = 10 };
-#ifndef VK_TILE
-#define VK_TILE 64  /* vecteurs de base d'une tranche : 32 Kio */
-#endif
 typedef struct { float d; int32_t id; } Near;
 static struct { Col base, query; const float *bv, *qv; uint32_t nq; float *qn; Near *best; Counter ctr; } vk;
 
@@ -1556,30 +1597,46 @@ static inline void near_insert(Near *b, float d, int32_t id) {
   for (; j > 0 && near_before(d, id, &b[j - 1]); j--) b[j] = b[j - 1];
   b[j].d = d; b[j].id = id;
 }
-// Une requête devant une tranche de n vecteurs, dont le premier a l'identifiant id. Les quatre pointeurs sont
-// déclarés sans recouvrement : le compilateur peut alors garder la requête dans des registres d'un vecteur à l'autre
-// (16 chargements par produit au lieu de 32 ; sans cela, toute écriture dans les dix meilleurs l'oblige à la relire).
-static inline void vk_tile(const float *restrict qv, float qn, const float *restrict v, const float *restrict norm,
-                           uint32_t n, int32_t id, Near *restrict b) {
-  for (uint32_t i = 0; i < n; i++) {
-    const float d = qn + norm[i] - 2.0f * dot(qv, v + (size_t)i * VK_DIM);
-    if (near_before(d, id + (int32_t)i, &b[VK_K - 1])) near_insert(b, d, id + (int32_t)i);
+// Les distances d'une requête aux n vecteurs d'une tranche, dont le premier a l'identifiant id, devant ses dix
+// meilleurs. Si toutes dépassent celle du dixième, rien à faire ; sinon elles sont présentées dans l'ordre des
+// identifiants, comme si les vecteurs étaient venus un par un.
+static inline void vk_offer(const float *restrict dist, uint32_t n, int32_t id, Near *restrict b) {
+#ifdef SPECIAL
+  for (uint64_t m = vk_mask(dist, b[VK_K - 1].d) & (n < 64 ? (1ull << n) - 1 : ~0ull); m; m &= m - 1) {
+    const uint32_t i = (uint32_t)stdc_trailing_zeros(m);
+    if (near_before(dist[i], id + (int32_t)i, &b[VK_K - 1])) near_insert(b, dist[i], id + (int32_t)i);
   }
+#else
+  if (!vk_reach(dist, b[VK_K - 1].d)) return;
+  for (uint32_t i = 0; i < n; i++)
+    if (near_before(dist[i], id + (int32_t)i, &b[VK_K - 1])) near_insert(b, dist[i], id + (int32_t)i);
+#endif
 }
 static void vk_task(int tid) {
   Near *best = vk.best + (size_t)tid * vk.nq * VK_K;
   for (uint32_t i = 0; i < vk.nq * VK_K; i++) { best[i].d = __builtin_inff(); best[i].id = INT32_MAX; }
   float *norm = arena_alloc(&arena[tid], VEC * sizeof(float));
+  float *T = arena_alloc(&arena[tid], (size_t)VK_DIM * VK_TILE * sizeof(float));  // la tranche transposée : 32 Kio
+  float *dist = arena_alloc(&arena[tid], (size_t)VK_FRONT * VK_TILE * sizeof(float));
   for (int64_t m; (m = take(&vk.ctr)) >= 0;) {
     const uint64_t row = (uint64_t)m * VEC;
     const uint32_t n = vk.base.nrows - row < VEC ? (uint32_t)(vk.base.nrows - row) : VEC;
     const float *v = vk.bv + row * VK_DIM;
     for (uint32_t i = 0; i < n; i++) norm[i] = dot(v + (size_t)i * VK_DIM, v + (size_t)i * VK_DIM);
+    for (uint32_t i = n; i % VK_TILE; i++) norm[i] = 0.0f;  // dernière tranche incomplète : normes des zéros
     for (uint32_t t = 0; t < n; t += VK_TILE) {  // tranche de vecteurs qui tient dans le cache de premier niveau
-      const uint32_t te = t + VK_TILE < n ? t + VK_TILE : n;
-      for (uint32_t q = 0; q < vk.nq; q++)
-        vk_tile(vk.qv + (size_t)q * VK_DIM, vk.qn[q], v + (size_t)t * VK_DIM, norm + t, te - t, (int32_t)(row + t),
-                best + (size_t)q * VK_K);
+      const uint32_t cnt = n - t < VK_TILE ? n - t : VK_TILE;
+      const int32_t id = (int32_t)(row + t);
+      vk_transpose(v + (size_t)t * VK_DIM, cnt, T);
+      uint32_t q = 0;
+      for (; q + VK_FRONT <= vk.nq; q += VK_FRONT) {
+        vk_front(T, vk.qv + (size_t)q * VK_DIM, norm + t, vk.qn + q, dist);
+        for (uint32_t z = 0; z < VK_FRONT; z++) vk_offer(dist + z * VK_TILE, cnt, id, best + (size_t)(q + z) * VK_K);
+      }
+      for (; q < vk.nq; q++) {
+        vk_one(T, vk.qv + (size_t)q * VK_DIM, norm + t, vk.qn + q, dist);
+        vk_offer(dist, cnt, id, best + (size_t)q * VK_K);
+      }
     }
   }
 }

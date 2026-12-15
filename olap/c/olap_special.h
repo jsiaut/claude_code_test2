@@ -7,7 +7,8 @@
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   4. répartition : un tampon de 64 octets par partition, vidé par une écriture non temporelle ;
 //   5. préchargement des cases et des octets à venir dans les agrégations et les sondes (dans olap.c, sous SPECIAL) ;
-//   6. produit scalaire de VK : seize voies dans un registre, multiplication et addition fusionnées ;
+//   6. VK : produit scalaire à seize voies dans un registre, multiplication et addition fusionnées (les normes) ;
+//      tranche transposée dans les registres, quatre requêtes de front, candidates par le masque d'une comparaison ;
 //   7. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 #include <immintrin.h>
 
@@ -164,11 +165,91 @@ static inline void prefix_sum(int32_t *out, uint32_t n, int32_t first) {
   }
 }
 
-// ------------------------------------------------------------------------------------------------ 6. produit scalaire
+// ------------------------------------------------------------------------------------------------ 6. VK
 static inline float dot(const float *a, const float *b) {
   __m512 s = _mm512_setzero_ps();
   for (uint32_t k = 0; k < VK_DIM; k += 16) s = _mm512_fmadd_ps(_mm512_loadu_ps(a + k), _mm512_loadu_ps(b + k), s);
   return _mm512_reduce_add_ps(s);
+}
+// Tranche transposée (SPEC, 4.9) : T porte les 64 vecteurs d'une tranche composante par composante, quatre registres
+// par ligne. Seize vecteurs sur seize composantes se transposent dans les registres : voies entrelacées par paires,
+// puis par quatre, puis quarts de registre échangés.
+_Static_assert(VK_TILE == 64 && VK_DIM % 16 == 0, "la tranche transposée tient dans quatre registres par ligne");
+enum { VK_FRONT = 4 };  // requêtes menées de front devant une tranche
+static inline void transpose16(__m512 r[16]) {
+  __m512 t[16], u[16];
+  for (int i = 0; i < 16; i += 2) { t[i] = _mm512_unpacklo_ps(r[i], r[i + 1]); t[i + 1] = _mm512_unpackhi_ps(r[i], r[i + 1]); }
+  for (int i = 0; i < 16; i += 4) {
+    u[i] = _mm512_castpd_ps(_mm512_unpacklo_pd(_mm512_castps_pd(t[i]), _mm512_castps_pd(t[i + 2])));
+    u[i + 1] = _mm512_castpd_ps(_mm512_unpackhi_pd(_mm512_castps_pd(t[i]), _mm512_castps_pd(t[i + 2])));
+    u[i + 2] = _mm512_castpd_ps(_mm512_unpacklo_pd(_mm512_castps_pd(t[i + 1]), _mm512_castps_pd(t[i + 3])));
+    u[i + 3] = _mm512_castpd_ps(_mm512_unpackhi_pd(_mm512_castps_pd(t[i + 1]), _mm512_castps_pd(t[i + 3])));
+  }
+  for (int e = 0; e < 4; e++) {
+    const __m512 ab_lo = _mm512_shuffle_f32x4(u[e], u[4 + e], 0x88), ab_hi = _mm512_shuffle_f32x4(u[e], u[4 + e], 0xDD);
+    const __m512 cd_lo = _mm512_shuffle_f32x4(u[8 + e], u[12 + e], 0x88), cd_hi = _mm512_shuffle_f32x4(u[8 + e], u[12 + e], 0xDD);
+    r[e] = _mm512_shuffle_f32x4(ab_lo, cd_lo, 0x88);
+    r[4 + e] = _mm512_shuffle_f32x4(ab_hi, cd_hi, 0x88);
+    r[8 + e] = _mm512_shuffle_f32x4(ab_lo, cd_lo, 0xDD);
+    r[12 + e] = _mm512_shuffle_f32x4(ab_hi, cd_hi, 0xDD);
+  }
+}
+static inline void vk_transpose(const float *restrict v, uint32_t n, float *restrict T) {
+  if (n < VK_TILE) {  // tranche incomplète, la dernière d'une table : copie, complétée par des zéros
+    for (uint32_t k = 0; k < VK_DIM; k++)
+      for (uint32_t j = 0; j < VK_TILE; j++) T[k * VK_TILE + j] = j < n ? v[(size_t)j * VK_DIM + k] : 0.0f;
+    return;
+  }
+  for (uint32_t jb = 0; jb < VK_TILE; jb += 16)
+    for (uint32_t kb = 0; kb < VK_DIM; kb += 16) {
+      __m512 r[16];
+      for (uint32_t i = 0; i < 16; i++) r[i] = _mm512_loadu_ps(v + (size_t)(jb + i) * VK_DIM + kb);
+      transpose16(r);
+      for (uint32_t d = 0; d < 16; d++) _mm512_store_ps(T + (size_t)(kb + d) * VK_TILE + jb, r[d]);
+    }
+}
+// Distances d'une requête, puis de quatre menées de front, aux 64 vecteurs de la tranche. Chaque composante d'une
+// requête, diffusée dans un registre, multiplie une ligne de T ; quatre registres d'accumulateurs par requête sont ses
+// 64 produits scalaires, sans réduction. À quatre requêtes, chaque ligne, lue une fois, sert les quatre.
+static inline void vk_one(const float *restrict T, const float *restrict q, const float *restrict norm,
+                          const float *restrict qn, float *restrict dist) {
+  __m512 s[4];
+  for (int i = 0; i < 4; i++) s[i] = _mm512_setzero_ps();
+  for (uint32_t k = 0; k < VK_DIM; k++) {
+    const __m512 x = _mm512_set1_ps(q[k]);
+    for (int i = 0; i < 4; i++) s[i] = _mm512_fmadd_ps(x, _mm512_load_ps(T + k * VK_TILE + 16 * i), s[i]);
+  }
+  const __m512 two = _mm512_set1_ps(2.0f), n = _mm512_set1_ps(qn[0]);
+  for (int i = 0; i < 4; i++)
+    _mm512_store_ps(dist + 16 * i, _mm512_fnmadd_ps(two, s[i], _mm512_add_ps(n, _mm512_loadu_ps(norm + 16 * i))));
+}
+static inline void vk_front(const float *restrict T, const float *restrict q, const float *restrict norm,
+                            const float *restrict qn, float *restrict dist) {
+  __m512 s[16];
+  for (int i = 0; i < 16; i++) s[i] = _mm512_setzero_ps();
+  for (uint32_t k = 0; k < VK_DIM; k++) {
+    const __m512 t0 = _mm512_load_ps(T + k * VK_TILE), t1 = _mm512_load_ps(T + k * VK_TILE + 16),
+                 t2 = _mm512_load_ps(T + k * VK_TILE + 32), t3 = _mm512_load_ps(T + k * VK_TILE + 48);
+    for (int z = 0; z < 4; z++) {
+      const __m512 x = _mm512_set1_ps(q[z * VK_DIM + k]);
+      s[4 * z] = _mm512_fmadd_ps(x, t0, s[4 * z]); s[4 * z + 1] = _mm512_fmadd_ps(x, t1, s[4 * z + 1]);
+      s[4 * z + 2] = _mm512_fmadd_ps(x, t2, s[4 * z + 2]); s[4 * z + 3] = _mm512_fmadd_ps(x, t3, s[4 * z + 3]);
+    }
+  }
+  const __m512 two = _mm512_set1_ps(2.0f);
+  for (int z = 0; z < 4; z++) {
+    const __m512 n = _mm512_set1_ps(qn[z]);
+    for (int i = 0; i < 4; i++)
+      _mm512_store_ps(dist + z * VK_TILE + 16 * i,
+                      _mm512_fnmadd_ps(two, s[4 * z + i], _mm512_add_ps(n, _mm512_loadu_ps(norm + 16 * i))));
+  }
+}
+// Masque des distances de la tranche qui ne dépassent pas w : un bit par vecteur.
+static inline uint64_t vk_mask(const float *restrict dist, float w) {
+  const __m512 x = _mm512_set1_ps(w);
+  uint64_t m = 0;
+  for (int i = 0; i < 4; i++) m |= (uint64_t)_mm512_cmp_ps_mask(_mm512_load_ps(dist + 16 * i), x, _CMP_LE_OQ) << (16 * i);
+  return m;
 }
 
 // ------------------------------------------------------------------------------------------------ 4. répartition

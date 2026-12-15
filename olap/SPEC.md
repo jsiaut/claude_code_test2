@@ -7,7 +7,8 @@ fait foi. État : gelé le 28 novembre 2026, après la validation de la référe
 précisé le même jour par les six premiers portages (réglages libres, compilateur, marges), sans changement de plan ;
 étendu le 29 novembre par une onzième requête, TS, un tri ([`docs/V7.md`](../docs/V7.md), 23) ; étendu le 30
 novembre par une douzième, VK, les dix plus proches voisins, et par le format MSC2, à quatre encodages
-([`docs/V7.md`](../docs/V7.md), 29).*
+([`docs/V7.md`](../docs/V7.md), 29) ; révisé le 15 décembre pour VK, dont les produits d'une tranche peuvent se faire
+tous ensemble ([`docs/V7.md`](../docs/V7.md), 49 à 51).*
 
 ## 1. Contrat d'une implémentation
 
@@ -101,10 +102,14 @@ longueurs de `URL` et de `SearchPhrase`, les plages pour une part des blocs de `
 | VK : voisins gardés par requête | 10 |
 | VK : vecteurs de base d'une tranche | 64 (32 Kio) |
 | VK : voies du produit scalaire | 16 |
+| VK : requêtes menées de front devant une tranche transposée | 2 au niveau portable, 4 au niveau spécialisé |
 
 Mesurés sur la référence C avant le gel : 256 à 4 096 partitions (T18 gagne 12 % de 256 à 1 024, le reste ne bouge
 pas) ; vecteurs de 1 024 à 4 096 lignes (aucun effet mesurable) ; pages larges (4.6). Pour VK, le 30 novembre :
-tranches de 16, 32 ou 64 vecteurs de base, même temps ; de 128 ou sans tranche, 25 % de plus.
+tranches de 16, 32 ou 64 vecteurs de base, même temps ; de 128 ou sans tranche, 25 % de plus. Devant une tranche
+transposée, le 15 décembre, au niveau portable : une requête à la fois, 0,87 fois le temps d'avant par clang et 1,04
+par gcc ; deux de front, de 0,75 à 0,80 et de 0,70 à 0,82 ; quatre, 0,85 et 0,75. Au niveau spécialisé : deux de
+front, 0,59 ; quatre, de 0,51 à 0,53.
 
 ## 4. Primitives
 
@@ -232,7 +237,9 @@ dans cet ordre. Le tri est écrit dans chaque langage, sans tri de bibliothèque
 
 ### 4.9 Produit scalaire, dix meilleurs
 
-VK calcule en simple précision, sur des vecteurs de 128 composantes.
+VK calcule en simple précision, sur des vecteurs de 128 composantes. Les produits d'une requête et des vecteurs d'une
+tranche s'écrivent de deux manières : un vecteur à la fois, par le produit scalaire à seize voies et ses variantes, ou
+tous ensemble, par la tranche transposée. La référence prend la seconde ; les normes gardent le produit scalaire.
 
 * **Produit scalaire** : seize voies. Seize accumulateurs partent de zéro ; la composante `k` des deux vecteurs ajoute
   son produit à l'accumulateur `k mod 16` ; puis réduction par moitiés : les accumulateurs `j` et `j + 8`
@@ -255,12 +262,27 @@ VK calcule en simple précision, sur des vecteurs de 128 composantes.
 * **Produits en deux temps** : quand son compilateur ne vectorise pas le produit écrit d'un seul tenant, un portage
   peut, au niveau portable, écrire les seize voies de chaque produit d'une tranche en mémoire, puis les réduire par
   moitiés au moment de la comparaison ; il le consigne. L'ordre des comparaisons et les résultats ne changent pas.
-  La référence garde la forme d'un seul tenant.
+  Pour ses normes, la référence garde la forme d'un seul tenant.
 * **Plusieurs vecteurs à la fois** : quand son compilateur ne vectorise pas le produit, un portage peut, au niveau
   portable, mener de front les produits de la requête et de deux ou trois vecteurs de la tranche : chaque composante
   de la requête, lue une fois, sert tous ces produits, et chaque vecteur garde ses accumulateurs, deux ou plus. C'est,
   en code scalaire, ce que la requête gardée dans les registres donne au code vectorisé. Il le consigne. L'ordre des
   comparaisons et les résultats ne changent pas.
+* **Tranche transposée** (depuis le 15 décembre 2026 ; [`docs/V7.md`](../docs/V7.md), 49 à 51) : le même calcul, tranche
+  par tranche. Les 64 vecteurs d'une tranche sont recopiés une fois, composante par composante : 128 lignes de 64
+  valeurs, 32 Kio, propres au fil, la ligne `k` portant la composante `k` des 64 vecteurs ; une tranche incomplète est
+  complétée par des zéros. Pour une requête, 64 accumulateurs partent de zéro ; la composante `k` de la requête
+  multiplie la ligne `k`, qui s'ajoute aux accumulateurs : après 128 lignes, l'accumulateur `j` est le produit scalaire
+  de la requête et du vecteur `j`. Il n'y a ni voies ni réduction : la boucle sur les 64 valeurs d'une ligne se
+  vectorise sans réordonner d'additions, et les résultats sont ceux du produit vecteur par vecteur, toute somme
+  partielle étant un entier exact. Les 64 distances sont alors calculées ; un compte dit combien ne dépassent pas la
+  distance du dixième meilleur : nul, presque toujours, et la tranche est finie pour cette requête ; sinon les 64
+  couples (distance, identifiant) sont présentés aux dix meilleurs dans l'ordre des identifiants. Plusieurs requêtes
+  sont menées de front, chaque ligne, lue une fois, les servant toutes : deux au niveau portable, où le compilateur de
+  la référence garde alors seize accumulateurs de huit voies dans ses registres ; quatre au niveau spécialisé, où la
+  transposition se fait dans les registres et où la comparaison rend un masque. C'est la forme de la référence aux deux
+  niveaux. En code scalaire elle coûte 1,4 fois le temps du produit à seize voies : un portage la prend là où il y
+  gagne et garde ailleurs le produit vecteur par vecteur ; il le consigne.
 * **Dix meilleurs** : un tableau de dix couples (distance, identifiant), trié par distance croissante puis identifiant
   croissant, qui part de dix couples (infini, plus grand entier). Un candidat qui précède le dernier est inséré à sa
   place par décalage.
@@ -354,11 +376,11 @@ Parcours exhaustif, sans index. Ce n'est une requête ni de TPC-H ni de ClickBen
 
 1. Le fil principal calcule la norme au carré de chaque vecteur de requête (4.9).
 2. Parcours de `base` par morceaux de 2 048 vecteurs, pris par le compteur partagé. Par morceau : la norme au carré
-   de chaque vecteur ; puis, par tranche de 64 vecteurs du morceau, pour chaque requête, pour chaque vecteur de la
-   tranche : le produit scalaire de la requête et du vecteur, la distance `norme de la requête + norme du vecteur −
-   2 × produit`, et l'insertion dans les dix meilleurs de la requête, propres au fil, si le couple (distance,
-   identifiant) précède leur dernier. La tranche tient dans le cache de premier niveau, où elle est relue pour
-   chaque requête.
+   de chaque vecteur ; puis, par tranche de 64 vecteurs du morceau, pour chaque requête : ses produits scalaires avec
+   les vecteurs de la tranche, un vecteur à la fois ou tous ensemble (4.9) ; puis, pour chaque vecteur de la tranche,
+   dans l'ordre, la distance `norme de la requête + norme du vecteur − 2 × produit`, et l'insertion dans les dix
+   meilleurs de la requête, propres au fil, si le couple (distance, identifiant) précède leur dernier. La tranche,
+   transposée ou non, tient dans le cache de premier niveau, où elle est relue pour chaque requête.
 3. Fusion : pour chaque requête, les dix meilleurs de tous les fils.
 
 ### Ce que les plans ne font pas
@@ -400,13 +422,19 @@ celles des voisins fournis avec SIFT1M.
   d'octets et décalages variables) ; la sélection (compression des positions retenues) ; l'agrégation de T1 (sommes
   masquées par groupe) ; la recherche de sous-chaîne (64 positions à la fois) ; la répartition (un tampon de 64 octets
   par partition, vidé par une écriture non temporelle) ; le préchargement des cases et des octets à venir dans les
-  agrégations et les jointures par partition ; le produit scalaire de VK (seize voies dans un registre,
-  multiplication et addition fusionnées) ; la somme préfixe des blocs en deltas (seize valeurs à la fois, par
+  agrégations et les jointures par partition ; VK (les normes par un produit scalaire à seize voies dans un registre,
+  multiplication et addition fusionnées ; la tranche transposée dans les registres, quatre requêtes de front, les
+  candidates par le masque d'une comparaison) ; la somme préfixe des blocs en deltas (seize valeurs à la fois, par
   décalages de voies : 5 à 6 % de moins sur T18). Le tri de TS (4.8) n'est pas spécialisé : à ce niveau, TS prend la
-  répartition du niveau et garde son tri. Le remplissage des plages ne l'est pas non plus : écrit par registres
-  entiers, il rend 2 % au plus et demande une marge à chaque vecteur de travail. Une implémentation spécialise ce
-  que son langage permet d'écrire ; là où le compilateur ne vectorise pas de lui-même, elle écrit aussi en SIMD
-  explicite les expressions et les hachages par vecteur, que la référence laisse à son compilateur aux deux niveaux.
+  répartition du niveau et garde son tri. Le remplissage des plages ne l'est pas non plus : écrit par registres entiers,
+  il rend 2 % au plus et demande une marge à chaque vecteur de travail. Une implémentation spécialise ce que son langage
+  permet d'écrire ; là où le compilateur ne vectorise pas de lui-même, elle écrit aussi en SIMD explicite les
+  expressions et les hachages par vecteur, que la référence laisse à son compilateur aux deux niveaux.
+* **Ce que le niveau spécialisé n'est pas.** C'est le plan commun, écrit avec les instructions de la cible : ce n'est
+  pas le plafond de la machine. Sondées le 15 décembre 2026 sur la référence ([`docs/V7.md`](../docs/V7.md), 49), les
+  trois requêtes où le calcul domine laissaient de 0,42 à 0,59 fois leur temps à un noyau écrit pour la machine. Sur VK,
+  cette forme reste dans le plan : c'est la tranche transposée (4.9). Sur T1 et T6 elle en sort, les colonnes compactées
+  n'y étant plus décodées en vecteurs de 32 bits ; à plan gardé, des primitives refaites n'y rendent que 3 à 18 %.
 * **Compilateur.** Un langage qui en a plusieurs est mesuré avec celui de la référence quand il le partage (C et C++
   par clang) ; l'autre se construit par `MS_CC=gcc` et se mesure à part.
 * **Marge de lecture.** Une implémentation peut charger chaque colonne avec 64 octets nuls de marge et donner 16
@@ -428,6 +456,7 @@ la référence », ou ce que le langage empêche et ce qui est fait à la place.
 | Calcul d'expressions | décodage aux seules positions retenues | T6, T9, T18, C36 |
 | Calcul d'expressions | blocs en dictionnaire, en plages, en deltas : lecture du dictionnaire, remplissage, somme préfixe | toutes sauf C4 et VK |
 | Calcul d'expressions | produit scalaire à seize voies, en simple précision | VK |
+| Calcul d'expressions | tranche transposée : les produits d'une requête et des 64 vecteurs d'une tranche, plusieurs requêtes de front | VK |
 | Calcul d'expressions | requête gardée dans les registres le temps d'une tranche : pointeurs sans recouvrement | VK |
 | Calcul d'expressions | arithmétique entière exacte sur 64 bits, primitives par vecteur | T1, T6, T9 |
 | Calcul d'expressions | recherche de sous-chaîne par mots de 8 octets | T9, C20 |
