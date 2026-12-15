@@ -1560,21 +1560,26 @@ public final class Olap {
 
     // ================================================================================================ VK
     // Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours
-    // exhaustif de la base. Morceaux de VEC vecteurs de base : leurs normes, puis, par tranche de VK_TILE vecteurs, pour
-    // chaque requête, le produit scalaire avec chaque vecteur ; distance = norme de la requête + norme du vecteur -
-    // 2 x produit. Chaque fil garde, par requête, ses dix meilleurs, triés par (distance, identifiant), dans deux
-    // tableaux parallèles : le langage n'a pas de tableau de structures. Les produits d'une tranche sont calculés
-    // d'abord (Level.dots), puis comparés : une primitive par tranche, comme les autres primitives de ce portage.
+    // exhaustif de la base. Par tranche de VK_TILE vecteurs de base : leurs normes, la tranche transposée (SPEC, 4.9),
+    // puis, pour Level.VK_FRONT requêtes à la fois, leurs distances aux vecteurs de la tranche (norme de la requête +
+    // norme du vecteur - 2 x produit). Chaque fil garde, par requête, ses dix meilleurs, triés par (distance,
+    // identifiant), dans deux tableaux parallèles : le langage n'a pas de tableau de structures. La transposition, les
+    // distances et leur présentation aux dix meilleurs sont du niveau.
     static final class VK implements Query {
         final Col base = open("base", "vec"), query = open("query", "vec");
         final int nq = (int) query.nrows;
         final float[] qn = new float[nq];
-        final float[][] bestD = new float[NT][nq * VK_K], norm = new float[NT][VEC], prod = new float[NT][VK_TILE];
+        final float[] qv = new float[nq * VK_DIM];  // les requêtes, copiées dans le tas à l'ouverture
+        final float[][] bestD = new float[NT][nq * VK_K], norm = new float[NT][VK_TILE];
+        final float[][] tile = new float[NT][VK_DIM * VK_TILE];  // la tranche transposée : 32 Kio
+        final int[][] work = new int[NT][256];                   // seize registres de travail, pour le niveau spécialisé
+        final float[][] dist = new float[NT][Level.VK_FRONT * VK_TILE];
         final int[][] bestId = new int[NT][nq * VK_K];
         final Counter ctr = new Counter();
 
         VK() {
             if (base.kind != 3 || query.kind != 3 || base.auxCount != VK_DIM || query.auxCount != VK_DIM) die("vecteurs");
+            for (int i = 0; i < qv.length; i++) qv[i] = getFloat(query.data + 4L * i);
         }
         static boolean before(float d, int id, float d2, int id2) { return d < d2 || (d == d2 && id < id2); }
         /** Insère (d, id) à sa place parmi les dix couples qui commencent en o. */
@@ -1588,24 +1593,27 @@ public final class Olap {
             bi[o + j] = id;
         }
         void task(int tid) {
-            final float[] bd = bestD[tid], norm = this.norm[tid], prod = this.prod[tid];
-            final int[] bi = bestId[tid];
+            final float[] bd = bestD[tid], norm = this.norm[tid], tile = this.tile[tid], dist = this.dist[tid];
+            final int[] bi = bestId[tid], work = this.work[tid];
             Arrays.fill(bd, Float.POSITIVE_INFINITY);
             Arrays.fill(bi, Integer.MAX_VALUE);
             for (int m; (m = ctr.take()) >= 0;) {
                 final int row = m * VEC, n = (int) Math.min(base.nrows - row, VEC);
-                final long v = base.data + 4L * VK_DIM * row;
-                for (int i = 0; i < n; i++) norm[i] = Level.dot(v + 4L * VK_DIM * i, v + 4L * VK_DIM * i);
                 for (int t = 0; t < n; t += VK_TILE) {  // tranche de vecteurs qui tient dans le cache de premier niveau
-                    final int tn = Math.min(VK_TILE, n - t);
-                    for (int q = 0; q < nq; q++) {
-                        Level.dots(query.data + 4L * VK_DIM * q, v + 4L * VK_DIM * t, tn, prod);
-                        final float xn = qn[q];
-                        final int o = q * VK_K;
-                        for (int i = 0; i < tn; i++) {
-                            final float d = xn + norm[t + i] - 2.0f * prod[i];
-                            if (before(d, row + t + i, bd[o + VK_K - 1], bi[o + VK_K - 1])) insert(bd, bi, o, d, row + t + i);
-                        }
+                    final int tn = Math.min(VK_TILE, n - t), id = row + t;
+                    final long v = base.data + 4L * VK_DIM * id;
+                    // normes : chaque vecteur avec lui-même ; une tranche incomplète : celles des zéros
+                    for (int i = 0; i < tn; i++) norm[i] = Level.dot(v + 4L * VK_DIM * i, v + 4L * VK_DIM * i);
+                    for (int i = tn; i < VK_TILE; i++) norm[i] = 0;
+                    Level.transpose(v, tn, tile, work);
+                    int q = 0;
+                    for (; q + Level.VK_FRONT <= nq; q += Level.VK_FRONT) {
+                        Level.front(tile, qv, q * VK_DIM, norm, qn, q, dist);
+                        for (int z = 0; z < Level.VK_FRONT; z++) Level.offer(dist, z * VK_TILE, tn, id, bd, bi, (q + z) * VK_K);
+                    }
+                    for (; q < nq; q++) {
+                        Level.one(tile, qv, q * VK_DIM, norm, qn[q], dist);
+                        Level.offer(dist, 0, tn, id, bd, bi, q * VK_K);
                     }
                 }
             }

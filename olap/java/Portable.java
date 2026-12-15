@@ -20,8 +20,8 @@ final class Level {
         }
     }
 
-    /** Produit scalaire de deux vecteurs de VK, en simple précision, lus à leurs adresses. Huit voies : la composante k
-     *  va à l'accumulateur k mod 8. */
+    /** Produit scalaire de deux vecteurs de VK, en simple précision, lus à leurs adresses ; il sert aux normes. Huit
+     *  voies : la composante k va à l'accumulateur k mod 8. */
     static float dot(long a, long b) {
         float s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0;
         for (int k = 0; k < 4 * Olap.VK_DIM; k += 32) {
@@ -37,36 +37,75 @@ final class Level {
         // réduction par moitiés : les voies j et j + 4, puis j et j + 2, puis 0 et 1
         return ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7));
     }
-    /** Produits scalaires de la requête x et de chacun des n vecteurs d'une tranche, à partir de l'adresse v. Trois
-     *  vecteurs à la fois : chaque composante de la requête, lue une fois, sert trois produits ; quatre voies par
-     *  vecteur, multiplication et addition fusionnées (Math.fma) : douze chaînes, ce que le processeur mène de front.
-     *  Le reste de la tranche, un vecteur à la fois. */
-    static void dots(long x, long v, int n, float[] out) {
-        int i = 0;
-        for (; i + 3 <= n; i += 3) {
-            final long u = v + 4L * Olap.VK_DIM * i, w = u + 4L * Olap.VK_DIM, z = w + 4L * Olap.VK_DIM;
-            float a0 = 0, a1 = 0, a2 = 0, a3 = 0, b0 = 0, b1 = 0, b2 = 0, b3 = 0, c0 = 0, c1 = 0, c2 = 0, c3 = 0;
-            for (int k = 0; k < 4 * Olap.VK_DIM; k += 16) {
-                final float x0 = Olap.getFloat(x + k), x1 = Olap.getFloat(x + k + 4);
-                final float x2 = Olap.getFloat(x + k + 8), x3 = Olap.getFloat(x + k + 12);
-                a0 = Math.fma(x0, Olap.getFloat(u + k), a0);
-                b0 = Math.fma(x0, Olap.getFloat(w + k), b0);
-                c0 = Math.fma(x0, Olap.getFloat(z + k), c0);
-                a1 = Math.fma(x1, Olap.getFloat(u + k + 4), a1);
-                b1 = Math.fma(x1, Olap.getFloat(w + k + 4), b1);
-                c1 = Math.fma(x1, Olap.getFloat(z + k + 4), c1);
-                a2 = Math.fma(x2, Olap.getFloat(u + k + 8), a2);
-                b2 = Math.fma(x2, Olap.getFloat(w + k + 8), b2);
-                c2 = Math.fma(x2, Olap.getFloat(z + k + 8), c2);
-                a3 = Math.fma(x3, Olap.getFloat(u + k + 12), a3);
-                b3 = Math.fma(x3, Olap.getFloat(w + k + 12), b3);
-                c3 = Math.fma(x3, Olap.getFloat(z + k + 12), c3);
-            }
-            out[i] = (a0 + a2) + (a1 + a3);
-            out[i + 1] = (b0 + b2) + (b1 + b3);
-            out[i + 2] = (c0 + c2) + (c1 + c3);
+    static final int VK_FRONT = 2;  // requêtes menées de front devant une tranche
+    /** Tranche transposée (SPEC, 4.9) : t porte les VK_TILE vecteurs d'une tranche, lus à partir de l'adresse v,
+     *  composante par composante (t[k * VK_TILE + j] = composante k du vecteur j), une tranche incomplète complétée
+     *  par des zéros. La copie va rangée par rangée ; work ne sert qu'au niveau spécialisé. */
+    static void transpose(long v, int n, float[] t, int[] work) {
+        for (int k = 0; k < Olap.VK_DIM; k++) {
+            final int o = k * Olap.VK_TILE;
+            for (int j = 0; j < n; j++) t[o + j] = Olap.getFloat(v + 4L * (j * Olap.VK_DIM + k));
+            for (int j = n; j < Olap.VK_TILE; j++) t[o + j] = 0;
         }
-        for (; i < n; i++) out[i] = dot(x, v + 4L * Olap.VK_DIM * i);
+    }
+    /** Distances d'une requête, qui commence en q[qo], aux VK_TILE vecteurs de la tranche. Le compilateur à la volée
+     *  ne vectorise pas la rangée ; la tranche est donc parcourue quatre vecteurs à la fois, voisins dans chaque
+     *  rangée : leurs accumulateurs restent dans des registres, multiplication et addition fusionnées (Math.fma). Avec
+     *  des accumulateurs en mémoire, un par vecteur, VK prend 2,5 fois plus de temps. */
+    static void one(float[] t, float[] q, int qo, float[] norm, float qn, float[] dist) {
+        for (int j = 0; j < Olap.VK_TILE; j += 4) {
+            float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+            for (int k = 0; k < Olap.VK_DIM; k++) {
+                final float x = q[qo + k];
+                final int o = k * Olap.VK_TILE + j;
+                a0 = Math.fma(x, t[o], a0);
+                a1 = Math.fma(x, t[o + 1], a1);
+                a2 = Math.fma(x, t[o + 2], a2);
+                a3 = Math.fma(x, t[o + 3], a3);
+            }
+            dist[j] = qn + norm[j] - 2.0f * a0;
+            dist[j + 1] = qn + norm[j + 1] - 2.0f * a1;
+            dist[j + 2] = qn + norm[j + 2] - 2.0f * a2;
+            dist[j + 3] = qn + norm[j + 3] - 2.0f * a3;
+        }
+    }
+    /** Les mêmes, pour deux requêtes qui se suivent, menées de front : chaque case de la tranche, lue une fois, sert
+     *  les deux ; huit accumulateurs. */
+    static void front(float[] t, float[] q, int qo, float[] norm, float[] qn, int qi, float[] dist) {
+        final float n0 = qn[qi], n1 = qn[qi + 1];
+        for (int j = 0; j < Olap.VK_TILE; j += 4) {
+            float a0 = 0, a1 = 0, a2 = 0, a3 = 0, b0 = 0, b1 = 0, b2 = 0, b3 = 0;
+            for (int k = 0; k < Olap.VK_DIM; k++) {
+                final float x = q[qo + k], y = q[qo + Olap.VK_DIM + k];
+                final int o = k * Olap.VK_TILE + j;
+                final float r0 = t[o], r1 = t[o + 1], r2 = t[o + 2], r3 = t[o + 3];
+                a0 = Math.fma(x, r0, a0);
+                a1 = Math.fma(x, r1, a1);
+                a2 = Math.fma(x, r2, a2);
+                a3 = Math.fma(x, r3, a3);
+                b0 = Math.fma(y, r0, b0);
+                b1 = Math.fma(y, r1, b1);
+                b2 = Math.fma(y, r2, b2);
+                b3 = Math.fma(y, r3, b3);
+            }
+            dist[j] = n0 + norm[j] - 2.0f * a0;
+            dist[j + 1] = n0 + norm[j + 1] - 2.0f * a1;
+            dist[j + 2] = n0 + norm[j + 2] - 2.0f * a2;
+            dist[j + 3] = n0 + norm[j + 3] - 2.0f * a3;
+            dist[Olap.VK_TILE + j] = n1 + norm[j] - 2.0f * b0;
+            dist[Olap.VK_TILE + j + 1] = n1 + norm[j + 1] - 2.0f * b1;
+            dist[Olap.VK_TILE + j + 2] = n1 + norm[j + 2] - 2.0f * b2;
+            dist[Olap.VK_TILE + j + 3] = n1 + norm[j + 3] - 2.0f * b3;
+        }
+    }
+    /** Les distances d'une requête (à partir de dist[o]) aux n vecteurs d'une tranche, dont le premier a l'identifiant
+     *  id, devant ses dix meilleurs, qui commencent en b : dans l'ordre des identifiants, comme si les vecteurs
+     *  étaient venus un par un. */
+    static void offer(float[] dist, int o, int n, int id, float[] bd, int[] bi, int b) {
+        for (int i = 0; i < n; i++) {
+            final float d = dist[o + i];
+            if (Olap.VK.before(d, id + i, bd[b + Olap.VK_K - 1], bi[b + Olap.VK_K - 1])) Olap.VK.insert(bd, bi, b, d, id + i);
+        }
     }
 
     /** Expressions de T1 sur un vecteur : prix remisé, prix taxé, groupe. */

@@ -7,7 +7,8 @@
 //   2. agrégation de T1 : sommes masquées par groupe, huit lignes à la fois ;
 //   3. recherche de sous-chaîne : premier et dernier octet de l'aiguille comparés à 64 positions à la fois ;
 //   4. expressions de T1 et hachage des clés, huit lignes à la fois ;
-//   5. produits scalaires de VK, par tranche : seize voies dans un registre, multiplication et addition fusionnées ;
+//   5. VK : la tranche transposée par registres, quatre requêtes de front, le masque d'une comparaison ; pour les
+//      normes, le produit scalaire à seize voies dans un registre, multiplication et addition fusionnées ;
 //   6. somme préfixe des blocs en deltas : seize valeurs à la fois, par décalages de voies.
 //
 // Le langage n'offre ni écriture non temporelle ni préchargement : la répartition et les sondes restent celles du
@@ -181,7 +182,7 @@ final class Level {
                 & ByteVector.fromMemorySegment(B64, Olap.MEM, p + m - 1, ByteOrder.LITTLE_ENDIAN).eq(c1).toLong();
     }
 
-    // ------------------------------------------------------------------------------------------------ 5. produits scalaires
+    // ------------------------------------------------------------------------------------------------ 5. VK
     private static FloatVector floats(long a) { return FloatVector.fromMemorySegment(F16, Olap.MEM, a, ByteOrder.LITTLE_ENDIAN); }
     /** Produit scalaire de deux vecteurs de VK lus à leurs adresses : seize voies dans un registre, multiplication et
      *  addition fusionnées. */
@@ -190,21 +191,155 @@ final class Level {
         for (int k = 0; k < 4 * Olap.VK_DIM; k += 64) s = floats(a + k).fma(floats(b + k), s);
         return s.reduceLanes(VectorOperators.ADD);
     }
-    /** Produits scalaires de la requête x et de chacun des n vecteurs d'une tranche, à partir de l'adresse v ; la requête
-     *  reste dans huit registres. */
-    static void dots(long x, long v, int n, float[] out) {
-        final FloatVector x0 = floats(x), x1 = floats(x + 64), x2 = floats(x + 128), x3 = floats(x + 192);
-        final FloatVector x4 = floats(x + 256), x5 = floats(x + 320), x6 = floats(x + 384), x7 = floats(x + 448);
-        for (int i = 0; i < n; i++, v += 4L * Olap.VK_DIM) {
-            FloatVector s = x0.mul(floats(v));
-            s = x1.fma(floats(v + 64), s);
-            s = x2.fma(floats(v + 128), s);
-            s = x3.fma(floats(v + 192), s);
-            s = x4.fma(floats(v + 256), s);
-            s = x5.fma(floats(v + 320), s);
-            s = x6.fma(floats(v + 384), s);
-            s = x7.fma(floats(v + 448), s);
-            out[i] = s.reduceLanes(VectorOperators.ADD);
+    static final int VK_FRONT = 4;  // requêtes menées de front devant une tranche
+    // Tranche transposée (SPEC, 4.9) : t porte les 64 vecteurs d'une tranche composante par composante, quatre
+    // registres par rangée. Seize vecteurs sur seize composantes se transposent dans les registres : voies entrelacées
+    // par paires, puis par quatre, puis quarts de registre échangés ; chaque étape est une permutation de deux
+    // registres, dont voici les indices (16 et plus : le second registre). Les flottants y sont menés comme des
+    // entiers, leurs bits : les indices sont alors lus tels quels.
+    static final IntVector PAIRS_LOW = indexes(0, 16, 1, 17, 4, 20, 5, 21, 8, 24, 9, 25, 12, 28, 13, 29);
+    static final IntVector PAIRS_HIGH = indexes(2, 18, 3, 19, 6, 22, 7, 23, 10, 26, 11, 27, 14, 30, 15, 31);
+    static final IntVector FOURS_LOW = indexes(0, 1, 16, 17, 4, 5, 20, 21, 8, 9, 24, 25, 12, 13, 28, 29);
+    static final IntVector FOURS_HIGH = indexes(2, 3, 18, 19, 6, 7, 22, 23, 10, 11, 26, 27, 14, 15, 30, 31);
+    static final IntVector EVEN = indexes(0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27);
+    static final IntVector ODD = indexes(4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31);
+    static final long VK_BYTES = 4L * Olap.VK_DIM;  // octets d'un vecteur
+    private static IntVector indexes(int... i) { return IntVector.fromArray(I16, i, 0); }
+    private static IntVector bits(long a) { return IntVector.fromMemorySegment(I16, Olap.MEM, a, ByteOrder.LITTLE_ENDIAN); }
+    // Le compilateur à la volée n'intègre les opérations vectorielles que dans des méthodes courtes, et un registre
+    // qui passe d'une méthode à l'autre devient un objet. La transposition est donc en deux méthodes courtes, qui se
+    // passent leurs seize registres par un tableau de travail (d'un seul tenant : VK 108 ms au lieu de 87).
+    /** Quatre vecteurs qui se suivent à partir de l'adresse p, sur seize composantes, entrelacés par paires puis par
+     *  quatre : quatre registres, écrits en u[o], u[o + 16], u[o + 32] et u[o + 48]. */
+    private static void weave(long p, int[] u, int o) {
+        final IntVector r0 = bits(p), r1 = bits(p + VK_BYTES), r2 = bits(p + 2 * VK_BYTES), r3 = bits(p + 3 * VK_BYTES);
+        final IntVector lo01 = PAIRS_LOW.selectFrom(r0, r1), hi01 = PAIRS_HIGH.selectFrom(r0, r1);
+        final IntVector lo23 = PAIRS_LOW.selectFrom(r2, r3), hi23 = PAIRS_HIGH.selectFrom(r2, r3);
+        FOURS_LOW.selectFrom(lo01, lo23).intoArray(u, o);
+        FOURS_HIGH.selectFrom(lo01, lo23).intoArray(u, o + 16);
+        FOURS_LOW.selectFrom(hi01, hi23).intoArray(u, o + 32);
+        FOURS_HIGH.selectFrom(hi01, hi23).intoArray(u, o + 48);
+    }
+    /** Quarts de registre échangés entre les quatre registres u[c], u[c + 64], u[c + 128] et u[c + 192], un par
+     *  groupe de quatre vecteurs : quatre rangées de la tranche, écrites en o, o + 4 rangées, o + 8 et o + 12. */
+    private static void quarters(int[] u, int c, float[] t, int o) {
+        final IntVector a = IntVector.fromArray(I16, u, c), b = IntVector.fromArray(I16, u, c + 64);
+        final IntVector e = IntVector.fromArray(I16, u, c + 128), d = IntVector.fromArray(I16, u, c + 192);
+        final IntVector abLo = EVEN.selectFrom(a, b), abHi = ODD.selectFrom(a, b);
+        final IntVector edLo = EVEN.selectFrom(e, d), edHi = ODD.selectFrom(e, d);
+        EVEN.selectFrom(abLo, edLo).reinterpretAsFloats().intoArray(t, o);
+        EVEN.selectFrom(abHi, edHi).reinterpretAsFloats().intoArray(t, o + 4 * Olap.VK_TILE);
+        ODD.selectFrom(abLo, edLo).reinterpretAsFloats().intoArray(t, o + 8 * Olap.VK_TILE);
+        ODD.selectFrom(abHi, edHi).reinterpretAsFloats().intoArray(t, o + 12 * Olap.VK_TILE);
+    }
+    static void transpose(long v, int n, float[] t, int[] work) {
+        if (n < Olap.VK_TILE) {  // tranche incomplète, la dernière d'une table : copie, complétée par des zéros
+            for (int k = 0; k < Olap.VK_DIM; k++) {
+                final int o = k * Olap.VK_TILE;
+                for (int j = 0; j < n; j++) t[o + j] = Olap.getFloat(v + 4L * (j * Olap.VK_DIM + k));
+                for (int j = n; j < Olap.VK_TILE; j++) t[o + j] = 0;
+            }
+            return;
+        }
+        for (int jb = 0; jb < Olap.VK_TILE; jb += 16) {
+            for (int kb = 0; kb < Olap.VK_DIM; kb += 16) {
+                final long p = v + jb * VK_BYTES + 4L * kb;
+                for (int g = 0; g < 4; g++) weave(p + 4 * g * VK_BYTES, work, 64 * g);
+                final int o = kb * Olap.VK_TILE + jb;
+                for (int c = 0; c < 4; c++) quarters(work, 16 * c, t, o + c * Olap.VK_TILE);
+            }
+        }
+    }
+    /** Les produits d'une requête, écrits en dist[o], deviennent ses distances : norme de la requête + normes des
+     *  vecteurs - 2 x produits. Une méthode à part, pour la même raison. */
+    private static void finish(float[] dist, int o, float[] norm, float qn) {
+        final FloatVector n = FloatVector.broadcast(F16, qn), two = FloatVector.broadcast(F16, -2.0f);
+        for (int i = 0; i < Olap.VK_TILE; i += 16) {
+            two.fma(FloatVector.fromArray(F16, dist, o + i), n.add(FloatVector.fromArray(F16, norm, i))).intoArray(dist, o + i);
+        }
+    }
+    /** Distances d'une requête, qui commence en q[qo], aux 64 vecteurs de la tranche. Chaque composante de la requête,
+     *  diffusée dans un registre, multiplie une rangée de t ; quatre registres d'accumulateurs sont ses 64 produits
+     *  scalaires, sans réduction. */
+    static void one(float[] t, float[] q, int qo, float[] norm, float qn, float[] dist) {
+        FloatVector a0 = FloatVector.zero(F16), a1 = a0, a2 = a0, a3 = a0;
+        for (int k = 0; k < Olap.VK_DIM; k++) {
+            final int o = k * Olap.VK_TILE;
+            final FloatVector x = FloatVector.broadcast(F16, q[qo + k]);
+            a0 = x.fma(FloatVector.fromArray(F16, t, o), a0);
+            a1 = x.fma(FloatVector.fromArray(F16, t, o + 16), a1);
+            a2 = x.fma(FloatVector.fromArray(F16, t, o + 32), a2);
+            a3 = x.fma(FloatVector.fromArray(F16, t, o + 48), a3);
+        }
+        a0.intoArray(dist, 0);
+        a1.intoArray(dist, 16);
+        a2.intoArray(dist, 32);
+        a3.intoArray(dist, 48);
+        finish(dist, 0, norm, qn);
+    }
+    /** Les mêmes, pour quatre requêtes qui se suivent, menées de front : chaque rangée, lue une fois, sert les quatre.
+     *  Les requêtes sont lues dans un tableau du tas : lues à leurs adresses, la méthode dépasse ce que le compilateur
+     *  à la volée intègre, et ses seize accumulateurs deviennent des objets (VK : 1,7 s). */
+    static void front(float[] t, float[] q, int qo, float[] norm, float[] qn, int qi, float[] dist) {
+        FloatVector a0 = FloatVector.zero(F16), a1 = a0, a2 = a0, a3 = a0, b0 = a0, b1 = a0, b2 = a0, b3 = a0;
+        FloatVector c0 = a0, c1 = a0, c2 = a0, c3 = a0, d0 = a0, d1 = a0, d2 = a0, d3 = a0;
+        for (int k = 0; k < Olap.VK_DIM; k++) {
+            final int o = k * Olap.VK_TILE;
+            final FloatVector t0 = FloatVector.fromArray(F16, t, o), t1 = FloatVector.fromArray(F16, t, o + 16);
+            final FloatVector t2 = FloatVector.fromArray(F16, t, o + 32), t3 = FloatVector.fromArray(F16, t, o + 48);
+            FloatVector x = FloatVector.broadcast(F16, q[qo + k]);
+            a0 = x.fma(t0, a0);
+            a1 = x.fma(t1, a1);
+            a2 = x.fma(t2, a2);
+            a3 = x.fma(t3, a3);
+            x = FloatVector.broadcast(F16, q[qo + Olap.VK_DIM + k]);
+            b0 = x.fma(t0, b0);
+            b1 = x.fma(t1, b1);
+            b2 = x.fma(t2, b2);
+            b3 = x.fma(t3, b3);
+            x = FloatVector.broadcast(F16, q[qo + 2 * Olap.VK_DIM + k]);
+            c0 = x.fma(t0, c0);
+            c1 = x.fma(t1, c1);
+            c2 = x.fma(t2, c2);
+            c3 = x.fma(t3, c3);
+            x = FloatVector.broadcast(F16, q[qo + 3 * Olap.VK_DIM + k]);
+            d0 = x.fma(t0, d0);
+            d1 = x.fma(t1, d1);
+            d2 = x.fma(t2, d2);
+            d3 = x.fma(t3, d3);
+        }
+        a0.intoArray(dist, 0);
+        a1.intoArray(dist, 16);
+        a2.intoArray(dist, 32);
+        a3.intoArray(dist, 48);
+        b0.intoArray(dist, 64);
+        b1.intoArray(dist, 80);
+        b2.intoArray(dist, 96);
+        b3.intoArray(dist, 112);
+        c0.intoArray(dist, 128);
+        c1.intoArray(dist, 144);
+        c2.intoArray(dist, 160);
+        c3.intoArray(dist, 176);
+        d0.intoArray(dist, 192);
+        d1.intoArray(dist, 208);
+        d2.intoArray(dist, 224);
+        d3.intoArray(dist, 240);
+        for (int z = 0; z < VK_FRONT; z++) finish(dist, z * Olap.VK_TILE, norm, qn[qi + z]);
+    }
+    /** Les distances d'une requête (à partir de dist[o]) aux n vecteurs d'une tranche, dont le premier a l'identifiant
+     *  id, devant ses dix meilleurs, qui commencent en b : le masque de celles qui ne dépassent pas celle du dixième,
+     *  puis ses bits dans l'ordre des identifiants, comme si les vecteurs étaient venus un par un. */
+    static void offer(float[] dist, int o, int n, int id, float[] bd, int[] bi, int b) {
+        final FloatVector w = FloatVector.broadcast(F16, bd[b + Olap.VK_K - 1]);
+        long m = FloatVector.fromArray(F16, dist, o).compare(VectorOperators.LE, w).toLong()
+                | FloatVector.fromArray(F16, dist, o + 16).compare(VectorOperators.LE, w).toLong() << 16
+                | FloatVector.fromArray(F16, dist, o + 32).compare(VectorOperators.LE, w).toLong() << 32
+                | FloatVector.fromArray(F16, dist, o + 48).compare(VectorOperators.LE, w).toLong() << 48;
+        if (n < Olap.VK_TILE) m &= (1L << n) - 1;
+        for (; m != 0; m &= m - 1) {
+            final int i = Long.numberOfTrailingZeros(m);
+            final float d = dist[o + i];
+            if (Olap.VK.before(d, id + i, bd[b + Olap.VK_K - 1], bi[b + Olap.VK_K - 1])) Olap.VK.insert(bd, bi, b, d, id + i);
         }
     }
 
