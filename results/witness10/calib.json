@@ -1,0 +1,482 @@
+{
+"ada/p/4/vk": {
+"base_rss_kb": 507252,
+"reps": 27,
+"seconds": 0.109155,
+"warmups": 1
+},
+"ada/s/4/vk": {
+"base_rss_kb": 507092,
+"reps": 44,
+"seconds": 0.067848,
+"warmups": 1
+},
+"ada@5a47402/p/4/vk": {
+"base_rss_kb": 507256,
+"reps": 21,
+"seconds": 0.139705,
+"warmups": 1
+},
+"ada@5a47402/s/4/vk": {
+"base_rss_kb": 507076,
+"reps": 27,
+"seconds": 0.109517,
+"warmups": 1
+},
+"c/p/4/vk": {
+"base_rss_kb": 505860,
+"reps": 42,
+"seconds": 0.071923,
+"warmups": 1
+},
+"c/s/4/vk": {
+"base_rss_kb": 505820,
+"reps": 60,
+"seconds": 0.050079,
+"warmups": 1
+},
+"c3/p/4/vk": {
+"base_rss_kb": 505872,
+"reps": 35,
+"seconds": 0.086445,
+"warmups": 1
+},
+"c3/s/4/vk": {
+"base_rss_kb": 505900,
+"reps": 53,
+"seconds": 0.056761,
+"warmups": 1
+},
+"c3@5a47402/p/4/vk": {
+"base_rss_kb": 505936,
+"reps": 24,
+"seconds": 0.12712,
+"warmups": 1
+},
+"c3@5a47402/s/4/vk": {
+"base_rss_kb": 505896,
+"reps": 28,
+"seconds": 0.107274,
+"warmups": 1
+},
+"c@5a47402/p/4/vk": {
+"base_rss_kb": 505860,
+"reps": 23,
+"seconds": 0.132814,
+"warmups": 1
+},
+"c@5a47402/s/4/vk": {
+"base_rss_kb": 505820,
+"reps": 23,
+"seconds": 0.128342,
+"warmups": 1
+},
+"c_copy1/p/4/vk": {
+"base_rss_kb": 505864,
+"reps": 35,
+"seconds": 0.085747,
+"warmups": 1
+},
+"c_copy2/p/4/vk": {
+"base_rss_kb": 505864,
+"reps": 38,
+"seconds": 0.079875,
+"warmups": 1
+},
+"chapel/p/4/vk": {
+"base_rss_kb": 510508,
+"reps": 39,
+"seconds": 0.077447,
+"warmups": 1
+},
+"chapel/s/4/vk": {
+"base_rss_kb": 510580,
+"reps": 56,
+"seconds": 0.05344,
+"warmups": 1
+},
+"chapel@5a47402/p/4/vk": {
+"base_rss_kb": 510832,
+"reps": 23,
+"seconds": 0.130387,
+"warmups": 1
+},
+"chapel@5a47402/s/4/vk": {
+"base_rss_kb": 510392,
+"reps": 28,
+"seconds": 0.108829,
+"warmups": 1
+},
+"cpp/p/4/vk": {
+"base_rss_kb": 507980,
+"reps": 41,
+"seconds": 0.073307,
+"warmups": 1
+},
+"cpp/s/4/vk": {
+"base_rss_kb": 507972,
+"reps": 58,
+"seconds": 0.051284,
+"warmups": 1
+},
+"cpp@5a47402/p/4/vk": {
+"base_rss_kb": 508008,
+"reps": 22,
+"seconds": 0.139451,
+"warmups": 1
+},
+"cpp@5a47402/s/4/vk": {
+"base_rss_kb": 507928,
+"reps": 27,
+"seconds": 0.112046,
+"warmups": 1
+},
+"csharp/p/4/vk": {
+"base_rss_kb": 538488,
+"reps": 5,
+"seconds": 0.859458,
+"warm_seconds": 2.499,
+"warmups": 3
+},
+"csharp/s/4/vk": {
+"base_rss_kb": 544776,
+"reps": 44,
+"seconds": 0.06819800000000001,
+"warm_seconds": 1.052,
+"warmups": 16
+},
+"csharp@5a47402/p/4/vk": {
+"base_rss_kb": 538272,
+"reps": 5,
+"seconds": 0.77329,
+"warm_seconds": 2.69,
+"warmups": 3
+},
+"csharp@5a47402/s/4/vk": {
+"base_rss_kb": 544876,
+"reps": 22,
+"seconds": 0.134186,
+"warm_seconds": 1.016,
+"warmups": 7
+},
+"d/p/4/vk": {
+"base_rss_kb": 506708,
+"reps": 34,
+"seconds": 0.089545,
+"warmups": 1
+},
+"d/s/4/vk": {
+"base_rss_kb": 506720,
+"reps": 49,
+"seconds": 0.060842,
+"warmups": 1
+},
+"d@5a47402/p/4/vk": {
+"base_rss_kb": 506676,
+"reps": 23,
+"seconds": 0.133022,
+"warmups": 1
+},
+"d@5a47402/s/4/vk": {
+"base_rss_kb": 506656,
+"reps": 22,
+"seconds": 0.133402,
+"warmups": 1
+},
+"fortran/p/4/vk": {
+"base_rss_kb": 507276,
+"reps": 26,
+"seconds": 0.11638,
+"warmups": 1
+},
+"fortran@5a47402/p/4/vk": {
+"base_rss_kb": 507208,
+"reps": 18,
+"seconds": 0.166941,
+"warmups": 1
+},
+"go/p/4/vk": {
+"base_rss_kb": 506140,
+"reps": 5,
+"seconds": 0.622769,
+"warmups": 1
+},
+"go/s/4/vk": {
+"base_rss_kb": 506268,
+"reps": 36,
+"seconds": 0.082653,
+"warmups": 1
+},
+"go@5a47402/p/4/vk": {
+"base_rss_kb": 506208,
+"reps": 5,
+"seconds": 1.1389,
+"warmups": 1
+},
+"go@5a47402/s/4/vk": {
+"base_rss_kb": 506204,
+"reps": 13,
+"seconds": 0.233171,
+"warmups": 1
+},
+"haskell/p/4/vk": {
+"base_rss_kb": 509008,
+"reps": 5,
+"seconds": 0.697219,
+"warmups": 1
+},
+"haskell/s/4/vk": {
+"base_rss_kb": 509092,
+"reps": 50,
+"seconds": 0.059831,
+"warmups": 1
+},
+"haskell@5a47402/p/4/vk": {
+"base_rss_kb": 509036,
+"reps": 6,
+"seconds": 0.50788,
+"warmups": 1
+},
+"haskell@5a47402/s/4/vk": {
+"base_rss_kb": 508960,
+"reps": 26,
+"seconds": 0.115071,
+"warmups": 1
+},
+"java/p/4/vk": {
+"base_rss_kb": 581316,
+"reps": 5,
+"seconds": 0.658677,
+"warm_seconds": 2.038,
+"warmups": 3
+},
+"java/s/4/vk": {
+"base_rss_kb": 577724,
+"reps": 32,
+"seconds": 0.094361,
+"warm_seconds": 1.038,
+"warmups": 4
+},
+"java@5a47402/p/4/vk": {
+"base_rss_kb": 581484,
+"reps": 5,
+"seconds": 0.680402,
+"warm_seconds": 2.705,
+"warmups": 3
+},
+"java@5a47402/s/4/vk": {
+"base_rss_kb": 577344,
+"reps": 22,
+"seconds": 0.133903,
+"warm_seconds": 1.122,
+"warmups": 5
+},
+"julia/p/4/vk": {
+"base_rss_kb": 807452,
+"reps": 25,
+"seconds": 0.120682,
+"warm_seconds": 1.079,
+"warmups": 5
+},
+"julia/s/4/vk": {
+"base_rss_kb": 805640,
+"reps": 43,
+"seconds": 0.070548,
+"warm_seconds": 1.016,
+"warmups": 5
+},
+"julia@5a47402/p/4/vk": {
+"base_rss_kb": 807404,
+"reps": 21,
+"seconds": 0.142264,
+"warm_seconds": 1.008,
+"warmups": 5
+},
+"julia@5a47402/s/4/vk": {
+"base_rss_kb": 806488,
+"reps": 26,
+"seconds": 0.114115,
+"warm_seconds": 1.051,
+"warmups": 6
+},
+"mojo/p/4/vk": {
+"base_rss_kb": 513776,
+"reps": 35,
+"seconds": 0.086606,
+"warmups": 1
+},
+"mojo/s/4/vk": {
+"base_rss_kb": 514004,
+"reps": 58,
+"seconds": 0.051826,
+"warmups": 1
+},
+"mojo@5a47402/p/4/vk": {
+"base_rss_kb": 514032,
+"reps": 23,
+"seconds": 0.130891,
+"warmups": 1
+},
+"mojo@5a47402/s/4/vk": {
+"base_rss_kb": 513804,
+"reps": 27,
+"seconds": 0.111879,
+"warmups": 1
+},
+"nim/p/4/vk": {
+"base_rss_kb": 506316,
+"reps": 34,
+"seconds": 0.087282,
+"warmups": 1
+},
+"nim/s/4/vk": {
+"base_rss_kb": 506304,
+"reps": 56,
+"seconds": 0.053621,
+"warmups": 1
+},
+"nim@5a47402/p/4/vk": {
+"base_rss_kb": 506056,
+"reps": 22,
+"seconds": 0.13881,
+"warmups": 1
+},
+"nim@5a47402/s/4/vk": {
+"base_rss_kb": 506380,
+"reps": 27,
+"seconds": 0.112583,
+"warmups": 1
+},
+"odin/p/4/vk": {
+"base_rss_kb": 506212,
+"reps": 26,
+"seconds": 0.114944,
+"warmups": 1
+},
+"odin/s/4/vk": {
+"base_rss_kb": 506200,
+"reps": 41,
+"seconds": 0.073968,
+"warmups": 1
+},
+"odin@5a47402/p/4/vk": {
+"base_rss_kb": 506268,
+"reps": 19,
+"seconds": 0.156417,
+"warmups": 1
+},
+"odin@5a47402/s/4/vk": {
+"base_rss_kb": 506176,
+"reps": 19,
+"seconds": 0.160751,
+"warmups": 1
+},
+"oxcaml/p/4/vk": {
+"base_rss_kb": 1016404,
+"reps": 5,
+"seconds": 1.109418,
+"warmups": 1
+},
+"oxcaml/s/4/vk": {
+"base_rss_kb": 517312,
+"reps": 17,
+"seconds": 0.178497,
+"warmups": 1
+},
+"oxcaml@5a47402/p/4/vk": {
+"base_rss_kb": 1016564,
+"reps": 5,
+"seconds": 1.025991,
+"warmups": 1
+},
+"oxcaml@5a47402/s/4/vk": {
+"base_rss_kb": 517456,
+"reps": 13,
+"seconds": 0.234096,
+"warmups": 1
+},
+"pascal/p/4/vk": {
+"base_rss_kb": 506812,
+"reps": 29,
+"seconds": 0.105243,
+"warmups": 1
+},
+"pascal@5a47402/p/4/vk": {
+"base_rss_kb": 506592,
+"reps": 19,
+"seconds": 0.154582,
+"warmups": 1
+},
+"rust/p/4/vk": {
+"base_rss_kb": 514524,
+"reps": 40,
+"seconds": 0.075167,
+"warmups": 1
+},
+"rust/s/4/vk": {
+"base_rss_kb": 514548,
+"reps": 60,
+"seconds": 0.050326,
+"warmups": 1
+},
+"rust@5a47402/p/4/vk": {
+"base_rss_kb": 514496,
+"reps": 19,
+"seconds": 0.158362,
+"warmups": 1
+},
+"rust@5a47402/s/4/vk": {
+"base_rss_kb": 514632,
+"reps": 26,
+"seconds": 0.11747,
+"warmups": 1
+},
+"swift/p/4/vk": {
+"base_rss_kb": 520896,
+"reps": 33,
+"seconds": 0.090906,
+"warmups": 1
+},
+"swift/s/4/vk": {
+"base_rss_kb": 520616,
+"reps": 54,
+"seconds": 0.056061,
+"warmups": 1
+},
+"swift@5a47402/p/4/vk": {
+"base_rss_kb": 520992,
+"reps": 23,
+"seconds": 0.12975,
+"warmups": 1
+},
+"swift@5a47402/s/4/vk": {
+"base_rss_kb": 520804,
+"reps": 22,
+"seconds": 0.13518,
+"warmups": 1
+},
+"zig/p/4/vk": {
+"base_rss_kb": 511592,
+"reps": 40,
+"seconds": 0.075757,
+"warmups": 1
+},
+"zig/s/4/vk": {
+"base_rss_kb": 511764,
+"reps": 55,
+"seconds": 0.054157,
+"warmups": 1
+},
+"zig@5a47402/p/4/vk": {
+"base_rss_kb": 511576,
+"reps": 20,
+"seconds": 0.146774,
+"warmups": 1
+},
+"zig@5a47402/s/4/vk": {
+"base_rss_kb": 511644,
+"reps": 23,
+"seconds": 0.12786,
+"warmups": 1
+}
+}

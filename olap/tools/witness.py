@@ -190,9 +190,10 @@ def main():
                         d.append(statistics.median(t[:n]) / statistics.median(t[-n:]))
                 if d:
                     drift[q] = statistics.median(d)
-            worst = max(drift, key=lambda q: abs(math.log(drift[q])))
+            worst = max(drift, key=lambda q: abs(math.log(drift[q]))) if drift else None
             print(f"| {NAMES.get(i, i)}, {LEVELS[lv]} | {min(warm)} à {max(warm)} | {fr(min(secs))} à {fr(max(secs))} | "
-                  f"{min(reps)} à {max(reps)} | {worst.upper()} : {fr(drift[worst])} |")
+                  f"{min(reps)} à {max(reps)} | "
+                  + (f"{worst.upper()} : {fr(drift[worst])}" if drift else "trop peu de répétitions pour la lire") + " |")
         print("")
 
     spread = [(max(v.values()) - min(v.values())) / statistics.median(v.values()) for v in cells.values() if len(v) > 1]

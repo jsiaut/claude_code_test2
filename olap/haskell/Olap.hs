@@ -1951,11 +1951,11 @@ c20Open env = do
 
 -- ================================================================================================ VK
 -- Les dix plus proches voisins de chaque vecteur de requête, en distance euclidienne au carré, par parcours exhaustif
--- de la base. Par tranche de vkTile vecteurs de base : leurs normes, la tranche transposée (SPEC, 4.9), puis, pour
--- vkFront requêtes à la fois, leurs distances aux vecteurs de la tranche (norme de la requête + norme du vecteur -
--- 2 x produit). Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant) :
--- dix couples de 8 octets, un flottant puis un entier de 32 bits. La transposition, les distances et leur filtre sont
--- du niveau.
+-- de la base, tranche de vkTile vecteurs par tranche ; distance = norme de la requête + norme du vecteur - 2 x produit.
+-- Chaque fil garde, par requête, ses dix meilleurs dans un tableau trié par (distance, identifiant) : dix couples de
+-- 8 octets, un flottant puis un entier de 32 bits. Au niveau portable, chaque requête fait son produit scalaire avec
+-- chaque vecteur de la tranche. Au niveau spécialisé, la tranche est transposée (SPEC, 4.9), et vkFront requêtes à la
+-- fois reçoivent leurs distances à tous ses vecteurs.
 
 -- Le couple (d, ident) précède-t-il le couple de rang j du tableau b ?
 nearBefore :: Float -> Int32 -> P -> Int -> IO Bool
@@ -1993,15 +1993,42 @@ vkOpen env = do
       vector p i = p `plusPtr` (4 * vkDim * i)
   qn <- castPtr <$> hugeAlloc (4 * nq) :: IO (Ptr Float)
   best <- hugeAlloc (8 * vkK * (nq * nt + 1))  -- les dix de la fusion suivent ceux des fils
-  let task tid = do
-        let mine = best `plusPtr` (8 * vkK * nq * tid) :: P
-        nearClear mine (nq * vkK)
+  let -- Niveau portable : les normes d'un morceau, puis chaque requête devant chaque tranche.
+      direct tid mine = do
+        norm <- castPtr <$> arenaAlloc (arenaOf env tid) (4 * vec) :: IO (Ptr Float)
+        forMorsels env $ \m -> do
+          let row = m * vec
+              n = min (nb - row) vec
+              v = vector bv row
+          forN n (\i -> let a = vector v i in pokeElemOff norm i (dot a a))
+          let tiles !t
+                | t >= n = return ()
+                | otherwise = do  -- tranche de vecteurs qui tient dans le cache de premier niveau
+                    let te = min (t + vkTile) n
+                    forN nq $ \q -> do
+                      xn <- peekElemOff qn q
+                      let x = vector qv q
+                          b = mine `plusPtr` (8 * vkK * q) :: P
+                          go !i
+                            | i >= te = return ()
+                            | otherwise = do
+                                ni <- peekElemOff norm i
+                                let d = xn + ni - 2 * dot x (vector v i)
+                                    ident = fromIntegral (row + i) :: Int32
+                                before <- nearBefore d ident b (vkK - 1)
+                                when before (nearInsert b d ident)
+                                go (i + 1)
+                      go t
+                    tiles (t + vkTile)
+          tiles 0
+      -- Niveau spécialisé : par tranche, ses normes, sa transposition, puis les requêtes, vkFront à la fois.
+      transposed tid mine = do
         norm <- castPtr <$> arenaAlloc (arenaOf env tid) (4 * vkTile) :: IO (Ptr Float)
         tile <- castPtr <$> arenaAlloc (arenaOf env tid) (4 * vkDim * vkTile) :: IO (Ptr Float)  -- la tranche : 32 Kio
         dist <- castPtr <$> arenaAlloc (arenaOf env tid) (4 * vkFront * vkTile) :: IO (Ptr Float)
         -- Les distances d'une requête aux tn vecteurs d'une tranche, dont le premier a l'identifiant ident0, devant ses
-        -- dix meilleurs. Si le niveau sait qu'aucune n'atteint celle du dixième, rien à faire ; sinon elles sont
-        -- présentées dans l'ordre des identifiants, comme si les vecteurs étaient venus un par un.
+        -- dix meilleurs. Si aucune n'atteint celle du dixième, rien à faire ; sinon elles sont présentées dans l'ordre
+        -- des identifiants, comme si les vecteurs étaient venus un par un.
         let offer :: Ptr Float -> Int -> Int32 -> P -> IO ()
             offer d tn ident0 b = do
               w <- peekByteOff b (8 * (vkK - 1)) :: IO Float
@@ -2037,6 +2064,10 @@ vkOpen env = do
                     fronts 0
                     tiles (t + vkTile)
           tiles 0
+      task tid = do
+        let mine = best `plusPtr` (8 * vkK * nq * tid) :: P
+        nearClear mine (nq * vkK)
+        if special then transposed tid mine else direct tid mine
   return $ do
     forN nq (\q -> let x = vector qv q in pokeElemOff qn q (dot x x))
     counterSet (eCounter env) ((nb + vec - 1) `quot` vec)
